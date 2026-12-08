@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+{% macro fields(kind=None) -%}
+<input type="hidden" name="csrf" value="{{ session.csrf }}">
+{% if kind %}<input type="hidden" name="kind" value="{{ kind }}">{% endif %}
+<input type="hidden" name="start" value="{{ start }}">
+<input type="hidden" name="end" value="{{ end }}">
+<input type="hidden" name="rate" value="{{ rate if rate is not none else '' }}">
+{%- endmacro %}
+{% macro removal(kind, entry) -%}
+<details class="remove">
+  <summary>Remove</summary>
+  <form method="post" action="{{ url_for('change', household=selected.id, action='remove') }}">
+    {{ fields(kind) }}
+    {% if kind == 'mileage' %}
+      <input type="hidden" name="person" value="{{ entry.person_id }}">
+      <input type="hidden" name="date" value="{{ entry.week_ending }}">
+    {% else %}
+      <input type="hidden" name="entry" value="{{ entry.id }}">
+    {% endif %}
+    <button type="submit" class="danger" name="confirm" value="yes">Confirm removal</button>
+  </form>
+</details>
+{%- endmacro %}
+{% block main %}
+<div class="intro">
+  <div><p class="eyebrow">HOUSEHOLD LEDGER</p><h1>{{ selected.name if households else 'Your finances, in one place' }}</h1>
+  <p class="muted">Track income, expenses, and work mileage. See how they add up over any period.</p></div>
+</div>
+<details class="panel compact" {% if not households %}open{% endif %}>
+  <summary>Add a household</summary>
+  <form method="post" action="{{ url_for('create_household') }}" class="inline">
+    {{ fields() }}
+    <label>Household name<input name="name" maxlength="120" required placeholder="e.g. Personal ledger"></label>
+    <button type="submit">Create household</button>
+  </form>
+</details>
+{% if households %}
+<section class="panel" aria-labelledby="report">
+  <div class="section-title"><h2 id="report">Report</h2><span class="muted">{{ start }} through {{ end }}</span></div>
+  <form method="get" action="{{ url_for('dashboard', _anchor='report') }}" class="filters">
+    <label>Household<select name="household">
+      {% for household in households %}
+      <option value="{{ household.id }}" {% if household.id == selected.id %}selected{% endif %}>{{ household.name }}</option>
+      {% endfor %}
+    </select></label>
+    <label>From<input type="date" name="start" value="{{ start }}" required></label>
+    <label>Through<input type="date" name="end" value="{{ end }}" required></label>
+    <label>Optional $/mile<input type="number" name="rate" step=".0001" min="0" max="999.9999" value="{{ rate if rate is not none else '' }}"></label>
+    <button type="submit">Run report</button>
+  </form>
+  {% if rows %}
+  <dl class="stats">
+    <div><dt>Gross income</dt><dd>{{ gross|money }}</dd></div>
+    <div><dt>Recorded spending</dt><dd>{{ spending|money }}</dd></div>
+    <div><dt>Net gig estimate</dt><dd>{{ net|money }}</dd></div>
+  </dl>
+  {% if net is none %}<p class="muted">The net estimate is unavailable because vehicle spending was recorded without positive total mileage for at least one person.</p>{% endif %}
+  <div class="people">
+    {% for row in rows %}
+    <article class="person">
+      <h3>{{ row.person_name }}</h3>
+      <dl class="numbers">
+        <div><dt>Paychecks</dt><dd>{{ row.paycheck_income|money }}</dd></div>
+        <div><dt>Gross gig income</dt><dd>{{ row.gig_income|money }}</dd></div>
+        <div><dt>Other income</dt><dd>{{ row.other_income|money }}</dd></div>
+        <div><dt>Other work spending</dt><dd>{{ row.other_work_spending|money }}</dd></div>
+        <div><dt>Vehicle spending</dt><dd>{{ row.vehicle_spending|money }}</dd></div>
+        <div><dt>Allocated vehicle estimate</dt><dd>{{ row.actual_vehicle_estimate|money }}</dd></div>
+        <div><dt>Work / total miles</dt><dd>{% if row.total_miles is not none %}{{ row.work_miles }} / {{ row.total_miles }}{% else %}No records{% endif %}</dd></div>
+        {% if rate is not none %}<div><dt>At supplied mileage rate</dt><dd>{{ row.mileage_estimate|money }}</dd></div>{% endif %}
+        <div class="total"><dt>Net gig estimate</dt><dd>{{ row.net_gig_estimate|money }}</dd></div>
+      </dl>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="muted">Add a person to start tracking this household.</p>
+  {% endif %}
+</section>
+<details id="people" class="panel compact" {% if not rows or focus == "people" %}open{% endif %}>
+  <summary>Add a person</summary>
+  <form method="post" action="{{ url_for('change', household=selected.id, action='person') }}" class="inline">
+    {{ fields() }}
+    <label>Name<input name="name" maxlength="120" required></label><button type="submit">Add person</button>
+  </form>
+</details>
+{% if rows %}
+<section class="panel" aria-labelledby="log">
+  <h2 id="log">Log a record</h2>
+  <p class="muted">Use negative amounts for refunds or corrections.</p>
+  <div class="entry-grid">
+    {% for kind, title, choices in [('income','Income',income_kinds), ('expense','Expense',expense_kinds), ('mileage','Mileage',none)] %}
+    <details id="entry-{{ kind }}" class="entry" {% if focus == 'entry-' ~ kind or (not focus and kind == 'income') %}open{% endif %}>
+      <summary>{{ title }}</summary>
+      <form method="post" action="{{ url_for('change', household=selected.id, action='add') }}">
+        {{ fields(kind) }}
+        <label>Person<select name="person" required>
+          {% for row in rows %}<option value="{{ row.person_id }}">{{ row.person_name }}</option>{% endfor %}
+        </select></label>
+        <label>{{ 'Week ending' if kind == 'mileage' else 'Date' }}
+          <input type="date" name="date" value="{{ today }}" required></label>
+        {% if choices %}
+        <label>Category<select name="category" required>
+          {% for value, text in choices.items() %}<option value="{{ value }}">{{ text }}</option>{% endfor %}
+        </select></label>
+        <label>Amount ($)<input type="number" step=".01" name="amount" required></label>
+        <label>{{ 'Source' if kind == 'income' else 'Description' }}<input name="note" maxlength="120" required></label>
+        {% else %}
+        <label>Work miles<input type="number" step=".01" min="0" name="work_miles" required></label>
+        <label>Total miles<input type="number" step=".01" min="0" name="total_miles" required></label>
+        {% endif %}
+        <button type="submit">Save {{ title|lower }}</button>
+      </form>
+    </details>
+    {% endfor %}
+  </div>
+</section>
+<section class="panel" aria-labelledby="activity">
+  <h2 id="activity">Recent records</h2>
+  <p class="muted">Up to 25 of each type for this household, regardless of the report period.</p>
+  {% for kind, title, entries, choices in [('income','Income',income,income_kinds), ('expense','Expenses',expenses,expense_kinds), ('mileage','Mileage',mileage,none)] %}
+  <details id="recent-{{ kind }}" class="recent" {% if focus == "recent-" ~ kind %}open{% endif %}>
+    <summary>{{ title }} · {{ entries|length }}</summary>
+    {% if entries %}
+    <ul class="ledger">
+    {% for entry in entries %}
+      <li><div>
+        {% if kind == 'mileage' %}
+        <strong>{{ entry.work_miles }} work / {{ entry.total_miles }} total miles</strong>
+        <span>{{ entry.person }} · Week ending {{ entry.week_ending }}</span>
+        {% else %}
+        <strong>{{ entry.note }} · {{ entry.amount|money }}</strong>
+        <span>{{ entry.person }} · {{ choices[entry.kind] }} · {{ entry.entry_date }}</span>
+        {% endif %}
+      </div>{{ removal(kind,entry) }}</li>
+    {% endfor %}
+    </ul>
+    {% else %}<p class="muted">No {{ title|lower }} recorded yet.</p>{% endif %}
+  </details>
+  {% endfor %}
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

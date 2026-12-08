@@ -1,6 +1,29 @@
 # Income Optimizer
 
-A local command-line tool that summarizes paychecks, gig income, expenses, and mileage for a household over dates you choose. PostgreSQL does the math; Python displays the results. The repository contains no personal records or credentials.
+A local browser app and command-line tool that summarizes paychecks, gig income, expenses, and mileage for a household over dates you choose. PostgreSQL does the math; Python displays the results. Use the browser to add records and review reports. The repository contains no personal records or credentials.
+
+## Open the browser app
+
+Initialize a PostgreSQL database with `db/schema.sql` and install the Python dependencies (see **Run the demo** below). For a real personal ledger, use an empty database and **skip** `db/demo.sql`.
+
+Use a dedicated PostgreSQL login, such as `income_app`. In the chosen database, a database owner can grant the browser app the permissions below after creating that login and configuring its local authentication. This login is for a trusted local operator, not a separate login per household.
+
+```sql
+GRANT USAGE ON SCHEMA income_optimizer TO income_app;
+GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA income_optimizer TO income_app;
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA income_optimizer TO income_app;
+GRANT DELETE ON income_optimizer.income_entries, income_optimizer.expense_entries,
+    income_optimizer.mileage_weeks TO income_app;
+GRANT EXECUTE ON FUNCTION income_optimizer.household_report(bigint, daterange) TO income_app;
+```
+
+Set `PGDATABASE` and `PGUSER` to that database and login, then run:
+
+```sh
+python web_app.py
+```
+
+Open **http://127.0.0.1:5050** on the same computer. Create a household and add a person; then you can log income, expenses, and weekly mileage. The report filters use inclusive dates. To correct an entry, remove the old record from Recent records and add the replacement. The app only listens on the local computer and intentionally has no account sign-in. Do not expose it on the internet or share this PostgreSQL login.
 
 ## Run the demo
 
@@ -43,4 +66,4 @@ psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f tests/demo_checks.sql
 - **Mileage weeks** store one work-mile and total-mile summary per person per week-ending date. The database rejects duplicates and impossible totals.
 - **Household report** totals each source before combining them. It avoids counting one paycheck multiple times just because the person has multiple expenses, and it can report past years without changing the SQL.
 
-The original proposal is historical. This is a fresh PostgreSQL schema, not an automatic migration of a MySQL database. It has not been deployed. The local CLI lets its operator select any household the database role can read. Before hosting it for separate users, add authenticated household membership, enforce access at the API and database, and verify cross-household denial with separate accounts.
+The original proposal is historical. This is a fresh PostgreSQL schema, not an automatic migration of a MySQL database. It has not been deployed. The local app and CLI let their operators select any household the database role can read. Before hosting it for separate users, add authenticated household membership, enforce access at the API and database, and verify cross-household denial with separate accounts.
