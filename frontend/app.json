@@ -1,0 +1,10 @@
+{
+  "expo": {
+    "name": "Income Optimizer",
+    "slug": "income-optimizer",
+    "version": "0.1.0",
+    "android": { "package": "com.incomeoptimizer.demo" },
+    "ios": { "bundleIdentifier": "com.incomeoptimizer.demo" },
+    "web": { "bundler": "metro", "output": "single" }
+  }
+}

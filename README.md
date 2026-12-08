@@ -2,6 +2,46 @@
 
 A local browser app and command-line tool that summarizes paychecks, gig income, expenses, and mileage for a household over dates you choose. PostgreSQL does the math; Python displays the results. Use the browser to add records and review reports. The repository contains no personal records or credentials.
 
+## Try the Expo frontend (Android and web)
+
+This is the shared TypeScript interface in `frontend/`. It uses the same Flask/PostgreSQL ledger and reports as the original browser app. No sign-in or public deployment yet: use only the fictional fixtures and keep the API bound to localhost.
+
+1. Use **Node 22.13+**, Python and PostgreSQL. Follow **Run the demo** below to create `income_optimizer_demo`, apply `db/schema.sql` and load `db/demo.sql`. Install the Python dependencies. Use the same write-capable local PostgreSQL role described under **Open the browser app**.
+2. Build the web bundle from the repository root:
+
+   ```sh
+   cd frontend
+   npm ci
+   npm run typecheck
+   npm run build:web
+   cd ..
+   ```
+
+3. Set your local `PGDATABASE`, `PGUSER` and other PostgreSQL connection variables as needed. The Expo demo rejects nonlocal database hosts. Then start the local API and website together:
+
+   ```powershell
+   $env:PGDATABASE = "income_optimizer_demo"
+   $env:INCOME_EXPO_DEMO = "1"
+   python expo_api.py
+   ```
+
+   In Bash, use `export PGDATABASE=income_optimizer_demo INCOME_EXPO_DEMO=1`. Open **http://127.0.0.1:5051**. The 2026 demo report is selected initially, and a rate of `0.50` demonstrates the optional mileage comparison.
+
+### Android development preview
+
+Keep the local API running. For an Android Studio emulator, run `npm start -- --android` from `frontend/`, using an Expo Go build compatible with SDK 58. The default API address on Android is the emulator's host alias, `http://10.0.2.2:5051`.
+
+For a USB-connected Android phone with USB debugging enabled, forward both local ports while it is connected:
+
+```powershell
+adb reverse tcp:5051 tcp:5051
+adb reverse tcp:8081 tcp:8081
+$env:EXPO_PUBLIC_API_URL = "http://127.0.0.1:5051"
+npm start -- --localhost
+```
+
+Open the local Expo Go development URL on the connected phone. In Bash, set the API URL with `export EXPO_PUBLIC_API_URL=http://127.0.0.1:5051`. Do not switch the Flask demo to a public or LAN bind to make the phone connect. `npm run build:android` exports the Android JavaScript bundle for verification; it does not produce an APK.
+
 ## Open the browser app
 
 Initialize a PostgreSQL database with `db/schema.sql` and install the Python dependencies (see **Run the demo** below). For a real personal ledger, use an empty database and **skip** `db/demo.sql`.
