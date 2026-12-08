@@ -1,177 +1,116 @@
+"""Read-only, local PostgreSQL reports for Income Optimizer."""
+
+import argparse
+from datetime import date
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import os
-import mysql.connector
 
-required = ("DB_USER", "DB_PASSWORD", "DB_NAME")
-missing = [name for name in required if not os.environ.get(name)]
-if missing:
-    raise SystemExit("Set these local environment variables: " + ", ".join(missing))
+import psycopg
+from psycopg.rows import dict_row
 
-conn = mysql.connector.connect(
-    host=os.environ.get("DB_HOST", "127.0.0.1"),
-    port=int(os.environ.get("DB_PORT", "3306")),
-    user=os.environ["DB_USER"],
-    password=os.environ["DB_PASSWORD"],
-    database=os.environ["DB_NAME"],
-)
-cursor = conn.cursor()
-#functions
-def seeUsers():
-    cursor.execute("Select user_id, concat(first_name,' ',last_name) from users")
-    rows = cursor.fetchall()
-    print()
+
+def positive_id(value: str) -> int:
+    number = int(value)
+    if not 1 <= number <= 2**63 - 1:
+        raise argparse.ArgumentTypeError("household ID must be a positive 64-bit integer")
+    return number
+
+
+def rate_per_mile(value: str) -> Decimal:
+    try:
+        rate = Decimal(value)
+    except InvalidOperation as exc:
+        raise argparse.ArgumentTypeError("enter a decimal amount per mile") from exc
+    if not rate.is_finite() or not 0 <= rate <= 1000:
+        raise argparse.ArgumentTypeError("mileage rate must be between 0 and 1000")
+    return rate
+
+
+def money(value: Decimal | None) -> str:
+    return "unavailable" if value is None else f"${value:,.2f}"
+
+
+def show_households(conn: psycopg.Connection) -> None:
+    rows = conn.execute(
+        "SELECT id, name FROM income_optimizer.households ORDER BY id"
+    ).fetchall()
+    if not rows:
+        print("No households in this database.")
     for row in rows:
-        print(row[0],row[1])
-    print()
+        print(f"{row['id']}: {row['name']}")
 
-def seeChosenUsers(users):
-    print("\nSelected Users:")
-    for user in users:
-        cursor.execute("SELECT CONCAT(first_name, ' ', last_name) FROM users WHERE user_id = %s", (user,))
-        result = cursor.fetchone()
-        print(f"User {user}: {result[0] if result and result[0] else 'Not Found'}\n")
 
-def errorMsg():
-    print('Please enter valid input\n')
-#showIncome
-def showIncome(users):
-    print()
-    total_other_income = 0
-    total_paycheck_income = 0
-    total_self_employed = 0
-    for user in users:
-        cursor.execute("SELECT * FROM user_income_summary WHERE user_id = %s", (user,))
-        result = cursor.fetchone()
-        if result:
-            name = result[1]
-            other_income = result[2] if result[2] is not None else 0
-            paycheck_income = result[3] if result[3] is not None else 0
-            self_employed_income = result[4] if result[4] is not None else 0
-            print(f"--- Individual Totals ---")
-            print(f"User: {name},Other Income: ${other_income:.2f}")
-            print(f"Paycheck Income: ${paycheck_income:.2f}")
-            print(f"Self-Employed Income (Net): ${self_employed_income:.2f}")
-            total_other_income += other_income
-            total_paycheck_income += paycheck_income
-            total_self_employed += self_employed_income
+def show_report(conn: psycopg.Connection, args: argparse.Namespace) -> bool:
+    rows = conn.execute(
+        """
+        SELECT * FROM income_optimizer.household_report(
+            %s::bigint, daterange(%s, %s, '[]')
+        ) ORDER BY person_id
+        """,
+        (args.household, args.start, args.end),
+    ).fetchall()
+    if not rows:
+        print(f"No people found in household {args.household}.")
+        return False
+
+    print(f"Household {args.household} | {args.start} through {args.end} (inclusive)")
+    for row in rows:
+        print(f"\n{row['person_name']}")
+        print(f"  Paychecks: {money(row['paycheck_income'])}")
+        print(f"  Gross gig income: {money(row['gig_income'])}")
+        print(f"  Other income: {money(row['other_income'])}")
+        print(f"  Other work spending: {money(row['other_work_spending'])}")
+        print(f"  Recorded vehicle spending: {money(row['vehicle_spending'])}")
+        work_miles, total_miles = row["work_miles"], row["total_miles"]
+        if total_miles is None:
+            print("  Mileage: no records in this period")
         else:
-            print(f"No income summary found for user ID {user}.")
-    if len(users) > 1:
-        print("\n--- Combined Totals ---")
-        print(f"Total Other Income: ${total_other_income:.2f}")
-        print(f"Total Paycheck Income: ${total_paycheck_income:.2f}")
-        print(f"Total Self-Employed Income (Net): ${total_self_employed:.2f}")
-        print(f"Total Income: ${(total_other_income+total_paycheck_income+total_self_employed):.2f}")
+            print(f"  Mileage: {work_miles:,.2f} work / {total_miles:,.2f} total")
+        actual = row["actual_vehicle_estimate"]
+        print(f"  Allocated vehicle estimate: {money(actual)}")
+        print(f"  Net gig estimate: {money(row['net_gig_estimate'])}")
+        if actual is None:
+            print("  Business-use share is unknown because no positive total mileage was recorded.")
+        if args.mileage_rate is not None:
+            standard = (
+                None if work_miles is None or not total_miles
+                else (work_miles * args.mileage_rate).quantize(Decimal("0.01"), ROUND_HALF_UP)
+            )
+            print(f"  Mileage estimate at the supplied rate: {money(standard)}")
 
-    input("\nEnter any key to continue:\n")
-#showExpenses
-def showExpenses(users):
-    print()
-    total_deductible_amount=0
-    total_other_office=0
-    total_veh_exp=0
-    for user in users:
-        cursor.execute("SELECT * FROM user_deductable_expenses WHERE user_id = %s", (user,))
-        result = cursor.fetchone()
-        if result:
-            name = result[1]
-            vehicle_expenses=result[2] if result[2] is not None else 0
-            other_office=result[3] if result[3] is not None else 0
-            deductible_amount=result[4] if result[4] is not None else 0
-            print(f"User: {name}, Vehicle Expenses: ${vehicle_expenses:.2f}")
-            print(f"Other Work Expenses: ${other_office:.2f}")
-            print(f"Self-Employed Deductible Amount: ${deductible_amount:.2f}")
-            total_veh_exp += vehicle_expenses
-            total_other_office += other_office
-            total_deductible_amount += deductible_amount
-        else:
-           print(f"No income summary found for user ID {user}.")
-    if len(users) > 1:
-        print("\n--- Combined Totals ---")
-        print(f"Total Vehicle Expenses: ${total_veh_exp:.2f}")
-        print(f"Total Other Work Expenses: ${total_other_office:.2f}")
-        print(f"Total Self-Employed Deductible Amount: ${total_deductible_amount:.2f}")
+    gross = sum(row["paycheck_income"] + row["gig_income"] + row["other_income"] for row in rows)
+    net_values = [row["net_gig_estimate"] for row in rows]
+    net = None if any(value is None for value in net_values) else sum(net_values)
+    print(f"\nHousehold gross income: {money(gross)}")
+    print(f"Household net gig estimate: {money(net)}")
+    return True
 
-#show deduction comparison for vehicle use
-def standard_actual(users):
-    total_standard=0
-    total_actual=0
-    for user in users:
-        cursor.execute("SELECT * from standard_vs_actual WHERE user_id = %s", (user,))
-        result = cursor.fetchone()
-        if result:
-            name = result[1]
-            actual = result[2] if result[2] is not None else 0
-            standard = result[3] if result[3] is not None else 0
-            print(f"User: {name}, Expenses(Actual): ${actual:.2f}, Standard-Deduction: ${standard:.2f}")
-            total_actual+=actual
-            total_standard+=standard
-        else:
-            print('No data exists for user')
-    if len(users)>1:
-        print("\n--- Combined Totals ---")
-        print(f"Total Actual Deduction: ${total_actual:.2f}")
-        print(f"Total Standard Deduction: ${total_standard:.2f}")
-    input('\nEnter any key to continue\n')
-#ELIGIBLE?
-def showMedicaid(users):
-    print()
-    for user in users:
-        cursor.execute("select concat(u.first_name, ' ', u.last_name) as Household, CASE WHEN m.`Limit` IS NULL THEN 'No sample threshold' WHEN m.Monthly <= m.`Limit` THEN 'At or below sample threshold' ELSE 'Above sample threshold' END AS Demo_Result " \
-        "from medicaid m right join users u on m.user_id=u.user_id WHERE m.user_id = %s", (user,))
-        result = cursor.fetchone()
-        if result:
-            household, eligible = result
-            print(f"--- Medicaid Threshold Demo (not an eligibility determination) ---")
-            print(f"Primary User: {household}")
-            print(f"Demo result: {eligible}\n")
-        else:
-            print(f"No Medicaid data found for user ID {user}.")
-    input("\nEnter any key to continue:\n")
-#program
-print("\nPlease select an option:")
-while True:
-    choice=input("\n0-Display Users\n1-Select User(s)\nQ=Quit\n")
-    if choice=='0':
-        seeUsers()
-    elif choice=='1':
-        users=[]
 
-        joint=input("Do you want joint (2) or single user (1) results?:\n")
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("households", help="list household IDs")
+    report = commands.add_parser("report", help="summarize a household over a specific period")
+    report.add_argument("--household", type=positive_id, required=True)
+    report.add_argument("--start", type=date.fromisoformat, required=True, help="YYYY-MM-DD")
+    report.add_argument("--end", type=date.fromisoformat, required=True, help="YYYY-MM-DD, inclusive")
+    report.add_argument("--mileage-rate", type=rate_per_mile, help="optional example dollars per mile")
+    args = parser.parse_args()
+    if args.command == "report" and args.end < args.start:
+        parser.error("--end cannot be earlier than --start")
+    if not os.environ.get("PGDATABASE"):
+        parser.error("set PGDATABASE to the PostgreSQL database you intend to read")
 
-        if joint =='2':
-            try:
-                user1=int(input("Please enter first user ID:\n"))
-                users.append(user1)
-                user2=int(input('Please enter second user ID:\n'))
-                users.append(user2)
-            except ValueError:
-                errorMsg()
-        elif joint=='1':
-            try:
-                user_id=int(input("Please enter user ID:\n"))
-                users.append(user_id)
-            except ValueError:
-                errorMsg()
-        else:
-            errorMsg()
-        seeChosenUsers(users)
-        results=True
-        while results==True:
-            resultChoice=input("Please select an option:\n\n0-Income Summary\n1-Expenses Summary\n2-Standard vs Actual Deduction\n3-Medicaid Threshold Demo (not an eligibility determination)\nQ-Go back\n")
-            if resultChoice=='0':
-                showIncome(users)
-            elif resultChoice=='1':
-                showExpenses(users)
-            elif resultChoice=='2':
-                standard_actual(users)
-            elif resultChoice=='3':
-                showMedicaid(users)
-            elif resultChoice.lower()=='q':
-                break
-            else:
-                errorMsg()
-    elif choice.lower()=='q':
-        break
-    else:
-        errorMsg()
-print('GoodBye!')
+    try:
+        with psycopg.connect(connect_timeout=5, row_factory=dict_row) as conn:
+            conn.read_only = True
+            if args.command == "households":
+                show_households(conn)
+                return 0
+            return 0 if show_report(conn, args) else 1
+    except psycopg.Error:
+        parser.exit(1, "Database report failed. Check the PostgreSQL connection, schema, and read grants.\n")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

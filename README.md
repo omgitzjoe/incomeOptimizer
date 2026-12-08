@@ -1,29 +1,46 @@
 # Income Optimizer
 
-A Python command-line prototype for combining paychecks, gig income, expenses, and mileage. MySQL views calculate the reports; the CLI reads and displays them.
+A local command-line tool that summarizes paychecks, gig income, expenses, and mileage for a household over dates you choose. PostgreSQL does the math; Python displays the results. The repository contains no personal records or credentials.
 
 ## Run the demo
 
-1. On MySQL 8.4, create a new, empty database named `income_optimizer_demo`. Do not point the demo at a database with real data.
-2. In the MySQL client or Workbench, select that database. Run `IncomeOpt_schema.sql` once to create tables and views, then run `IncomeOpt_data.sql` once to load fictional records. The schema does not contain data or drop anything. Example from a shell with the MySQL client:
+Use PostgreSQL 17 and Python 3.10 or newer. On a local installation, run these as a PostgreSQL owner account. Start with a new, disposable database.
 
-   ```sh
-   mysql -u YOUR_SETUP_USER -p income_optimizer_demo < IncomeOpt_schema.sql
-   mysql -u YOUR_SETUP_USER -p income_optimizer_demo < IncomeOpt_data.sql
-   ```
+```sh
+createdb income_optimizer_demo
+psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/schema.sql
+psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/demo.sql
+python -m pip install -r requirements.txt
+```
 
-3. Install the Python driver with `python -m pip install -r requirements.txt`. Set `DB_NAME` to `income_optimizer_demo` and provide `DB_USER` and `DB_PASSWORD` **locally**, not in GitHub. Use a non-admin account with read access to the demo tables and views. `DB_HOST` defaults to `127.0.0.1`; `DB_PORT` defaults to `3306`.
-4. Run `python python_companion.py`. Start with demo users 1 and 2. User 1 has multiple income and mileage records; user 2 has expenses but no mileage. The sample dates follow the SQL server's current year.
+For the CLI, use a PostgreSQL login with read access. For example, create a dedicated login as a database administrator, configure its authentication locally, and give it only these permissions in the demo database:
 
-The reports cover the current calendar year. The mileage rate and Medicaid threshold comparison are prototype examples, not current tax rules or benefits determinations. Do not use this demo for tax filing or eligibility decisions.
+```sql
+GRANT USAGE ON SCHEMA income_optimizer TO income_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA income_optimizer TO income_reader;
+GRANT EXECUTE ON FUNCTION income_optimizer.household_report(bigint, daterange) TO income_reader;
+```
 
-## Database choice
+Set `PGDATABASE=income_optimizer_demo` and `PGUSER=income_reader` in your terminal (on PowerShell, use `$env:PGDATABASE = "income_optimizer_demo"`, and similarly for `PGUSER`). Set `PGHOST` and `PGPORT` if needed. Use your local PostgreSQL authentication or an untracked password file, not a value committed to GitHub.
 
-**Keep MySQL for the local prototype; choose managed PostgreSQL for a hosted, multi-user version.** Both can handle relational records, exact decimal amounts, and SQL reports. A database switch alone won't make reports faster. PostgreSQL's built-in [row-level security](https://www.postgresql.org/docs/current/ddl-rowsecurity.html) is the main difference here: it can add a database-level guard against one household seeing another's financial records. The current CLI lets its operator pick any user ID and is **not** a multi-user security boundary.
+```sh
+python python_companion.py households
+python python_companion.py report --household 1 --start 2026-01-01 --end 2026-12-31 --mileage-rate 0.50
+```
 
-Before a hosted launch:
+Both dates are inclusive. The optional mileage rate is an input for comparison, not an official rate. The vehicle calculation pools vehicle costs and mileage per person; it does not track separate vehicles. Weekly mileage is counted by week-ending date; a report that cuts through a week does not prorate that week. If vehicle spending exists but total mileage is missing or zero, the allocated vehicle and resulting net gig estimates are shown as unavailable rather than guessed. Nonvehicle spending is reported separately. The prototype no longer estimates Medicaid eligibility; the original calculation did not implement actual program rules. These reports are for recordkeeping, not tax calculations or benefits decisions.
 
-- Put a service with authentication in front of the database. Model households and memberships separately, restrict all records by household, and test the policies through a non-owner application role.
-- Accept an explicit reporting date range and keep money in exact decimal columns. Index frequently queried owner/date fields and measure the reports on realistic synthetic data before adding caches or summary tables.
-- Port and compare the views with the same fictional cases before switching drivers. Replace example mileage and benefit assumptions with documented, effective-dated rules before using either feature beyond demos.
-- Keep production data and database credentials out of Git. Use a deployment secret store, restrict access, and test backup restores.
+Run the SQL regression checks on the same demo database:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f tests/demo_checks.sql
+```
+
+## What's in the database
+
+- A **household** groups **people** so a report can combine their records.
+- **Income entries** store paychecks, gig income, and other income in one table. **Expense entries** store vehicle and other work costs in another. Amounts are exact decimals in USD; negative entries represent corrections or refunds.
+- **Mileage weeks** store one work-mile and total-mile summary per person per week-ending date. The database rejects duplicates and impossible totals.
+- **Household report** totals each source before combining them. It avoids counting one paycheck multiple times just because the person has multiple expenses, and it can report past years without changing the SQL.
+
+The original proposal is historical. This is a fresh PostgreSQL schema, not an automatic migration of a MySQL database. It has not been deployed. The local CLI lets its operator select any household the database role can read. Before hosting it for separate users, add authenticated household membership, enforce access at the API and database, and verify cross-household denial with separate accounts.
