@@ -73,7 +73,9 @@ class ExpoAPI(unittest.TestCase):
         self.assertEqual(row["self_employment_net"], "55.00")
         self.assertEqual((actual["gross"], actual["business_expenses"], actual["net"]), ("120.00", "35.00", "85.00"))
         self.assertEqual(actual["monthly"][-1], {"month": "2025-04", "gross": "120.00", "business_expenses": "35.00", "net": "85.00"})
-        self.assertEqual(actual["trailing_average"]["net"], "28.33")
+        self.assertEqual(actual["trailing_average"]["net"], "0.00")
+        self.assertEqual(actual["previous_month"]["month"], "2025-03")
+        self.assertEqual(actual["previous_month"]["net"], "0.00")
         self.assertEqual(actual["year_to_date_average"]["gross"], "30.00")
         self.assertEqual(actual["year_to_date_average"]["net"], "21.25")
         self.assertNotIn("platform_fee", actual["income"][0])
@@ -84,6 +86,7 @@ class ExpoAPI(unittest.TestCase):
                 self.assertEqual(client.get(standard + rate).status_code, 200)
         for rate in ("", "0", "-0.5", "0.12345"):
             self.assertEqual(client.get(standard + rate).status_code, 400)
+        self.assertEqual(client.get(standard + ".725").json, client.get(standard + "0.725").json)
         alternate = client.get(standard + "0.5251").json
         self.assertEqual(alternate["rows"][0]["vehicle_expenses"], "26.26")
         self.assertEqual((alternate["business_expenses"], alternate["net"]), ("46.26", "73.74"))
@@ -98,3 +101,30 @@ class ExpoAPI(unittest.TestCase):
         self.assertEqual(missing["gross"], "120.00")
         self.assertIsNone(missing["net"])
         self.assertIsNone(missing["monthly"][-1]["net"])
+
+
+    def test_history_marks_the_ongoing_month_and_looks_across_new_year(self):
+        from datetime import date
+        from unittest.mock import patch
+        from ledger_report import time_summary
+
+        client = create_api().test_client()
+        household = client.post("/api/v1/households", json={"name": "Calendar test"}).json["id"]
+        root = f"/api/v1/households/{household}"
+        person = str(client.post(root + "/people", json={"name": "Calendar Courier"}).json["id"])
+        for date_text, amount in (("2024-10-06", "30"), ("2024-11-06", "60"), ("2024-12-06", "90"),
+                                  ("2025-01-07", "150"), ("2025-01-21", "999")):
+            data = dict(person=person, date=date_text, amount=amount, note="Fictional", category="gig")
+            self.assertEqual(client.post(root + "/records/income", json=data).status_code, 201)
+
+        def in_january(conn, household, end, rate):
+            return time_summary(conn, household, end, rate, today=date(2025, 1, 9))
+
+        with patch("web_app.time_summary", side_effect=in_january):
+            result = client.get(f"/api/v1/dashboard?start=2025-01-01&end=2025-01-09&household={household}").json
+        self.assertEqual(result["previous_month"]["month"], "2024-12")
+        self.assertEqual(result["previous_month"]["gross"], "90.00")
+        self.assertEqual(result["trailing_average"]["gross"], "60.00")
+        self.assertEqual(result["year_to_date_average"]["gross"], "150.00")
+        self.assertEqual(result["ongoing_month"], "2025-01")
+        self.assertEqual(result["monthly"][-1]["gross"], "150.00")

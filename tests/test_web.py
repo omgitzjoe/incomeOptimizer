@@ -42,7 +42,7 @@ class DashboardTest(unittest.TestCase):
         response = post(add, **period, **mileage)
         self.assertIn(b"$175.00", response.data)
         self.assertIn(b"50.00% business", response.data)
-        self.assertIn(b"3-month average", response.data)
+        self.assertIn(b"Previous 3 months", response.data)
         self.assertIn(b"Year-to-date monthly average", response.data)
         self.assertIn(b"$187.50", view("/?start=2026-01-01&end=2026-12-31&vehicle_method=mileage&rate=0.5000").data)
         self.assertNotIn(b"Platform fee", response.data)

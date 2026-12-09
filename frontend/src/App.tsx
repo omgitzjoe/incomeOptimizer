@@ -16,7 +16,7 @@ const labels: Record<string, string> = {
   paycheck: 'Paycheck (W-2)', gig: 'Self-employment', other: 'Other income', work: 'Other business expense', vehicle: 'Vehicle',
 };
 const categories = { income: ['paycheck', 'gig', 'other'], expense: ['vehicle', 'work'] };
-const tabs = ['Overview', 'Log a record', 'Recent records'] as const;
+const tabs = ['Overview', 'Log a record', 'Recent records', 'View History'] as const;
 type Tab = typeof tabs[number];
 type Message = { text: string; error: boolean };
 type LedgerRow = { id: string; main: string; sub: string; remove: Record<string, string> };
@@ -25,6 +25,11 @@ function currentDate() {
   const now = new Date();
   return [now.getFullYear(), now.getMonth() + 1, now.getDate()]
     .map((p) => String(p).padStart(2, '0')).join('-');
+}
+
+function monthLabel(month: string) {
+  return new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' })
+    .format(new Date(month + '-01T00:00:00Z'));
 }
 
 function Line({ label, value }: { label: string; value: string }) {
@@ -488,15 +493,25 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
               person={row} />)}</View>
           </Panel>
           {data?.as_of && <Panel>
-            <Heading>Monthly income</Heading>
-            <Text style={styles.mute}>Through {data.as_of}. Averages include months without records and the month in progress.</Text>
+            <Heading>Income summary</Heading>
+            <Text style={styles.mute}>The previous-month figures use completed months. Year to date includes the current period through {data.as_of}.</Text>
             <View style={screen.cards}>
-              {data.trailing_average && <PeriodAmounts label="3-month average" amounts={data.trailing_average} />}
+              {data.previous_month && <PeriodAmounts label={'Previous month · '  + monthLabel(data.previous_month.month)} amounts={data.previous_month} />}
+              {data.trailing_average && <PeriodAmounts label="Previous 3 months · monthly average" amounts={data.trailing_average} />}
               {data.year_to_date_average && <PeriodAmounts label="Year-to-date monthly average" amounts={data.year_to_date_average} />}
-              {[...(data.monthly || [])].reverse().map((row) => <PeriodAmounts key={row.month} label={row.month} amounts={row} />)}
             </View>
           </Panel>}
         </>}
+
+        {household && tab === 'View History' && <Panel>
+          <Heading>Monthly history</Heading>
+          <Text style={styles.mute}>Monthly figures through {data?.as_of} for the vehicle method selected in Overview.</Text>
+          <View style={screen.cards}>
+            {[...(data?.monthly || [])].reverse().map((row) => <PeriodAmounts key={row.month}
+              label={monthLabel(row.month) + (row.month === data?.ongoing_month ? ' · Ongoing'
+                : row.month === data?.partial_month ? ' · Partial month' : '')} amounts={row} />)}
+          </View>
+        </Panel>}
 
         {household && tab === 'Log a record' && <Panel>
           <Heading>Log a record</Heading>

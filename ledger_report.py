@@ -58,7 +58,7 @@ def time_summary(conn, household, end, rate, today=None):
     as_of = min(end, today)
     jan = date(as_of.year, 1, 1)
     month = as_of.replace(day=1)
-    initial = min(jan, shift_month(month, -2))
+    initial = min(jan, shift_month(month, -3))
     periods = []
     first = initial
     while first <= month:
@@ -86,8 +86,15 @@ def time_summary(conn, household, end, rate, today=None):
         return {field: None if value is None else rounded(value / len(items))
                 for field, value in totals(items).items()}
 
-    return dict(as_of=as_of.isoformat(), monthly=ytd, trailing_average=average(months[-3:]),
-                year_to_date_average=average(ytd))
+    current = months[-1]
+    previous = months[-2]
+    ongoing_month = current["month"] if month == today.replace(day=1) else None
+    partial_month = current["month"] if as_of < shift_month(month, 1) - timedelta(days=1) else None
+    return dict(
+        as_of=as_of.isoformat(), monthly=months, previous_month=previous,
+        ongoing_month=ongoing_month, partial_month=partial_month,
+        trailing_average=average(months[-4:-1]), year_to_date_average=average(ytd),
+    )
 
 
 def vehicle_comparison(rows, rate):

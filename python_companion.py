@@ -20,7 +20,7 @@ def positive_id(value: str) -> int:
 
 
 def rate_per_mile(value: str) -> Decimal:
-    if not re.fullmatch(r"[0-9]{1,3}(\.[0-9]{1,4})?", value):
+    if not re.fullmatch(r"(?:[0-9]{1,3}(?:\.[0-9]{1,4})?|\.[0-9]{1,4})", value):
         raise argparse.ArgumentTypeError("enter a mileage rate with up to four decimal places")
     try:
         rate = Decimal(value)
@@ -76,8 +76,10 @@ def show_report(conn: psycopg.Connection, args: argparse.Namespace) -> bool:
             print_totals(f"Compare: {name}", option)
     summary = time_summary(conn, args.household, args.end, args.mileage_rate)
     for item in summary["monthly"]:
-        print_totals(item["month"], item)
-    print_totals("3-month average", summary["trailing_average"])
+        suffix = " (ongoing)" if item["month"] == summary["ongoing_month"] else ""
+        print_totals(item["month"] + suffix, item)
+    print_totals("Previous month", summary["previous_month"])
+    print_totals("Previous 3 months (monthly average)", summary["trailing_average"])
     print_totals("Year-to-date monthly average", summary["year_to_date_average"])
     return True
 
