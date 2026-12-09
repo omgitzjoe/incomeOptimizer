@@ -6,7 +6,8 @@ import {
   add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, remove,
 } from './api';
 import type { Dashboard, Kind, Period, Person, Totals, VehicleTotal } from './api';
-import { auth, emailCodeLength, existingAccountsOnly } from './auth';
+import { auth, createRecoveryAuth, emailCodeLength, existingAccountsOnly, socialProviders, takeSocialCallback } from './auth';
+import type { SocialProvider } from './auth';
 import { Button, Field, Heading, Panel, color, styles } from './ui';
 
 const demoPeriod: Period = { start: '2026-01-01', end: '2026-12-31', vehicle_method: 'actual', rate: '' };
@@ -75,32 +76,30 @@ export default function App() {
   return <SafeAreaProvider>{auth ? <AccountGate /> : <AppShell />}</SafeAreaProvider>;
 }
 
+type LoginStep = 'login' | 'signup' | 'signup-code' | 'reset' | 'reset-code' | 'new-password';
+const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 function AccountGate() {
+  const [step, setStep] = useState<LoginStep>('login');
   const [email, setEmail] = useState('');
-  const [sentTo, setSentTo] = useState('');
+  const [target, setTarget] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
   const [code, setCode] = useState('');
   const [userId, setUserId] = useState<string>();
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [resendAt, setResendAt] = useState(0);
   const [now, setNow] = useState(Date.now);
   const lock = useRef(false);
+  const recovery = useRef<ReturnType<typeof createRecoveryAuth> | null>(null);
 
-  useEffect(() => {
-    const subscription = auth!.onAuthStateChange((_event, session) => {
-      setUserId(session?.user.id);
-      if (!session) setReady(false);
-    });
-    return () => subscription.data.subscription.unsubscribe();
-  }, []);
-
-  useEffect(() => {
-    if (now >= resendAt) return;
-    const timer = setTimeout(() => setNow(Date.now()), 1000);
-    return () => clearTimeout(timer);
-  }, [now, resendAt]);
-
+  const finish = async () => {
+    await initializeAccount();
+    setReady(true);
+  };
   const run = async (action: () => Promise<void>) => {
     if (lock.current) return;
     lock.current = true;
@@ -115,64 +114,161 @@ function AccountGate() {
       setBusy(false);
     }
   };
+  useEffect(() => {
+    const subscription = auth!.onAuthStateChange((_event, session) => {
+      setUserId(session?.user.id);
+      if (!session) setReady(false);
+    });
+    const callback = takeSocialCallback();
+    if (callback) void run(async () => {
+      if (callback.failed || !callback.code) throw new Error('Social sign-in did not finish. Start again.');
+      const result = await auth!.exchangeCodeForSession(callback.code);
+      if (result.error || !result.data.session) throw new Error('Social sign-in did not finish. Start again.');
+      await finish();
+    });
+    return () => subscription.data.subscription.unsubscribe();
+  }, []);
 
-  const send = () => void run(async () => {
-    const address = email.trim().toLowerCase();
-    const result = await auth!.signInWithOtp({ email: address, options: { shouldCreateUser: !existingAccountsOnly } });
-    if (result.error) throw new Error('Could not send a code. Check the address or try again shortly.');
-    const time = Date.now();
-    setNow(time);
-    setResendAt(time + 60_000);
-    setSentTo(address);
-    setCode('');
-  });
-  const finish = async () => {
-    await initializeAccount();
-    setReady(true);
+  useEffect(() => {
+    if (now >= resendAt) return;
+    const timer = setTimeout(() => setNow(Date.now()), 1000);
+    return () => clearTimeout(timer);
+  }, [now, resendAt]);
+
+  const clearPasswords = () => { setPassword(''); setConfirm(''); };
+  const next = (destination: LoginStep) => {
+    setStep(destination); setCode(''); clearPasswords(); setError(''); setNotice('');
   };
-  const verify = () => void run(async () => {
-    const result = await auth!.verifyOtp({ email: sentTo, token: code, type: 'email' });
-    if (result.error?.code === 'otp_expired') {
-      throw new Error('That code is invalid or expired. Use the newest email or request a fresh code.');
+  const cooldown = () => {
+    const time = Date.now();
+    setNow(time); setResendAt(time + 60_000); setCode('');
+  };
+  const leaveRecovery = async () => {
+    const client = recovery.current;
+    recovery.current = null;
+    if (client) await client.signOut({ scope: 'local' });
+  };
+  const back = () => void run(async () => {
+    await leaveRecovery();
+    next('login');
+  });
+  const login = () => void run(async () => {
+    const result = await auth!.signInWithPassword({ email: email.trim(), password });
+    clearPasswords();
+    if (result.error?.code === 'email_not_confirmed' && !existingAccountsOnly) {
+      setTarget(email.trim()); next('signup-code'); return;
     }
-    if (result.error || !result.data.session) throw new Error('Could not verify the code. Try again in a moment.');
-    setCode('');
+    if (result.error || !result.data.session) {
+      throw new Error('Could not sign in. Check your email and password, or reset your password.');
+    }
     await finish();
+  });
+  const signup = () => void run(async () => {
+    if (existingAccountsOnly || password.length < 12 || password !== confirm) return;
+    const address = email.trim();
+    const result = await auth!.signUp({ email: address, password });
+    if (result.error) throw new Error('Could not start sign-up. Check the address and try a stronger password.');
+    if (result.data.session) {
+      await auth!.signOut({ scope: 'local' });
+      throw new Error('Email verification is not configured correctly. Contact support.');
+    }
+    setTarget(address); next('signup-code'); cooldown();
+  });
+  const reset = (address: string) => void run(async () => {
+    recovery.current ??= createRecoveryAuth();
+    const result = await recovery.current.resetPasswordForEmail(address);
+    if (result.error) throw new Error('Could not request a code. Try again shortly.');
+    setTarget(address); next('reset-code'); cooldown();
+  });
+  const resendSignup = () => void run(async () => {
+    const result = await auth!.resend({ email: target, type: 'signup' });
+    if (result.error) throw new Error('Could not resend a code. Try again shortly.');
+    cooldown();
+  });
+  const verify = () => void run(async () => {
+    const resetting = step === 'reset-code';
+    const client = resetting ? recovery.current : auth;
+    if (!client) throw new Error('Start again to request a new code.');
+    const result = await client.verifyOtp({ email: target, token: code, type: resetting ? 'recovery' : 'email' });
+    if (result.error || !result.data.session) throw new Error('That code was not accepted. Use the newest email or request a fresh code.');
+    setCode('');
+    if (resetting) next('new-password');
+    else await finish();
+  });
+  const savePassword = () => void run(async () => {
+    if (password.length < 12 || password !== confirm || !recovery.current) return;
+    const result = await recovery.current.updateUser({ password });
+    if (result.error?.code === 'same_password') throw new Error('Choose a different password.');
+    if (result.error) throw new Error('Could not change your password. Try a stronger password or request a new reset code.');
+    setEmail(target);
+    await leaveRecovery();
+    next('login');
+    setNotice('Password updated. Sign in with your new password.');
+  });
+  const social = (provider: SocialProvider) => void run(async () => {
+    const result = await auth!.signInWithOAuth({ provider, options: { redirectTo: window.location.origin + '/' } });
+    if (result.error) throw new Error('Could not start social sign-in. Try signing in with your password.');
   });
   const signOut = () => void run(async () => {
     const result = await auth!.signOut({ scope: 'local' });
     if (result.error) throw new Error('Could not sign out. Close the app or tab to clear this session.');
-    setSentTo('');
-    setCode('');
-    setResendAt(0);
+    next('login'); setReady(false); setUserId(undefined);
   });
 
   if (ready && userId) return <AppShell key={userId} signOut={signOut} accountError={error} />;
   const seconds = Math.max(0, Math.ceil((resendAt - now) / 1000));
+  const newPassword = step === 'signup' || step === 'new-password';
+  const verifying = step === 'signup-code' || step === 'reset-code';
+  const allowNew = password.length >= 12 && password === confirm;
   return <SafeAreaView style={screen.root}>
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={screen.scroll}>
-      <View style={screen.content}>
-        <Panel>
-          <Heading>{userId ? 'Set up your household' : 'Sign in to Income Optimizer'}</Heading>
-          {userId ? <>
-            <Button text="Open my household" disabled={busy} onPress={() => void run(finish)} />
-            <Button text="Sign out" variant="line" disabled={busy} onPress={signOut} />
-          </> : sentTo ? <>
-            <Text style={styles.text}>Enter the code sent to {sentTo}.</Text>
-            <Field label={`Sign-in code (${emailCodeLength} digits)`} value={code} change={(value) => setCode(value.replace(/\D/g, '').slice(0, emailCodeLength))}
+      <View style={screen.content}><Panel>
+        <Heading>{userId ? 'Open your household' : ({
+          login: 'Sign in to Income Optimizer', signup: 'Create an account', 'signup-code': 'Verify your email',
+          reset: 'Reset your password', 'reset-code': 'Enter your reset code', 'new-password': 'Choose a new password',
+        })[step]}</Heading>
+        {userId ? <>
+          <Button text="Open my household" disabled={busy} onPress={() => void run(finish)} />
+          <Button text="Sign out" variant="line" disabled={busy} onPress={signOut} />
+        </> : <>
+          {(step === 'login' || step === 'signup' || step === 'reset') &&
+            <Field label="Email address" value={email} change={setEmail} keyboardType="email-address"
+              maxLength={254} autoComplete="email" />}
+          {(step === 'login' || newPassword) && <Field label={newPassword ? 'New password' : 'Password'}
+            value={password} change={setPassword} secure maxLength={newPassword ? 72 : 256}
+            autoComplete={newPassword ? 'new-password' : 'current-password'} />}
+          {newPassword && <>
+            <Field label="Confirm new password" value={confirm} change={setConfirm} secure maxLength={72}
+              autoComplete="new-password" />
+            <Text style={styles.mute}>Use at least 12 characters.</Text>
+          </>}
+          {verifying && <>
+            <Text style={styles.text}>{step === 'reset-code'
+              ? 'If that address has an account, a reset code was sent.'
+              : 'Check your email for a verification code.'}</Text>
+            <Field label={`Email code (${emailCodeLength} digits)`} value={code}
+              change={(value) => setCode(value.replace(/\D/g, '').slice(0, emailCodeLength))}
               maxLength={emailCodeLength} keyboardType="number-pad" autoComplete="one-time-code" />
             <Button text="Verify code" disabled={busy || code.length !== emailCodeLength} onPress={verify} />
-            <Button text={seconds ? `Resend in ${seconds}s` : 'Resend code'} variant="line" disabled={busy || seconds > 0} onPress={send} />
-            <Button text="Change email" variant="line" disabled={busy} onPress={() => { setSentTo(''); setCode(''); setError(''); }} />
-          </> : <>
-            <Field label="Email address" value={email} change={setEmail} keyboardType="email-address"
-              maxLength={254} autoComplete="email" />
-            <Button text="Send code" disabled={busy || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())} onPress={send} />
+            <Button text={seconds ? `Resend in ${seconds}s` : 'Resend code'} variant="line"
+              disabled={busy || seconds > 0} onPress={step === 'reset-code' ? () => reset(target) : resendSignup} />
           </>}
-          {busy && <ActivityIndicator accessibilityLabel="Working" color={color.green} />}
-          {error && <Text accessibilityRole="alert" style={screen.errorText}>{error}</Text>}
-        </Panel>
-      </View>
+          {step === 'signup' && <Button text="Create account" disabled={busy || !validEmail.test(email.trim()) || !allowNew} onPress={signup} />}
+          {step === 'reset' && <Button text="Send reset code" disabled={busy || !validEmail.test(email.trim()) || seconds > 0}
+            onPress={() => reset(email.trim())} />}
+          {step === 'new-password' && <Button text="Save new password" disabled={busy || !allowNew} onPress={savePassword} />}
+          {step === 'login' ? <>
+            <Button text="Sign in" disabled={busy || !validEmail.test(email.trim()) || !password} onPress={login} />
+            <Button text="Forgot password?" variant="line" disabled={busy} onPress={() => next('reset')} />
+            {!existingAccountsOnly && <Button text="Create an account" variant="line" disabled={busy} onPress={() => next('signup')} />}
+            {socialProviders.map((provider) => <Button key={provider} text={provider === 'google' ? 'Continue with Google' : 'Continue with GitHub'}
+              variant="line" disabled={busy} onPress={() => social(provider)} />)}
+          </> : <Button text="Back to sign in" variant="line" disabled={busy} onPress={back} />}
+        </>}
+        {busy && <ActivityIndicator accessibilityLabel="Working" color={color.green} />}
+        {notice && <Text accessibilityRole="alert" style={styles.text}>{notice}</Text>}
+        {error && <Text accessibilityRole="alert" style={screen.errorText}>{error}</Text>}
+      </Panel></View>
     </ScrollView>
   </SafeAreaView>;
 }

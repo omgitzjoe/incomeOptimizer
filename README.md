@@ -27,6 +27,14 @@ This is the shared TypeScript interface in `frontend/`. It uses the same Flask/P
 
    In Bash, use `export PGDATABASE=income_optimizer_demo INCOME_EXPO_DEMO=1`. Open **http://127.0.0.1:5051**. The 2026 demo report is selected initially, and a rate of `0.50` demonstrates the optional mileage comparison.
 
+### Account sign-in
+
+Use your email and password for routine sign-in. If you originally used a one-time email code and never set a password, choose **Forgot password?** and use the emailed recovery code to set one. Password recovery does not sign you into the ledger. This private Vercel preview still requires Vercel access and the same existing Supabase account; creating additional accounts is disabled there.
+
+For a public release, configure verified SMTP delivery, enable Supabase Confirm email, and set the Confirm signup and Reset password templates to display `{{ .Token }}`. Use the project's configured code length. Signup and password recovery use different verification types.
+
+For hosted web/Android-launcher OAuth, configure Google and/or GitHub in Supabase first and add the **exact HTTPS app origin** (with trailing slash) to the Supabase redirect allowlist. Build with `EXPO_PUBLIC_AUTH_PROVIDERS=google,github` to expose configured buttons. The provider credentials belong in Supabase, never the client bundle. The owner-only app still accepts only its original Supabase user ID; do not create a second owner account. Sign in with ChatGPT requires separate OpenAI client registration and is not enabled.
+
 ### Android development preview
 
 Keep the local API running. For an Android Studio emulator, run `npm start -- --android` from `frontend/`, using an Expo Go build compatible with SDK 58. The default API address on Android is the emulator's host alias, `http://10.0.2.2:5051`.
