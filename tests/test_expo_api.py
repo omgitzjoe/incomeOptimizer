@@ -10,13 +10,13 @@ from expo_api import create_api
 class ExpoAPI(unittest.TestCase):
     def test_dashboard_and_record_changes(self):
         client = create_api().test_client()
-        url = "/api/v1/dashboard?start=2026-01-01&end=2026-12-31&rate=0.50&household="
+        url = "/api/v1/dashboard?start=2026-01-01&end=2026-12-31&vehicle_method=mileage&rate=0.50&household="
         route = "/api/v1/households/1/records/"
         result = client.get(url + "1")
         self.assertEqual(result.status_code, 200)
         self.assertEqual(result.json["gross"], "2505.00")
-        self.assertEqual(result.json["rows"][0]["net_gig_estimate"], "615.00")
-        self.assertEqual(result.json["rows"][0]["mileage_estimate"], "50.00")
+        self.assertEqual(result.json["rows"][0]["net"], "2200.00")
+        self.assertEqual(result.json["rows"][0]["vehicle_expenses"], "50.00")
         self.assertNotIn("Demo Outsider", str(result.json))
         self.assertEqual(result.json["mileage"][0]["week_ending"], "2026-01-17")
         self.assertEqual(result.headers["Cache-Control"], "no-store")
@@ -46,48 +46,55 @@ class ExpoAPI(unittest.TestCase):
         self.assertEqual(person.status_code, 201)
         self.assertEqual(client.get(url + str(household)).json["rows"][0]["person_name"], "Demo Tester")
 
-    def test_gig_payment_keeps_earnings_deposits_cash_and_profit_distinct(self):
+    def test_self_employment_reporting_uses_one_vehicle_method(self):
         client = create_api().test_client()
-        household = client.post("/api/v1/households", json={"name": "Gig breakdown test"}).json["id"]
+        household = client.post("/api/v1/households", json={"name": "Sample earnings"}).json["id"]
         root = f"/api/v1/households/{household}"
         person = str(client.post(root + "/people", json={"name": "Sample Courier"}).json["id"])
-        period = f"/api/v1/dashboard?start=2026-01-01&end=2026-12-31&household={household}"
-        base = {"person": person, "date": "2026-04-03"}
-        gig = base | {"category": "gig", "gig_gross": "100", "platform_fee": "10", "note": "Fictional payout"}
-        post = lambda path, data: client.post(root + "/records/" + path, json=data)
-        for invalid in ({"platform_fee": "101"}, {"platform_fee": "-1"}, {"gig_gross": ""},
-                        {"category": "other"}, {"amount": "90"}):
-            with self.subTest(invalid=invalid):
-                self.assertEqual(post("income", gig | invalid).status_code, 400)
+        period = f"/api/v1/dashboard?start=2025-01-01&end=2025-04-30&household={household}"
+        base = {"person": person, "date": "2025-04-03"}
+        def post(path, data):
+            return client.post(root + "/records/" + path, json=base | data)
+
+        gig = {"category": "gig", "amount": "90", "note": "Fictional payout"}
+        self.assertEqual(post("income", gig | {"platform_fee": "10"}).status_code, 400)
         self.assertEqual(post("income", gig).status_code, 201)
-        self.assertEqual(post("expense", base | {"category": "work", "amount": "20", "note": "Fictional supplies"}).status_code, 201)
-        self.assertEqual(post("expense", base | {"category": "vehicle", "amount": "30", "note": "Fictional vehicle cost"}).status_code, 201)
-        self.assertEqual(post("mileage", base | {"work_miles": "50", "total_miles": "100"}).status_code, 201)
+        self.assertEqual(post("income", {"category": "paycheck", "amount": "30", "note": "Payroll"}).status_code, 201)
+        self.assertEqual(post("expense", {"category": "work", "amount": "20", "note": "Supplies"}).status_code, 201)
+        self.assertEqual(post("expense", {"category": "vehicle", "amount": "30", "note": "Fuel"}).status_code, 201)
+        self.assertEqual(post("mileage", {"work_miles": "50", "total_miles": "100"}).status_code, 201)
 
-        loaded = create_api().test_client().get(period).json
-        row = loaded["rows"][0]
-        self.assertEqual((row["gig_gross"], row["gig_fees"], row["gig_deposits"]), ("100.00", "10.00", "90.00"))
-        self.assertEqual(row["gig_cash_after_work_costs"], "70.00")
-        self.assertEqual(row["actual_vehicle_estimate"], "15.00")
-        self.assertEqual(row["gig_profit_estimate"], "55.00")
-        self.assertEqual(loaded["gross"], "90.00")
-        self.assertEqual((loaded["income"][0]["amount"], loaded["income"][0]["platform_fee"]), ("90.00", "10.00"))
+        actual = create_api().test_client().get(period).json
+        row = actual["rows"][0]
+        self.assertEqual(row["gig_income"], "90.00")
+        self.assertEqual(row["business_use_pct"], "50.00")
+        self.assertEqual(actual["mileage"][0]["business_use_pct"], "50.00")
+        self.assertEqual(row["vehicle_expenses"], "15.00")
+        self.assertEqual(row["self_employment_net"], "55.00")
+        self.assertEqual((actual["gross"], actual["business_expenses"], actual["net"]), ("120.00", "35.00", "85.00"))
+        self.assertEqual(actual["monthly"][-1], {"month": "2025-04", "gross": "120.00", "business_expenses": "35.00", "net": "85.00"})
+        self.assertEqual(actual["trailing_average"]["net"], "28.33")
+        self.assertEqual(actual["year_to_date_average"]["gross"], "30.00")
+        self.assertEqual(actual["year_to_date_average"]["net"], "21.25")
+        self.assertNotIn("platform_fee", actual["income"][0])
 
-        # Mileage is optional. Cash is still known; business vehicle allocation is not.
-        self.assertEqual(post("mileage/remove", base | {"confirm": "yes"}).status_code, 200)
-        no_miles = client.get(period).json["rows"][0]
-        self.assertEqual(no_miles["gig_cash_after_work_costs"], "70.00")
-        self.assertIsNone(no_miles["gig_profit_estimate"])
+        standard = period + "&vehicle_method=mileage&rate="
+        for rate in ("0.5", "0.50", "0.500", "0.5251"):
+            with self.subTest(rate=rate):
+                self.assertEqual(client.get(standard + rate).status_code, 200)
+        for rate in ("", "0", "-0.5", "0.12345"):
+            self.assertEqual(client.get(standard + rate).status_code, 400)
+        alternate = client.get(standard + "0.5251").json
+        self.assertEqual(alternate["rows"][0]["vehicle_expenses"], "26.26")
+        self.assertEqual((alternate["business_expenses"], alternate["net"]), ("46.26", "73.74"))
+        comparison = client.get(period + "&rate=0.5251").json
+        self.assertEqual(comparison["net"], "85.00")
+        self.assertEqual(comparison["vehicle_comparison"], alternate["vehicle_comparison"])
+        self.assertEqual(comparison["vehicle_comparison"]["actual"]["net"], "85.00")
+        self.assertEqual(comparison["vehicle_comparison"]["mileage"]["net"], "73.74")
 
-        # A withheld fee can consume an entire payment, and must not turn a known zero into an unknown.
-        self.assertEqual(post("income", gig | {"gig_gross": "5", "platform_fee": "5"}).status_code, 201)
-        self.assertEqual(client.get(period).json["rows"][0]["gig_deposits"], "90.00")
-
-        # Do not infer whether older or amount-only records were gross or deposits.
-        unclassified = base | {"category": "gig", "amount": "12", "note": "Single amount"}
-        self.assertEqual(post("income", unclassified).status_code, 201)
-        mixed = client.get(period).json["rows"][0]
-        self.assertEqual(mixed["unclassified_gig_count"], 1)
-        self.assertEqual(mixed["gig_deposits"], "90.00")
-        self.assertIsNone(mixed["gig_cash_after_work_costs"])
-        self.assertIsNone(mixed["gig_profit_estimate"])
+        self.assertEqual(post("mileage/remove", {"confirm": "yes"}).status_code, 200)
+        missing = client.get(period).json
+        self.assertEqual(missing["gross"], "120.00")
+        self.assertIsNone(missing["net"])
+        self.assertIsNone(missing["monthly"][-1]["net"])

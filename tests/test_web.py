@@ -31,17 +31,21 @@ class DashboardTest(unittest.TestCase):
         day = "2026-03-06"
         period = dict(start="2026-01-01", end="2026-12-31", rate="0.50")
         add = "/household/1/add"
-        income = dict(kind="income", person="1", date=day, gig_gross="200", platform_fee="0", category="gig", note="Example payout")
+        income = dict(kind="income", person="1", date=day, amount="200", category="gig", note="Example payout")
         response = post(add, **period, **income)
         self.assertIn(b"Record saved.", response.data)
         self.assertIn(b"$200.00", response.data)
         response = post(add, **period, kind="expense", person="1", date=day,
                         amount="50", category="vehicle", note="Example fuel")
-        self.assertIn(b"Estimated gig profit</dt><dd>Unavailable", response.data)
+        self.assertIn(b"Net Income</dt><dd>Unavailable", response.data)
         mileage = dict(kind="mileage", person="1", date=day, work_miles="25", total_miles="50")
         response = post(add, **period, **mileage)
         self.assertIn(b"$175.00", response.data)
-        self.assertIn(b"$12.50", response.data)
+        self.assertIn(b"50.00% business", response.data)
+        self.assertIn(b"3-month average", response.data)
+        self.assertIn(b"Year-to-date monthly average", response.data)
+        self.assertIn(b"$187.50", view("/?start=2026-01-01&end=2026-12-31&vehicle_method=mileage&rate=0.5000").data)
+        self.assertNotIn(b"Platform fee", response.data)
         self.assertIn(b"already exists", post(add, **period, **mileage).data)
         self.assertIn(b"cannot be greater", post(add, **(mileage | {"work_miles": "99"})).data)
 

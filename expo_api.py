@@ -162,12 +162,12 @@ def create_api(*, owner_preview=False):
 
     @app.get("/api/v1/dashboard")
     def dashboard():
-        start, end, rate = report_period(request.args)
+        start, end, method, rate = report_period(request.args)
         chosen = key(request.args["household"]) if request.args.get("household") else None
         with ledger() as conn:
             if not cloud:
                 conn.read_only = True
-            data = dashboard_data(conn, chosen, start, end, rate)
+            data = dashboard_data(conn, chosen, start, end, method, rate)
         return jsonify(data)
 
     @app.post("/api/v1/households")

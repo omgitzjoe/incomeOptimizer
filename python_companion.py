@@ -2,13 +2,14 @@
 
 import argparse
 from datetime import date
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation
 import os
+import re
 
 import psycopg
 from psycopg.rows import dict_row
 
-from ledger_report import report_rows
+from ledger_report import report_rows, time_summary, totals, vehicle_comparison
 
 
 def positive_id(value: str) -> int:
@@ -19,11 +20,13 @@ def positive_id(value: str) -> int:
 
 
 def rate_per_mile(value: str) -> Decimal:
+    if not re.fullmatch(r"[0-9]{1,3}(\.[0-9]{1,4})?", value):
+        raise argparse.ArgumentTypeError("enter a mileage rate with up to four decimal places")
     try:
         rate = Decimal(value)
     except InvalidOperation as exc:
         raise argparse.ArgumentTypeError("enter a decimal amount per mile") from exc
-    if not rate.is_finite() or not 0 <= rate <= 1000:
+    if not rate.is_finite() or not 0 < rate < 1000:
         raise argparse.ArgumentTypeError("mileage rate must be between 0 and 1000")
     return rate
 
@@ -43,7 +46,7 @@ def show_households(conn: psycopg.Connection) -> None:
 
 
 def show_report(conn: psycopg.Connection, args: argparse.Namespace) -> bool:
-    rows = report_rows(conn, args.household, args.start, args.end)
+    rows = report_rows(conn, args.household, args.start, args.end, args.mileage_rate)
     if not rows:
         print(f"No people found in household {args.household}.")
         return False
@@ -52,37 +55,37 @@ def show_report(conn: psycopg.Connection, args: argparse.Namespace) -> bool:
     for row in rows:
         print(f"\n{row['person_name']}")
         print(f"  Paychecks: {money(row['paycheck_income'])}")
-        if row["gig_gross"] is not None:
-            print(f"  Known gross gig earnings: {money(row['gig_gross'])}")
-            print(f"  Platform fees withheld: {money(row['gig_fees'])}")
-            print(f"  Known gig deposits: {money(row['gig_deposits'])}")
-            print(f"  Gig cash after work costs: {money(row['gig_cash_after_work_costs'])}")
-        if row["unclassified_gig_count"]:
-            print("  Some gig entries are unclassified; cash and profit totals are unavailable.")
+        print(f"  Self-employment: {money(row['gig_income'])}")
         print(f"  Other income: {money(row['other_income'])}")
-        print(f"  Other work spending: {money(row['other_work_spending'])}")
-        print(f"  Recorded vehicle spending: {money(row['vehicle_spending'])}")
-        work_miles, total_miles = row["work_miles"], row["total_miles"]
-        if total_miles is None:
+        if row["total_miles"] is None:
             print("  Mileage: no records in this period")
         else:
-            print(f"  Mileage: {work_miles:,.2f} work / {total_miles:,.2f} total")
-        actual = row["actual_vehicle_estimate"]
-        print(f"  Allocated vehicle estimate: {money(actual)}")
-        if row["gig_gross"] is not None or row["unclassified_gig_count"]:
-            print(f"  Estimated gig profit: {money(row['gig_profit_estimate'])}")
-        if actual is None:
-            print("  Business-use share is unknown because no positive total mileage was recorded.")
-        if args.mileage_rate is not None:
-            standard = (
-                None if work_miles is None or not total_miles
-                else (work_miles * args.mileage_rate).quantize(Decimal("0.01"), ROUND_HALF_UP)
-            )
-            print(f"  Mileage estimate at the supplied rate: {money(standard)}")
+            use = row["business_use_pct"]
+            usage = "unknown" if use is None else f"{use}%"
+            print(f"  Mileage: {row['work_miles']} work / {row['total_miles']} total ({usage} business use)")
+        print(f"  Vehicle Expenses: {money(row['vehicle_expenses'])}")
+        print(f"  Business Expenses: {money(row['business_expenses'])}")
+        print(f"  Net Income: {money(row['net'])}")
 
-    gross = sum(row["paycheck_income"] + row["gig_income"] + row["other_income"] for row in rows)
-    print(f"\nHousehold recorded income: {money(gross)}")
+        print(f"  Net self-employment: {money(row['self_employment_net'])}")
+
+    print_totals("Selected period", totals(rows))
+    comparison = vehicle_comparison(rows, args.mileage_rate)
+    for name, option in comparison.items():
+        if option is not None:
+            print_totals(f"Compare: {name}", option)
+    summary = time_summary(conn, args.household, args.end, args.mileage_rate)
+    for item in summary["monthly"]:
+        print_totals(item["month"], item)
+    print_totals("3-month average", summary["trailing_average"])
+    print_totals("Year-to-date monthly average", summary["year_to_date_average"])
     return True
+
+
+
+def print_totals(label, row):
+    print(f"{label} | Gross Income: {money(row['gross'])} | "
+          f"Business Expenses: {money(row['business_expenses'])} | Net Income: {money(row['net'])}")
 
 
 def main() -> int:
@@ -93,7 +96,7 @@ def main() -> int:
     report.add_argument("--household", type=positive_id, required=True)
     report.add_argument("--start", type=date.fromisoformat, required=True, help="YYYY-MM-DD")
     report.add_argument("--end", type=date.fromisoformat, required=True, help="YYYY-MM-DD, inclusive")
-    report.add_argument("--mileage-rate", type=rate_per_mile, help="optional example dollars per mile")
+    report.add_argument("--mileage-rate", type=rate_per_mile, help="use business mileage instead of actual vehicle expenses, at this rate")
     args = parser.parse_args()
     if args.command == "report" and args.end < args.start:
         parser.error("--end cannot be earlier than --start")

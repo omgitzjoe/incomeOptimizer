@@ -2,26 +2,26 @@ import { Platform } from 'react-native';
 import { auth } from './auth';
 
 export type Household = { id: number; name: string };
-export type Person = {
+export type Totals = { gross: string; business_expenses: string | null; net: string | null };
+export type VehicleTotal = Totals & { vehicle_expenses: string | null };
+export type Person = Totals & {
   person_id: number; person_name: string;
   paycheck_income: string; gig_income: string; other_income: string;
-  vehicle_spending: string; other_work_spending: string; net_gig_estimate: string | null;
   work_miles: string | null; total_miles: string | null;
-  actual_vehicle_estimate: string | null; mileage_estimate: string | null;
-  gig_gross?: string | null; gig_fees?: string | null; gig_deposits?: string | null;
-  unclassified_gig_count?: number;
-  gig_cash_after_work_costs?: string | null; gig_profit_estimate?: string | null;
+  business_use_pct: string | null; vehicle_expenses: string | null; self_employment_net: string | null;
 };
-export type Entry = { id: number; entry_date: string; note: string; kind: string; amount: string; person: string; gig_gross?: string | null; platform_fee?: string | null };
-export type Mileage = { person_id: number; week_ending: string; person: string; work_miles: string; total_miles: string };
-export type Dashboard = {
+export type Entry = { id: number; entry_date: string; note: string; kind: string; amount: string; person: string };
+export type Mileage = { person_id: number; week_ending: string; person: string; work_miles: string; total_miles: string; business_use_pct: string | null };
+export type Dashboard = Partial<Totals> & {
   households: Household[]; selected?: Household; rows?: Person[];
   income?: Entry[]; expenses?: Entry[]; mileage?: Mileage[];
-  gross?: string; spending?: string; net?: string | null;
+  as_of?: string; monthly?: (Totals & { month: string })[];
+  trailing_average?: Totals; year_to_date_average?: Totals;
+  vehicle_comparison?: { actual: VehicleTotal; mileage: VehicleTotal | null };
 };
 export const kinds = ['income', 'expense', 'mileage'] as const;
 export type Kind = typeof kinds[number];
-export type Period = { start: string; end: string; rate: string };
+export type Period = { start: string; end: string; vehicle_method: "actual" | "mileage"; rate: string };
 
 const base = Platform.OS === 'web' ? '' : (
   process.env.EXPO_PUBLIC_API_URL || (Platform.OS === 'android' ? 'http://10.0.2.2:5051' : 'http://127.0.0.1:5051')
