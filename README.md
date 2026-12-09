@@ -1,10 +1,10 @@
 # Income Optimizer
 
-A local browser app and command-line tool that summarizes paychecks, gig income, expenses, and mileage for a household over dates you choose. PostgreSQL does the math; Python displays the results. Use the browser to add records and review reports. The repository contains no personal records or credentials.
+A web and Android ledger with a local browser demo and command-line tool that summarizes paychecks, gig income, expenses, and mileage for a household over dates you choose. PostgreSQL does the math; Python displays the results. Use the browser to add records and review reports. The repository contains no personal records or credentials.
 
 ## Try the Expo frontend (Android and web)
 
-This is the shared TypeScript interface in `frontend/`. It uses the same Flask/PostgreSQL ledger and reports as the original browser app. No sign-in or public deployment yet: use only the fictional fixtures and keep the API bound to localhost.
+This is the shared TypeScript interface in `frontend/`. It uses the same Flask/PostgreSQL ledger and reports as the original browser app. These steps use the localhost demo and fictional fixtures. See **Cloud mode** for account sign-in.
 
 1. Use **Node 22.13+**, Python and PostgreSQL. Follow **Run the demo** below to create `income_optimizer_demo`, apply `db/schema.sql` and load `db/demo.sql`. Install the Python dependencies. Use the same write-capable local PostgreSQL role described under **Open the browser app**.
 2. Build the web bundle from the repository root:
@@ -41,6 +41,38 @@ npm start -- --localhost
 ```
 
 Open the local Expo Go development URL on the connected phone. In Bash, set the API URL with `export EXPO_PUBLIC_API_URL=http://127.0.0.1:5051`. Do not switch the Flask demo to a public or LAN bind to make the phone connect. `npm run build:android` exports the Android JavaScript bundle for verification; it does not produce an APK.
+
+## Cloud mode
+
+Use a dedicated Supabase project with MFA on its owner account. The app has ordinary user sessions and no app-wide administrator role.
+
+1. On an empty project, apply `db/schema.sql` as the database owner. Create a dedicated `income_cloud` login with a unique generated password, no privileged role memberships and no ownership of application objects. Then apply `db/cloud_auth.sql` as the database owner. Skip the demo seed. Keep `income_optimizer` out of Supabase's exposed Data API schemas.
+2. Enable email confirmation, configure production SMTP, and put `{{ .Token }}` in both the **Confirm sign up** and **Magic link or OTP** templates so first-time and returning users receive a code. Set the email OTP lifetime to 600 seconds and configure Auth rate limits. Disable anonymous Auth. The app verifies sessions against Supabase Auth and creates the user's private household on first sign-in. Household invites are reserved for a later release.
+3. Set the API environment below. Supply the database connection string from your host's secret store, and use the Supabase database CA and a hostname that matches the certificate. Enable SSL enforcement for PostgreSQL in Supabase. The API requires certificate-verified TLS and checks that it is using the restricted role with row-level security active.
+
+   | Variable | Value |
+   |---|---|
+   | `INCOME_EXPO_CLOUD` | `1` |
+   | `SUPABASE_URL` | `https://<project-ref>.supabase.co` |
+   | `SUPABASE_PUBLISHABLE_KEY` | Project publishable key |
+   | `INCOME_APP_HOST` | Public API/web hostname, without a scheme or port |
+   | `INCOME_DATABASE_URL` | Restricted PostgreSQL login connection string |
+   | `INCOME_DATABASE_CA` | Path to the database CA certificate |
+
+4. Build the Expo app with `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` set to the same project. Set `EXPO_PUBLIC_API_URL` to the public HTTPS origin for native builds. The web build uses the same origin as its Flask API. Start `python expo_api.py` behind an HTTPS reverse proxy that preserves the public Host header and forwards to loopback port 5051. Cloud sessions currently live in memory and require another code after a full app restart or page reload.
+
+Keep production credentials and data out of GitHub and CI. Run the suite locally against a **disposable** PostgreSQL instance with a user allowed to create test databases and roles:
+
+```sh
+python tests/run_suite.py
+cd frontend
+npm ci
+npm run typecheck
+npm run build:web
+npm run build:android
+```
+
+GitHub Actions runs these checks on pull requests and pushes to `main`. The database tests use fictional records and stub the external Auth endpoint. Before going live, verify code delivery for new and returning users and confirm the hosted database connection works with TLS verification.
 
 ## Open the browser app
 
@@ -106,4 +138,4 @@ psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f tests/demo_checks.sql
 - **Mileage weeks** store one work-mile and total-mile summary per person per week-ending date. The database rejects duplicates and impossible totals.
 - **Household report** totals each source before combining them. It avoids counting one paycheck multiple times just because the person has multiple expenses, and it can report past years without changing the SQL.
 
-The original proposal is historical. This is a fresh PostgreSQL schema, not an automatic migration of a MySQL database. It has not been deployed. The local app and CLI let their operators select any household the database role can read. Before hosting it for separate users, add authenticated household membership, enforce access at the API and database, and verify cross-household denial with separate accounts.
+The original proposal is historical. This is a fresh PostgreSQL schema, not an automatic migration of a MySQL database. It has not been deployed. The local app and CLI let their operators select any household their local database role can read. Cloud mode uses the restricted role and row policies described above.

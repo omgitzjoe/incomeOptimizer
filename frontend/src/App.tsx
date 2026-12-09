@@ -3,9 +3,10 @@ import type { ComponentRef } from 'react';
 import { ActivityIndicator, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
-  add, dollars, getDashboard, kinds, newHousehold, newPerson, remove,
+  add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, remove,
 } from './api';
 import type { Dashboard, Kind, Period, Person } from './api';
+import { auth } from './auth';
 import { Button, Field, Heading, Panel, color, styles } from './ui';
 
 const demoPeriod = { start: '2026-01-01', end: '2026-12-31', rate: '' };
@@ -46,13 +47,114 @@ function PersonCard({ person, showRate }: { person: Person; showRate: boolean })
 }
 
 export default function App() {
-  return <SafeAreaProvider><AppShell /></SafeAreaProvider>;
+  return <SafeAreaProvider>{auth ? <AccountGate /> : <AppShell />}</SafeAreaProvider>;
 }
 
-function AppShell() {
+function AccountGate() {
+  const [email, setEmail] = useState('');
+  const [sentTo, setSentTo] = useState('');
+  const [code, setCode] = useState('');
+  const [userId, setUserId] = useState<string>();
+  const [ready, setReady] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [resendAt, setResendAt] = useState(0);
+  const [now, setNow] = useState(Date.now);
+  const lock = useRef(false);
+
+  useEffect(() => {
+    const subscription = auth!.onAuthStateChange((_event, session) => {
+      setUserId(session?.user.id);
+      if (!session) setReady(false);
+    });
+    return () => subscription.data.subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (now >= resendAt) return;
+    const timer = setTimeout(() => setNow(Date.now()), 1000);
+    return () => clearTimeout(timer);
+  }, [now, resendAt]);
+
+  const run = async (action: () => Promise<void>) => {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      await action();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Please try again.');
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  };
+
+  const send = () => void run(async () => {
+    const address = email.trim().toLowerCase();
+    const result = await auth!.signInWithOtp({ email: address });
+    if (result.error) throw new Error('Could not send a code. Check the address or try again shortly.');
+    const time = Date.now();
+    setNow(time);
+    setResendAt(time + 60_000);
+    setSentTo(address);
+    setCode('');
+  });
+  const finish = async () => {
+    await initializeAccount();
+    setReady(true);
+  };
+  const verify = () => void run(async () => {
+    const result = await auth!.verifyOtp({ email: sentTo, token: code, type: 'email' });
+    if (result.error || !result.data.session) throw new Error('That code could not be verified. Check it or request a new one.');
+    setCode('');
+    await finish();
+  });
+  const signOut = () => void run(async () => {
+    const result = await auth!.signOut({ scope: 'local' });
+    if (result.error) throw new Error('Could not sign out. Close the app or tab to clear this session.');
+    setSentTo('');
+    setCode('');
+    setResendAt(0);
+  });
+
+  if (ready && userId) return <AppShell key={userId} signOut={signOut} accountError={error} />;
+  const seconds = Math.max(0, Math.ceil((resendAt - now) / 1000));
+  return <SafeAreaView style={screen.root}>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={screen.scroll}>
+      <View style={screen.content}>
+        <Panel>
+          <Heading>{userId ? 'Set up your household' : 'Sign in to Income Optimizer'}</Heading>
+          {userId ? <>
+            <Button text="Open my household" disabled={busy} onPress={() => void run(finish)} />
+            <Button text="Sign out" variant="line" disabled={busy} onPress={signOut} />
+          </> : sentTo ? <>
+            <Text style={styles.text}>Enter the code sent to {sentTo}.</Text>
+            <Field label="Six-digit code" value={code} change={(value) => setCode(value.replace(/\D/g, '').slice(0, 6))}
+              maxLength={6} keyboardType="number-pad" autoComplete="one-time-code" />
+            <Button text="Verify code" disabled={busy || code.length !== 6} onPress={verify} />
+            <Button text={seconds ? `Resend in ${seconds}s` : 'Resend code'} variant="line" disabled={busy || seconds > 0} onPress={send} />
+            <Button text="Change email" variant="line" disabled={busy} onPress={() => { setSentTo(''); setCode(''); setError(''); }} />
+          </> : <>
+            <Field label="Email address" value={email} change={setEmail} keyboardType="email-address"
+              maxLength={254} autoComplete="email" />
+            <Button text="Send code" disabled={busy || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())} onPress={send} />
+          </>}
+          {busy && <ActivityIndicator accessibilityLabel="Working" color={color.green} />}
+          {error && <Text accessibilityRole="alert" style={screen.errorText}>{error}</Text>}
+        </Panel>
+      </View>
+    </ScrollView>
+  </SafeAreaView>;
+}
+
+function AppShell({ signOut, accountError }: { signOut?: () => void; accountError?: string }) {
+  const year = currentDate().slice(0, 4);
+  const initialPeriod = signOut ? { start: year + "-01-01", end: year + "-12-31", rate: "" } : demoPeriod;
   const [data, setData] = useState<Dashboard>();
-  const [draft, setDraft] = useState<Period>(demoPeriod);
-  const [applied, setApplied] = useState<Period>(demoPeriod);
+  const [draft, setDraft] = useState<Period>(initialPeriod);
+  const [applied, setApplied] = useState<Period>(initialPeriod);
   const [tab, setTab] = useState<Tab>('Overview');
   const [kind, setKind] = useState<Kind>('income');
   const [personId, setPersonId] = useState<number>();
@@ -111,7 +213,7 @@ function AppShell() {
     }
   };
 
-  useEffect(() => { void run(() => load(demoPeriod)); }, []);
+  useEffect(() => { void run(() => load(initialPeriod)); }, []);
   const selectTab = (next: Tab) => {
     setTab(next); setConfirm(undefined); setMessage(undefined);
     scroll.current?.scrollTo({ y: 0, animated: false });
@@ -170,7 +272,7 @@ function AppShell() {
       <View style={screen.content}>
         <View style={screen.header}>
           <Text style={screen.brand}>INCOME OPTIMIZER</Text>
-          <Text style={screen.badge}>LOCAL DEMO</Text>
+          {signOut ? <Button text="Sign out" variant="line" onPress={signOut} /> : <Text style={screen.badge}>LOCAL DEMO</Text>}
         </View>
         <View style={screen.hero}>
           <Text style={screen.kicker}>HOUSEHOLD LEDGER</Text>
@@ -184,8 +286,9 @@ function AppShell() {
         {busy && <ActivityIndicator accessibilityLabel="Working" color={color.green} />}
         {message && <View style={[screen.message, message.error && screen.error]}><Text accessibilityRole="alert"
           style={message.error ? screen.errorText : styles.text}>{message.text}</Text></View>}
-        {!data && !busy && <Panel><Heading>Load the demo</Heading>
-          <Text style={styles.mute}>Start the local Flask API, then retry.</Text>
+        {accountError && <Text accessibilityRole="alert" style={screen.errorText}>{accountError}</Text>}
+        {!data && !busy && <Panel><Heading>Load your ledger</Heading>
+          {!signOut && <Text style={styles.mute}>Start the local Flask API, then retry.</Text>}
           <Button text="Retry" onPress={() => void run(() => load(applied))} /></Panel>}
 
         {data && <Panel>
@@ -202,8 +305,10 @@ function AppShell() {
               onPress={() => void run(() => load(applied, household?.id))} />
           </View>
           {(manage || !household) && <>
-            <Field label="New household name" value={householdName} change={setHouseholdName} />
-            <Button text="Create household" disabled={busy || !householdName.trim()} onPress={() => void saveHousehold()} />
+            {!signOut && <>
+              <Field label="New household name" value={householdName} change={setHouseholdName} />
+              <Button text="Create household" disabled={busy || !householdName.trim()} onPress={() => void saveHousehold()} />
+            </>}
             {household && <>
               <Field label="New person name" value={personName} change={setPersonName} />
               <Button text="Add person" disabled={busy || !personName.trim()} onPress={() => void savePerson()} />

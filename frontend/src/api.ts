@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import { auth } from './auth';
 
 export type Household = { id: number; name: string };
 export type Person = {
@@ -23,22 +24,28 @@ const base = Platform.OS === 'web' ? '' : (
   process.env.EXPO_PUBLIC_API_URL || (Platform.OS === 'android' ? 'http://10.0.2.2:5051' : 'http://127.0.0.1:5051')
 ).replace(/\/$/, '');
 
+if (auth && Platform.OS !== 'web' && !base.startsWith('https://')) {
+  throw new Error('Configure the HTTPS API URL for the cloud mobile app.');
+}
+
 async function request<T>(path: string, data?: Record<string, string>): Promise<T> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {
     let response: Response;
     try {
+      const session = auth ? (await auth.getSession()).data.session : null;
+      if (auth && !session) throw new Error('Sign in to continue.');
       response = await fetch(base + '/api/v1' + path, {
-        headers: { Accept: 'application/json', ...(data ? { 'Content-Type': 'application/json' } : {}) },
+        headers: { Accept: 'application/json', ...(session ? { Authorization: 'Bearer ' + session.access_token } : {}), ...(data ? { 'Content-Type': 'application/json' } : {}) },
         method: data ? 'POST' : 'GET', body: data ? JSON.stringify(data) : undefined,
         signal: controller.signal,
       });
     } catch {
-      throw new Error('Could not reach the demo server. Make sure expo_api.py is running.');
+      throw new Error(auth ? 'Could not connect. Sign in again if your session has ended.' : 'Could not reach the demo server. Make sure expo_api.py is running.');
     }
     if (!response.headers.get('content-type')?.includes('application/json')) {
-      throw new Error('The demo server returned an unexpected response.');
+      throw new Error('The server returned an unexpected response.');
     }
     const json = await response.json();
     if (!response.ok) throw new Error(json.error || 'That request could not be completed.');
@@ -53,6 +60,7 @@ export function getDashboard(period: Period, household?: number) {
   if (household) query.set('household', String(household));
   return request<Dashboard>('/dashboard?' + query.toString());
 }
+export const initializeAccount = () => request<{ ready: boolean }>('/account', {});
 export const newHousehold = (name: string) => request<{ id: number }>('/households', { name });
 export const newPerson = (id: number, name: string) => request<{ id: number }>(`/households/${id}/people`, { name });
 export const add = (id: number, kind: Kind, data: Record<string, string>) =>

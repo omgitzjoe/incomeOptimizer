@@ -1,0 +1,119 @@
+"""Exercise API authorization against a disposable PostgreSQL database."""
+
+from contextlib import closing
+from io import BytesIO
+import os
+import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
+from uuid import UUID
+
+import psycopg
+
+from cloud_auth import AuthUnavailable, verify_user
+from expo_api import create_api
+
+
+USERS = {"alice": UUID(int=1), "bob": UUID(int=2)}
+CLOUD_ENV = {
+    "INCOME_EXPO_CLOUD": "1",
+    "INCOME_EXPO_DEMO": "",
+    "SUPABASE_URL": "https://test.supabase.co",
+    "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_dummy",
+    "INCOME_DATABASE_URL": "user=income_cloud",
+    "INCOME_DATABASE_CA": "test.pem",
+    "INCOME_APP_HOST": "ledger.test",
+}
+
+
+class TokenVerification(unittest.TestCase):
+    @patch("cloud_auth.build_opener")
+    def test_provider_identity_and_errors(self, opener):
+        def verify(header):
+            return verify_user(CLOUD_ENV["SUPABASE_URL"], CLOUD_ENV["SUPABASE_PUBLISHABLE_KEY"], header)
+
+        self.assertIsNone(verify("no token"))
+        opener.assert_not_called()
+        remote = opener.return_value.open
+        remote.return_value = BytesIO(b'{"id":"00000000-0000-0000-0000-000000000001"}')
+        self.assertEqual(verify("Bearer signed.test.token"), USERS["alice"])
+        self.assertEqual(remote.call_args.args[0].headers["Authorization"], "Bearer signed.test.token")
+        remote.return_value = BytesIO(b'{"id":"00000000-0000-0000-0000-000000000001","is_anonymous":true}')
+        self.assertIsNone(verify("Bearer signed.test.token"))
+        for status in (401, 503):
+            remote.side_effect = HTTPError("https://test.supabase.co", status, "", {}, None)
+            if status == 401:
+                self.assertIsNone(verify("Bearer signed.test.token"))
+            else:
+                with self.assertRaises(AuthUnavailable):
+                    verify("Bearer signed.test.token")
+
+
+@unittest.skipUnless(os.getenv("PGDATABASE", "").endswith("_cloud_test"), "requires disposable *_cloud_test database")
+class HouseholdIsolation(unittest.TestCase):
+    def test_account_and_ledger_isolation(self):
+        connect = psycopg.connect
+
+        def local_connection(_dsn, **options):
+            # CI uses local PostgreSQL. Production must still require verified TLS.
+            self.assertEqual(options.pop("sslmode"), "verify-full")
+            self.assertEqual(options.pop("sslrootcert"), "test.pem")
+            self.assertEqual(options.pop("gssencmode"), "disable")
+            conn = connect(**options)
+            conn.execute("SET ROLE income_cloud")
+            return conn
+
+        with patch.dict(os.environ, CLOUD_ENV), patch(
+            "expo_api.verify_user", side_effect=lambda _url, _key, header: USERS.get(header.removeprefix("Bearer "))
+        ), patch("expo_api.psycopg.connect", side_effect=local_connection):
+            client = create_api().test_client()
+
+            def call(path, user="", payload=None, **headers):
+                return client.open(
+                    "/api/v1" + path, base_url="https://ledger.test", json=payload,
+                    method="GET" if payload is None else "POST",
+                    headers={"Authorization": "Bearer " + user, **headers},
+                )
+
+            def dashboard(user, household=None):
+                query = "&household=" + str(household) if household is not None else ""
+                return call("/dashboard?start=2026-01-01&end=2026-12-31" + query, user)
+
+            self.assertEqual(dashboard("").status_code, 401)
+            self.assertEqual(dashboard("revoked").status_code, 401)
+            self.assertEqual(call("/account", "alice", {}, Origin="https://outside.test").status_code, 403)
+            for user in USERS:
+                for _ in range(2):
+                    self.assertEqual(call("/account", user, {}).status_code, 200)
+            alice = dashboard("alice").json
+            bob = dashboard("bob").json
+            self.assertEqual(len(alice["households"]), 1)
+            self.assertEqual(len(alice["rows"]), 1)
+            aid = alice["selected"]["id"]
+            bid = bob["selected"]["id"]
+            pid = alice["rows"][0]["person_id"]
+            self.assertNotEqual(aid, bid)
+            self.assertEqual(dashboard("bob", aid).status_code, 400)
+            self.assertEqual(call(f"/households/{aid}/people", "bob", {"name": "Unexpected"}).status_code, 400)
+
+            income = dict(person=str(pid), date="2026-05-10", category="gig", amount="50.00", note="Isolated payment")
+            self.assertEqual(call(f"/households/{aid}/records/income", "alice", income).status_code, 201)
+            self.assertEqual(call(f"/households/{bid}/records/income", "bob", income).status_code, 400)
+            entry = dashboard("alice").json["income"][0]["id"]
+            response = call(f"/households/{bid}/records/income/remove", "bob", {"entry": str(entry), "confirm": "yes"})
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(dashboard("alice").json["gross"], "50.00")
+            self.assertEqual(dashboard("bob").json["income"], [])
+
+        with closing(connect()) as conn, conn.transaction():
+            conn.execute("SET LOCAL ROLE income_cloud")
+            conn.execute("SELECT set_config('income.user_id', %s, true)", (str(USERS["bob"]),))
+            self.assertEqual(conn.execute(
+                "SELECT count(*) FROM income_optimizer.household_report(%s::bigint, '[2026-01-01,2027-01-01)'::daterange)",
+                (aid,),
+            ).fetchone()[0], 0)
+            self.assertEqual(conn.execute(
+                "DELETE FROM income_optimizer.income_entries WHERE id = %s", (entry,),
+            ).rowcount, 0)
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+                conn.execute("INSERT INTO income_optimizer.people(household_id, name) VALUES (%s, 'Blocked')", (aid,))

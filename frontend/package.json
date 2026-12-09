@@ -3,7 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "main": "index.ts",
-  "engines": { "node": ">=22.13.0" },
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "scripts": {
     "start": "expo start",
     "typecheck": "tsc --noEmit",
@@ -12,6 +14,7 @@
   },
   "dependencies": {
     "@expo/metro-runtime": "~58.0.18",
+    "@supabase/supabase-js": "2.120.0",
     "expo": "~58.1.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
