@@ -147,3 +147,9 @@ psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f tests/demo_checks.sql
 - **Household report** totals each source before combining them. It avoids counting one paycheck multiple times just because the person has multiple expenses, and it can report past years without changing the SQL.
 
 The original proposal is historical. This is a fresh PostgreSQL schema, not an automatic migration of a MySQL database. It has not been deployed. The local app and CLI let their operators select any household their local database role can read. Cloud mode uses the restricted role and row policies described above.
+
+### Protected Vercel test deployment
+
+1. Use a dedicated personal Vercel project. Confirm **Deployment Protection → Vercel Authentication → Standard Protection** before deployment. Do not connect automatic production deployment or promote this preview. Open the unique deployment URL, not a production or branch alias.
+2. Scope all app configuration to **Preview** only. Use the Cloud mode variables above, the owner UUID, `INCOME_VERCEL_PREVIEW=1`, and `INCOME_DATABASE_CA_PEM` containing the Supabase database CA certificate instead of a local CA path. Vercel supplies `VERCEL_URL`; the app derives its allowed hostname from that value. Use the restricted session-pooler PostgreSQL connection and keep its credential in the host’s secret store.
+3. Build with the public Supabase URL/key and code length (eight for the current test project). Deploy without `--prod`. Verify a signed-out request to the preview URL hits Vercel’s sign-in wall before any financial data or app secrets are connected. After connecting the test database, repeat the access check and run the fictional $20 test described above. Production URLs do not serve the app.

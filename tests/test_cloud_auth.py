@@ -172,3 +172,16 @@ class HouseholdIsolation(unittest.TestCase):
             self.assertEqual(request(reopened, records + "/remove", "other", order).status_code, 403)
             self.assertEqual(request(reopened, records + "/remove", "owner", order).status_code, 200)
             self.assertEqual(request(create_owner_preview().test_client(), dashboard, "owner").json["income"], [])
+
+
+class VercelPreviewGate(unittest.TestCase):
+    def test_production_and_unenabled_preview_serve_no_app(self):
+        from app import create_vercel_preview
+
+        for mode, enabled in (("production", "1"), ("development", "1"), ("preview", "0")):
+            with self.subTest(mode=mode), patch.dict(
+                os.environ, {"VERCEL_ENV": mode, "INCOME_VERCEL_PREVIEW": enabled}
+            ):
+                client = create_vercel_preview().test_client()
+                self.assertEqual(client.get("/").status_code, 404)
+                self.assertEqual(client.get("/api/v1/dashboard").status_code, 404)
