@@ -13,6 +13,8 @@ from psycopg import sql
 from psycopg.rows import dict_row
 from waitress import serve
 
+from ledger_report import report_rows
+
 INCOME = {"paycheck": "Paycheck", "gig": "Gig income", "other": "Other income"}
 EXPENSES = {"vehicle": "Vehicle", "work": "Other work"}
 ENTRY_TABLES = {
@@ -81,12 +83,13 @@ def recent_entries(conn, household, kind):
     return conn.execute(
         sql.SQL("""
             SELECT e.id, e.{dated} AS entry_date, e.{note} AS note, e.kind, e.amount,
-                   p.name AS person
+                   p.name AS person{breakdown}
             FROM income_optimizer.{table} AS e
             JOIN income_optimizer.people AS p ON p.id = e.person_id
             WHERE p.household_id = %s
             ORDER BY e.{dated} DESC, e.id DESC LIMIT 25
-        """).format(table=sql.Identifier(table), dated=sql.Identifier(dated), note=sql.Identifier(note)),
+        """).format(table=sql.Identifier(table), dated=sql.Identifier(dated), note=sql.Identifier(note),
+                    breakdown=sql.SQL(", e.gig_gross, e.platform_fee" if kind == "income" else "")),
         (household,),
     ).fetchall()
 
@@ -99,10 +102,7 @@ def dashboard_data(conn, chosen, start, end, rate):
     if selected is None:
         raise InputError("That household was not found.")
     household = selected["id"]
-    rows = conn.execute("""
-        SELECT * FROM income_optimizer.household_report(%s::bigint, daterange(%s, %s, '[]'))
-        ORDER BY person_id
-    """, (household, start, end)).fetchall()
+    rows = report_rows(conn, household, start, end)
     for row in rows:
         row["mileage_estimate"] = (
             (row["work_miles"] * rate).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
@@ -152,6 +152,23 @@ def add_record(conn, form, household, kind):
     category = form.get("category")
     if category not in choices:
         raise InputError("Choose a valid category.")
+    earned, fee = form.get("gig_gross", "").strip(), form.get("platform_fee", "").strip()
+    if earned or fee:
+        if kind != "income" or category != "gig":
+            raise InputError("Earnings and a platform fee are only for gig payments.")
+        if form.get("amount", "").strip():
+            raise InputError("Enter gross earnings and the fee, or a single unclassified amount, not both.")
+        gross = decimal_value(earned, "gross earnings", 10**12)
+        platform_fee = decimal_value(fee, "platform fee", 10**12)
+        if gross <= 0 or platform_fee > gross:
+            raise InputError("Gross earnings must be positive and the fee cannot exceed earnings.")
+        conn.execute("""
+            INSERT INTO income_optimizer.income_entries
+                (person_id, received_on, kind, amount, source, gig_gross, platform_fee)
+            VALUES (%s, %s, 'gig', %s, %s, %s, %s)
+        """, (person, day(form.get("date", "")), gross - platform_fee,
+              label(form.get("note", ""), "a source"), gross, platform_fee))
+        return
     amount = decimal_value(form.get("amount", ""), "amount", 10**12, allow_negative=True)
     if not amount:
         raise InputError("Enter a nonzero amount.")

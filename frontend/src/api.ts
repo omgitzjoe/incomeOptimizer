@@ -8,8 +8,11 @@ export type Person = {
   vehicle_spending: string; other_work_spending: string; net_gig_estimate: string | null;
   work_miles: string | null; total_miles: string | null;
   actual_vehicle_estimate: string | null; mileage_estimate: string | null;
+  gig_gross?: string | null; gig_fees?: string | null; gig_deposits?: string | null;
+  unclassified_gig_count?: number;
+  gig_cash_after_work_costs?: string | null; gig_profit_estimate?: string | null;
 };
-export type Entry = { id: number; entry_date: string; note: string; kind: string; amount: string; person: string };
+export type Entry = { id: number; entry_date: string; note: string; kind: string; amount: string; person: string; gig_gross?: string | null; platform_fee?: string | null };
 export type Mileage = { person_id: number; week_ending: string; person: string; work_miles: string; total_miles: string };
 export type Dashboard = {
   households: Household[]; selected?: Household; rows?: Person[];

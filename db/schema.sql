@@ -19,8 +19,21 @@ CREATE TABLE income_optimizer.income_entries (
     person_id bigint NOT NULL REFERENCES income_optimizer.people(id),
     received_on date NOT NULL CHECK (isfinite(received_on)),
     kind text NOT NULL CHECK (kind IN ('paycheck', 'gig', 'other')),
-    amount numeric(14,2) NOT NULL CHECK (amount <> 0 AND amount <> 'NaN'::numeric),
-    source text NOT NULL CHECK (btrim(source) <> '')
+    amount numeric(14,2) NOT NULL,
+    source text NOT NULL CHECK (btrim(source) <> ''),
+    gig_gross numeric(14,2),
+    platform_fee numeric(14,2),
+    CONSTRAINT income_entries_amount_check CHECK (
+        amount <> 'NaN'::numeric AND (amount <> 0 OR gig_gross IS NOT NULL)
+    ),
+    CONSTRAINT income_entries_gig_breakdown_check CHECK (
+        (gig_gross IS NULL AND platform_fee IS NULL) OR (
+            kind = 'gig' AND gig_gross IS NOT NULL AND platform_fee IS NOT NULL
+            AND gig_gross <> 'NaN'::numeric AND platform_fee <> 'NaN'::numeric
+            AND gig_gross > 0 AND platform_fee >= 0 AND platform_fee <= gig_gross
+            AND amount = gig_gross - platform_fee
+        )
+    )
 );
 CREATE INDEX income_person_date_idx ON income_optimizer.income_entries (person_id, received_on);
 

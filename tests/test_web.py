@@ -31,13 +31,13 @@ class DashboardTest(unittest.TestCase):
         day = "2026-03-06"
         period = dict(start="2026-01-01", end="2026-12-31", rate="0.50")
         add = "/household/1/add"
-        income = dict(kind="income", person="1", date=day, amount="200", category="gig", note="Example payout")
+        income = dict(kind="income", person="1", date=day, gig_gross="200", platform_fee="0", category="gig", note="Example payout")
         response = post(add, **period, **income)
         self.assertIn(b"Record saved.", response.data)
         self.assertIn(b"$200.00", response.data)
         response = post(add, **period, kind="expense", person="1", date=day,
                         amount="50", category="vehicle", note="Example fuel")
-        self.assertIn(b"The net estimate is unavailable", response.data)
+        self.assertIn(b"Estimated gig profit</dt><dd>Unavailable", response.data)
         mileage = dict(kind="mileage", person="1", date=day, work_miles="25", total_miles="50")
         response = post(add, **period, **mileage)
         self.assertIn(b"$175.00", response.data)

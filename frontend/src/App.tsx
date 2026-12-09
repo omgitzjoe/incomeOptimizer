@@ -35,14 +35,27 @@ function PersonCard({ person, showRate }: { person: Person; showRate: boolean })
   return <View style={screen.person}>
     <Text style={screen.personName}>{person.person_name}</Text>
     <Line label="Paychecks" value={dollars(person.paycheck_income)} />
-    <Line label="Gross gig income" value={dollars(person.gig_income)} />
+    {person.gig_gross != null && <>
+      <Line label="Known gross gig earnings" value={dollars(person.gig_gross)} />
+      <Line label="Platform fees withheld" value={dollars(person.gig_fees)} />
+      <Line label="Known gig deposits" value={dollars(person.gig_deposits)} />
+      <Line label="Gig cash after work costs" value={dollars(person.gig_cash_after_work_costs)} />
+    </>}
+    {Boolean(person.unclassified_gig_count) && <Text style={styles.mute}>
+      Some gig entries only have a single recorded amount. Their earnings and deposits aren’t known, so cash and profit totals are unavailable.
+    </Text>}
     <Line label="Other income" value={dollars(person.other_income)} />
     <Line label="Vehicle spending" value={dollars(person.vehicle_spending)} />
     <Line label="Other work spending" value={dollars(person.other_work_spending)} />
     <Line label="Work / total miles" value={person.total_miles == null ? 'No records' : person.work_miles + ' / ' + person.total_miles} />
     <Line label="Allocated vehicle estimate" value={dollars(person.actual_vehicle_estimate)} />
     {showRate && <Line label="At supplied mileage rate" value={dollars(person.mileage_estimate)} />}
-    <View style={screen.subtotal}><Line label="Net gig estimate" value={dollars(person.net_gig_estimate)} /></View>
+    {(person.gig_gross != null || Boolean(person.unclassified_gig_count)) && <View style={screen.subtotal}>
+      <Line label="Estimated gig profit" value={dollars(person.gig_profit_estimate)} />
+      {person.gig_cash_after_work_costs != null && <Text style={styles.mute}>
+        Cash excludes the vehicle estimate. Estimated profit subtracts it once.
+      </Text>}
+    </View>}
   </View>;
 }
 
@@ -164,6 +177,9 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
   const [category, setCategory] = useState('paycheck');
   const [date, setDate] = useState(currentDate);
   const [amount, setAmount] = useState('');
+  const [gross, setGross] = useState('');
+  const [fee, setFee] = useState('0');
+  const [amountOnly, setAmountOnly] = useState(false);
   const [note, setNote] = useState('');
   const [work, setWork] = useState('');
   const [total, setTotal] = useState('');
@@ -180,7 +196,8 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
   const household = data?.selected;
   const people = data?.rows || [];
   const person = people.find((row) => row.person_id === personId) || people[0];
-  const clear = () => { setAmount(''); setNote(''); setWork(''); setTotal(''); };
+  const clear = () => { setAmount(''); setGross(''); setFee('0'); setAmountOnly(false); setNote(''); setWork(''); setTotal(''); };
+  const detailedGig = kind === 'income' && category === 'gig' && !amountOnly;
   const tell = (text: string, error = false, toTop = true) => {
     setMessage({ text, error });
     if (toTop) scroll.current?.scrollTo({ y: 0, animated: true });
@@ -227,7 +244,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
     const basic = { person: String(person.person_id), date };
     await add(household.id, kind, kind === 'mileage'
       ? { ...basic, work_miles: work, total_miles: total }
-      : { ...basic, category, amount, note });
+      : { ...basic, category, note, ...(detailedGig ? { gig_gross: gross, platform_fee: fee } : { amount }) });
     clear();
     await committed(date < applied.start || date > applied.end
       ? 'Record saved. Its date is outside the current report period.' : 'Record saved.');
@@ -265,7 +282,8 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
     }))
     : ((filterKind === 'income' ? data?.income : data?.expenses) || []).map((row) => ({
       id: String(row.id), main: row.note + ' · ' + dollars(row.amount),
-      sub: row.person + ' · ' + (labels[row.kind] || row.kind) + ' · ' + row.entry_date,
+      sub: row.person + ' · ' + (labels[row.kind] || row.kind) + ' · ' + row.entry_date
+        + (row.gig_gross == null ? '' : ' · Deposited; gross ' + dollars(row.gig_gross) + ', fee ' + dollars(row.platform_fee)),
       remove: { entry: String(row.id) },
     }));
 
@@ -334,9 +352,8 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
           </Panel>
           <View style={screen.stats}>
             {[
-              ['Gross income', dollars(data?.gross)],
+              ['Recorded income', dollars(data?.gross)],
               ['Recorded spending', dollars(data?.spending)],
-              ['Net gig estimate', dollars(data?.net)],
             ].map(([label, value]) => <View key={label} style={screen.stat}>
               <Text style={styles.mute}>{label}</Text><Text style={screen.statValue}>{value}</Text>
             </View>)}
@@ -344,9 +361,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
           <Panel>
             <Heading>By person</Heading>
             <Text style={styles.mute}>{applied.start} through {applied.end}</Text>
-            {data?.net === null && <Text style={styles.mute}>
-              Net gig income is unavailable if vehicle spending is recorded without positive total mileage.
-            </Text>}
+
             {!people.length && <Text style={styles.mute}>Add a person to start tracking this household.</Text>}
             <View style={screen.cards}>{people.map((row) => <PersonCard key={row.person_id}
               person={row} showRate={Boolean(applied.rate)} />)}</View>
@@ -371,10 +386,16 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
             </View> : <>
               <Text style={styles.label}>Category</Text>
               <View style={styles.row}>{categories[kind].map((option) => <Button key={option} text={labels[option]}
-                variant="line" selected={category === option} disabled={busy} onPress={() => setCategory(option)} />)}</View>
-              <Field label="Amount ($)" value={amount} change={setAmount} keyboardType="numbers-and-punctuation" maxLength={16} />
+                variant="line" selected={category === option} disabled={busy} onPress={() => { setCategory(option); setAmountOnly(false); }} />)}</View>
+              {kind === 'income' && category === 'gig' && <Button text={amountOnly ? 'Enter earnings and fee instead' : 'Only have a recorded amount?'}
+                variant="line" disabled={busy} onPress={() => setAmountOnly(!amountOnly)} />}
+              {detailedGig ? <>
+                <Field label="Gross gig earnings ($)" value={gross} change={setGross} keyboardType="decimal-pad" maxLength={16} />
+                <Field label="Platform fee withheld ($)" value={fee} change={setFee} keyboardType="decimal-pad" maxLength={16} />
+                <Text style={styles.mute}>Enter zero if there was no fee. The deposit is earnings minus the fee.</Text>
+              </> : <Field label="Amount ($)" value={amount} change={setAmount} keyboardType="numbers-and-punctuation" maxLength={16} />}
               <Field label={kind === 'income' ? 'Source' : 'Description'} value={note} change={setNote} />
-              <Text style={styles.mute}>Use a negative amount for refunds or corrections.</Text>
+              {!detailedGig && <Text style={styles.mute}>Use a negative amount for refunds or corrections. An amount-only gig entry won’t be treated as gross or as a deposit.</Text>}
             </>}
             <Button text={'Save ' + title[kind].toLowerCase()} onPress={() => void saveRecord()} disabled={busy} />
           </>}

@@ -8,6 +8,8 @@ import os
 import psycopg
 from psycopg.rows import dict_row
 
+from ledger_report import report_rows
+
 
 def positive_id(value: str) -> int:
     number = int(value)
@@ -41,14 +43,7 @@ def show_households(conn: psycopg.Connection) -> None:
 
 
 def show_report(conn: psycopg.Connection, args: argparse.Namespace) -> bool:
-    rows = conn.execute(
-        """
-        SELECT * FROM income_optimizer.household_report(
-            %s::bigint, daterange(%s, %s, '[]')
-        ) ORDER BY person_id
-        """,
-        (args.household, args.start, args.end),
-    ).fetchall()
+    rows = report_rows(conn, args.household, args.start, args.end)
     if not rows:
         print(f"No people found in household {args.household}.")
         return False
@@ -57,7 +52,13 @@ def show_report(conn: psycopg.Connection, args: argparse.Namespace) -> bool:
     for row in rows:
         print(f"\n{row['person_name']}")
         print(f"  Paychecks: {money(row['paycheck_income'])}")
-        print(f"  Gross gig income: {money(row['gig_income'])}")
+        if row["gig_gross"] is not None:
+            print(f"  Known gross gig earnings: {money(row['gig_gross'])}")
+            print(f"  Platform fees withheld: {money(row['gig_fees'])}")
+            print(f"  Known gig deposits: {money(row['gig_deposits'])}")
+            print(f"  Gig cash after work costs: {money(row['gig_cash_after_work_costs'])}")
+        if row["unclassified_gig_count"]:
+            print("  Some gig entries are unclassified; cash and profit totals are unavailable.")
         print(f"  Other income: {money(row['other_income'])}")
         print(f"  Other work spending: {money(row['other_work_spending'])}")
         print(f"  Recorded vehicle spending: {money(row['vehicle_spending'])}")
@@ -68,7 +69,8 @@ def show_report(conn: psycopg.Connection, args: argparse.Namespace) -> bool:
             print(f"  Mileage: {work_miles:,.2f} work / {total_miles:,.2f} total")
         actual = row["actual_vehicle_estimate"]
         print(f"  Allocated vehicle estimate: {money(actual)}")
-        print(f"  Net gig estimate: {money(row['net_gig_estimate'])}")
+        if row["gig_gross"] is not None or row["unclassified_gig_count"]:
+            print(f"  Estimated gig profit: {money(row['gig_profit_estimate'])}")
         if actual is None:
             print("  Business-use share is unknown because no positive total mileage was recorded.")
         if args.mileage_rate is not None:
@@ -79,10 +81,7 @@ def show_report(conn: psycopg.Connection, args: argparse.Namespace) -> bool:
             print(f"  Mileage estimate at the supplied rate: {money(standard)}")
 
     gross = sum(row["paycheck_income"] + row["gig_income"] + row["other_income"] for row in rows)
-    net_values = [row["net_gig_estimate"] for row in rows]
-    net = None if any(value is None for value in net_values) else sum(net_values)
-    print(f"\nHousehold gross income: {money(gross)}")
-    print(f"Household net gig estimate: {money(net)}")
+    print(f"\nHousehold recorded income: {money(gross)}")
     return True
 
 

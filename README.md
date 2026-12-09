@@ -105,6 +105,14 @@ python web_app.py
 
 Open **http://127.0.0.1:5050** on the same computer. Create a household and add a person; then you can log income, expenses, and weekly mileage. The report filters use inclusive dates. To correct an entry, remove the old record from Recent records and add the replacement. The app only listens on the local computer and intentionally has no account sign-in. Do not expose it on the internet or share this PostgreSQL login.
 
+### Log a gig payment
+
+Enter gross earnings and the platform fee withheld (zero if none). The app records the deposit as earnings minus the fee. For example: $100 earned, $10 fee, and $90 deposited. With a separate $20 work expense, the report shows $70 cash after work costs. A $15 mileage-based vehicle allocation reduces estimated gig profit to $55; it is not deducted from cash or counted again as a platform fee.
+
+Vehicle and other work costs are still pooled per person and period, not allocated across businesses. If vehicle spending exists but mileage is missing, cash remains available and profit is unknown. Single-amount gig entries and corrections keep their original value without guessing whether it was gross or deposited; cash and profit totals are unavailable for a period with those entries.
+
+For an existing database created before this feature, apply `db/gig_payment_breakdown.sql` once as its owner, after backing it up and before running the updated app. Do not run that upgrade on a fresh database initialized from the updated `db/schema.sql`.
+
 ## Run the demo
 
 Use PostgreSQL 17 and Python 3.10 or newer. On a local installation, run these as a PostgreSQL owner account. Start with a new, disposable database.
