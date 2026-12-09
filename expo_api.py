@@ -5,6 +5,7 @@ from datetime import date
 import os
 import re
 from pathlib import Path
+from uuid import UUID
 
 from flask import Flask, g, jsonify, request, send_from_directory
 from flask.json.provider import DefaultJSONProvider
@@ -29,9 +30,17 @@ class ISOJSONProvider(DefaultJSONProvider):
         return DefaultJSONProvider.default(value)
 
 
-def create_api():
+def create_api(*, owner_preview=False):
     cloud = os.getenv("INCOME_EXPO_CLOUD") == "1"
     trusted_hosts = ["localhost", "127.0.0.1", "10.0.2.2"]
+    owner_id = None
+    if owner_preview:
+        if not cloud:
+            raise RuntimeError("An owner preview requires cloud mode.")
+        try:
+            owner_id = UUID(os.environ["INCOME_PREVIEW_OWNER_ID"])
+        except (KeyError, ValueError) as exc:
+            raise RuntimeError("Set INCOME_PREVIEW_OWNER_ID to the allowed Supabase user ID.") from exc
     if cloud:
         if os.getenv("INCOME_EXPO_DEMO") == "1":
             raise RuntimeError("Select one API mode.")
@@ -87,6 +96,8 @@ def create_api():
             g.user_id = verify_user(url, publishable_key, request.headers.get("Authorization", ""))
             if g.user_id is None:
                 return jsonify(error="Sign in to continue."), 401
+            if owner_id is not None and g.user_id != owner_id:
+                return jsonify(error="This preview is only available to its owner."), 403
 
     @app.errorhandler(AuthUnavailable)
     def auth_unavailable(_error):
@@ -198,6 +209,11 @@ def create_api():
             remove_record(conn, body(), key(household), kind)
         return jsonify(removed=True)
 
+    @app.get("/healthz")
+    def healthz():
+        # Liveness only. Do not expose account or database details.
+        return ("", 204)
+
     @app.get("/")
     def index():
         if not (DIST / "index.html").is_file():
@@ -209,6 +225,11 @@ def create_api():
         return send_from_directory(DIST, asset)
 
     return app
+
+
+def create_owner_preview():
+    """Fail closed if preview mode is started without its single allowed user."""
+    return create_api(owner_preview=True)
 
 
 if __name__ == "__main__":

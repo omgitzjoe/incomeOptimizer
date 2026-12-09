@@ -11,7 +11,7 @@ from uuid import UUID
 import psycopg
 
 from cloud_auth import AuthUnavailable, verify_user
-from expo_api import create_api
+from expo_api import create_api, create_owner_preview
 
 
 USERS = {"alice": UUID(int=1), "bob": UUID(int=2)}
@@ -117,3 +117,58 @@ class HouseholdIsolation(unittest.TestCase):
             ).rowcount, 0)
             with self.assertRaises(psycopg.errors.InsufficientPrivilege), conn.transaction():
                 conn.execute("INSERT INTO income_optimizer.people(household_id, name) VALUES (%s, 'Blocked')", (aid,))
+
+
+    def test_owner_preview_rejects_every_other_account_and_retains_sample(self):
+        connect = psycopg.connect
+        owner = UUID(int=83)
+        other = UUID(int=84)
+
+        def local_connection(_dsn, **options):
+            self.assertEqual(options.pop("sslmode"), "verify-full")
+            options.pop("sslrootcert")
+            options.pop("gssencmode")
+            conn = connect(**options)
+            conn.execute("SET ROLE income_cloud")
+            return conn
+
+        with patch.dict(os.environ, CLOUD_ENV | {"INCOME_PREVIEW_OWNER_ID": ""}):
+            with self.assertRaisesRegex(RuntimeError, "INCOME_PREVIEW_OWNER_ID"):
+                create_owner_preview()
+
+        with patch.dict(os.environ, CLOUD_ENV | {"INCOME_PREVIEW_OWNER_ID": str(owner)}), patch(
+            "expo_api.verify_user",
+            side_effect=lambda _url, _key, header: {"Bearer owner": owner, "Bearer other": other}.get(header),
+        ), patch("expo_api.psycopg.connect", side_effect=local_connection):
+            client = create_owner_preview().test_client()
+
+            def request(client, path, token="", payload=None):
+                return client.open(
+                    "/api/v1" + path, base_url="https://ledger.test", json=payload,
+                    method="GET" if payload is None else "POST",
+                    headers={"Authorization": "Bearer " + token},
+                )
+
+            dashboard = "/dashboard?start=2026-01-01&end=2026-12-31"
+            self.assertEqual(client.get("/healthz", base_url="https://ledger.test").status_code, 204)
+            self.assertEqual(request(client, dashboard).status_code, 401)
+            self.assertEqual(request(client, "/account", "other", {}).status_code, 403)
+            self.assertEqual(request(client, dashboard, "other").status_code, 403)
+            self.assertEqual(request(client, "/account", "owner", {}).status_code, 200)
+            report = request(client, dashboard, "owner").json
+            household = report["selected"]["id"]
+            person = report["rows"][0]["person_id"]
+            records = f"/households/{household}/records/income"
+            payment = dict(person=str(person), date="2026-06-01", category="gig", amount="20.00", note="Sample only")
+            self.assertEqual(request(client, records, "other", payment).status_code, 403)
+            self.assertEqual(request(client, records, "owner", payment).status_code, 201)
+
+            reopened = create_owner_preview().test_client()
+            self.assertEqual(request(reopened, "/account", "owner", {}).status_code, 200)
+            after = request(reopened, dashboard, "owner").json
+            self.assertEqual(after["gross"], "20.00")
+            self.assertEqual(len(after["income"]), 1)
+            order = dict(entry=str(after["income"][0]["id"]), confirm="yes")
+            self.assertEqual(request(reopened, records + "/remove", "other", order).status_code, 403)
+            self.assertEqual(request(reopened, records + "/remove", "owner", order).status_code, 200)
+            self.assertEqual(request(create_owner_preview().test_client(), dashboard, "owner").json["income"], [])

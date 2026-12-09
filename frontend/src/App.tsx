@@ -6,7 +6,7 @@ import {
   add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, remove,
 } from './api';
 import type { Dashboard, Kind, Period, Person } from './api';
-import { auth } from './auth';
+import { auth, emailCodeLength, existingAccountsOnly } from './auth';
 import { Button, Field, Heading, Panel, color, styles } from './ui';
 
 const demoPeriod = { start: '2026-01-01', end: '2026-12-31', rate: '' };
@@ -93,7 +93,7 @@ function AccountGate() {
 
   const send = () => void run(async () => {
     const address = email.trim().toLowerCase();
-    const result = await auth!.signInWithOtp({ email: address });
+    const result = await auth!.signInWithOtp({ email: address, options: { shouldCreateUser: !existingAccountsOnly } });
     if (result.error) throw new Error('Could not send a code. Check the address or try again shortly.');
     const time = Date.now();
     setNow(time);
@@ -107,7 +107,10 @@ function AccountGate() {
   };
   const verify = () => void run(async () => {
     const result = await auth!.verifyOtp({ email: sentTo, token: code, type: 'email' });
-    if (result.error || !result.data.session) throw new Error('That code could not be verified. Check it or request a new one.');
+    if (result.error?.code === 'otp_expired') {
+      throw new Error('That code is invalid or expired. Use the newest email or request a fresh code.');
+    }
+    if (result.error || !result.data.session) throw new Error('Could not verify the code. Try again in a moment.');
     setCode('');
     await finish();
   });
@@ -131,9 +134,9 @@ function AccountGate() {
             <Button text="Sign out" variant="line" disabled={busy} onPress={signOut} />
           </> : sentTo ? <>
             <Text style={styles.text}>Enter the code sent to {sentTo}.</Text>
-            <Field label="Six-digit code" value={code} change={(value) => setCode(value.replace(/\D/g, '').slice(0, 6))}
-              maxLength={6} keyboardType="number-pad" autoComplete="one-time-code" />
-            <Button text="Verify code" disabled={busy || code.length !== 6} onPress={verify} />
+            <Field label={`Sign-in code (${emailCodeLength} digits)`} value={code} change={(value) => setCode(value.replace(/\D/g, '').slice(0, emailCodeLength))}
+              maxLength={emailCodeLength} keyboardType="number-pad" autoComplete="one-time-code" />
+            <Button text="Verify code" disabled={busy || code.length !== emailCodeLength} onPress={verify} />
             <Button text={seconds ? `Resend in ${seconds}s` : 'Resend code'} variant="line" disabled={busy || seconds > 0} onPress={send} />
             <Button text="Change email" variant="line" disabled={busy} onPress={() => { setSentTo(''); setCode(''); setError(''); }} />
           </> : <>
