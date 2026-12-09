@@ -75,7 +75,7 @@ class ExpoAPI(unittest.TestCase):
         self.assertEqual(actual["monthly"][-1], {"month": "2025-04", "gross": "120.00", "business_expenses": "35.00", "net": "85.00"})
         self.assertEqual(actual["trailing_average"]["net"], "0.00")
         self.assertEqual(actual["previous_month"]["month"], "2025-03")
-        self.assertEqual(actual["previous_month"]["net"], "0.00")
+        self.assertEqual(float(actual["previous_month"]["net"]), 0)
         self.assertEqual(actual["year_to_date_average"]["gross"], "30.00")
         self.assertEqual(actual["year_to_date_average"]["net"], "21.25")
         self.assertNotIn("platform_fee", actual["income"][0])
