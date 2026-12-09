@@ -1,29 +1,102 @@
-"""Shared PostgreSQL ledger report for Flask, Expo and the CLI."""
+"""Shared PostgreSQL ledger calculations for Flask, Expo and the CLI."""
+
+from datetime import date, timedelta
+from decimal import Decimal, ROUND_HALF_UP
+
+CENT = Decimal(".01")
 
 
-def report_rows(conn, household, start, end):
+def rounded(value):
+    return value.quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def business_use(work, total):
+    return None if not total else rounded(Decimal(work) * 100 / total)
+
+
+def report_rows(conn, household, start, end, rate=None):
     rows = conn.execute("""
-        WITH gig AS (
-            SELECT i.person_id, sum(i.gig_gross) AS gig_gross,
-                   sum(i.platform_fee) AS gig_fees,
-                   sum(i.amount) FILTER (WHERE i.gig_gross IS NOT NULL) AS gig_deposits,
-                   count(*) FILTER (WHERE i.gig_gross IS NULL) AS unclassified_gig_count
-            FROM income_optimizer.income_entries i
-            JOIN income_optimizer.people p ON p.id = i.person_id
-            WHERE p.household_id = %s AND i.kind = 'gig' AND i.received_on BETWEEN %s AND %s
-            GROUP BY i.person_id
-        )
-        SELECT h.*, g.gig_gross, g.gig_fees, g.gig_deposits,
-               coalesce(g.unclassified_gig_count, 0) AS unclassified_gig_count
-        FROM income_optimizer.household_report(%s::bigint, daterange(%s, %s, '[]')) h
-        LEFT JOIN gig g ON g.person_id = h.person_id
-        ORDER BY h.person_id
-    """, (household, start, end, household, start, end)).fetchall()
-    for row in rows:
-        deposits = row["gig_deposits"]
-        complete = deposits is not None and row["unclassified_gig_count"] == 0
-        cash = deposits - row["other_work_spending"] if complete else None
+        SELECT * FROM income_optimizer.household_report(%s::bigint, daterange(%s, %s, '[]'))
+        ORDER BY person_id
+    """, (household, start, end)).fetchall()
+    return [calculate(row, rate) for row in rows]
+
+
+def calculate(row, rate):
+    row = row.copy()
+    row["business_use_pct"] = business_use(row["work_miles"], row["total_miles"])
+    if rate is None:
         vehicle = row["actual_vehicle_estimate"]
-        row["gig_cash_after_work_costs"] = cash
-        row["gig_profit_estimate"] = cash - vehicle if cash is not None and vehicle is not None else None
-    return rows
+    elif row["total_miles"]:
+        vehicle = rounded(row["work_miles"] * rate)
+    else:
+        vehicle = None if row["vehicle_spending"] else Decimal(0)
+    row["vehicle_expenses"] = vehicle
+    row["gross"] = row["paycheck_income"] + row["gig_income"] + row["other_income"]
+    row["business_expenses"] = None if vehicle is None else row["other_work_spending"] + vehicle
+    row["net"] = None if row["business_expenses"] is None else row["gross"] - row["business_expenses"]
+    row["self_employment_net"] = None if row["business_expenses"] is None else row["gig_income"] - row["business_expenses"]
+    return row
+
+
+def totals(rows):
+    return {
+        field: None if any(row[field] is None for row in rows)
+        else sum((row[field] for row in rows), Decimal(0))
+        for field in ("gross", "business_expenses", "net")
+    }
+
+
+def shift_month(day, step):
+    year, month = divmod(day.year * 12 + day.month - 1 + step, 12)
+    return date(year, month + 1, 1)
+
+
+def time_summary(conn, household, end, rate, today=None):
+    # Don't dilute an in-progress year's averages with future months.
+    today = today or date.today()
+    as_of = min(end, today)
+    jan = date(as_of.year, 1, 1)
+    month = as_of.replace(day=1)
+    initial = min(jan, shift_month(month, -2))
+    periods = []
+    first = initial
+    while first <= month:
+        last = as_of if first == month else shift_month(first, 1) - timedelta(days=1)
+        periods.append((first.isoformat()[:7], first, last))
+        if first == month:
+            break
+        first = shift_month(first, 1)
+    grouped = {name: [] for name, _, _ in periods}
+    names, starts, ends = map(list, zip(*periods))
+    records = conn.execute("""
+        SELECT p.name AS report_key, h.*
+        FROM unnest(%s::text[], %s::date[], %s::date[]) AS p(name, first, last)
+        CROSS JOIN LATERAL income_optimizer.household_report(
+            %s::bigint, daterange(p.first, p.last, '[]')
+        ) h
+    """, (names, starts, ends, household)).fetchall()
+    for row in records:
+        grouped[row.pop("report_key")].append(calculate(row, rate))
+
+    months = [{"month": name, **totals(grouped[name])} for name in names]
+    ytd = months[-as_of.month:]
+
+    def average(items):
+        return {field: None if value is None else rounded(value / len(items))
+                for field, value in totals(items).items()}
+
+    return dict(as_of=as_of.isoformat(), monthly=ytd, trailing_average=average(months[-3:]),
+                year_to_date_average=average(ytd))
+
+
+def vehicle_comparison(rows, rate):
+    def option(method_rate):
+        calculated = [calculate(row, method_rate) for row in rows]
+        return {
+            **totals(calculated),
+            "vehicle_expenses": None if any(r["vehicle_expenses"] is None for r in calculated)
+            else sum((r["vehicle_expenses"] for r in calculated), Decimal(0)),
+        }
+
+    return {"actual": option(None), "mileage": None if rate is None else option(rate)}

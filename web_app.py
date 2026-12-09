@@ -1,7 +1,7 @@
 """A private, local browser interface for the PostgreSQL ledger."""
 
 from datetime import date
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation
 import hmac
 import os
 import re
@@ -13,10 +13,10 @@ from psycopg import sql
 from psycopg.rows import dict_row
 from waitress import serve
 
-from ledger_report import report_rows
+from ledger_report import business_use, report_rows, time_summary, totals, vehicle_comparison
 
-INCOME = {"paycheck": "Paycheck", "gig": "Gig income", "other": "Other income"}
-EXPENSES = {"vehicle": "Vehicle", "work": "Other work"}
+INCOME = {"paycheck": "Paycheck (W-2)", "gig": "Self-employment", "other": "Other income"}
+EXPENSES = {"vehicle": "Vehicle", "work": "Other business expense"}
 ENTRY_TABLES = {
     "income": ("income_entries", "received_on", "source", INCOME),
     "expense": ("expense_entries", "paid_on", "description", EXPENSES),
@@ -70,12 +70,19 @@ def money(value):
 def report_period(args):
     today = date.today()
     start = day(args.get("start", date(today.year, 1, 1).isoformat()))
-    end = day(args.get("end", date(today.year, 12, 31).isoformat()))
-    if start > end:
+    end = day(args.get("end", today.isoformat()))
+    if end.year < 2 or end.year > 9998 or start > end:
         raise InputError("End date must be on or after the start date.")
-    raw_rate = args.get("rate", "")
-    rate = decimal_value(raw_rate, "mileage rate", 1000, scale=4) if raw_rate else None
-    return start, end, rate
+    method = args.get("vehicle_method", "actual")
+    if method not in ("actual", "mileage"):
+        raise InputError("Choose a vehicle expense method.")
+    rate = None
+    raw_rate = args.get("rate", "").strip()
+    if raw_rate or method == "mileage":
+        rate = decimal_value(raw_rate, "mileage rate", 1000, scale=4)
+        if rate <= 0:
+            raise InputError("Enter a mileage rate greater than zero.")
+    return start, end, method, rate
 
 
 def recent_entries(conn, household, kind):
@@ -83,18 +90,17 @@ def recent_entries(conn, household, kind):
     return conn.execute(
         sql.SQL("""
             SELECT e.id, e.{dated} AS entry_date, e.{note} AS note, e.kind, e.amount,
-                   p.name AS person{breakdown}
+                   p.name AS person
             FROM income_optimizer.{table} AS e
             JOIN income_optimizer.people AS p ON p.id = e.person_id
             WHERE p.household_id = %s
             ORDER BY e.{dated} DESC, e.id DESC LIMIT 25
-        """).format(table=sql.Identifier(table), dated=sql.Identifier(dated), note=sql.Identifier(note),
-                    breakdown=sql.SQL(", e.gig_gross, e.platform_fee" if kind == "income" else "")),
+        """).format(table=sql.Identifier(table), dated=sql.Identifier(dated), note=sql.Identifier(note)),
         (household,),
     ).fetchall()
 
 
-def dashboard_data(conn, chosen, start, end, rate):
+def dashboard_data(conn, chosen, start, end, method, rate):
     households = conn.execute("SELECT id, name FROM income_optimizer.households ORDER BY id").fetchall()
     if not households:
         return {"households": []}
@@ -102,26 +108,22 @@ def dashboard_data(conn, chosen, start, end, rate):
     if selected is None:
         raise InputError("That household was not found.")
     household = selected["id"]
-    rows = report_rows(conn, household, start, end)
-    for row in rows:
-        row["mileage_estimate"] = (
-            (row["work_miles"] * rate).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
-            if rate is not None and row["total_miles"] else None
-        )
+    applied_rate = rate if method == "mileage" else None
+    rows = report_rows(conn, household, start, end, applied_rate)
     mileage = conn.execute("""
         SELECT p.id AS person_id, p.name AS person, m.week_ending, m.work_miles, m.total_miles
         FROM income_optimizer.mileage_weeks AS m
         JOIN income_optimizer.people AS p ON p.id = m.person_id
         WHERE p.household_id = %s ORDER BY m.week_ending DESC, p.id LIMIT 25
     """, (household,)).fetchall()
-    net = [r["net_gig_estimate"] for r in rows]
+    for row in mileage:
+        row["business_use_pct"] = business_use(row["work_miles"], row["total_miles"])
     return dict(
         households=households, selected=selected, rows=rows, mileage=mileage,
         income=recent_entries(conn, household, "income"),
         expenses=recent_entries(conn, household, "expense"),
-        gross=sum(r["paycheck_income"] + r["gig_income"] + r["other_income"] for r in rows),
-        spending=sum(r["vehicle_spending"] + r["other_work_spending"] for r in rows),
-        net=None if None in net else sum(net),
+        vehicle_comparison=vehicle_comparison(rows, rate),
+        **totals(rows), **time_summary(conn, household, end, applied_rate),
     )
 
 
@@ -152,23 +154,8 @@ def add_record(conn, form, household, kind):
     category = form.get("category")
     if category not in choices:
         raise InputError("Choose a valid category.")
-    earned, fee = form.get("gig_gross", "").strip(), form.get("platform_fee", "").strip()
-    if earned or fee:
-        if kind != "income" or category != "gig":
-            raise InputError("Earnings and a platform fee are only for gig payments.")
-        if form.get("amount", "").strip():
-            raise InputError("Enter gross earnings and the fee, or a single unclassified amount, not both.")
-        gross = decimal_value(earned, "gross earnings", 10**12)
-        platform_fee = decimal_value(fee, "platform fee", 10**12)
-        if gross <= 0 or platform_fee > gross:
-            raise InputError("Gross earnings must be positive and the fee cannot exceed earnings.")
-        conn.execute("""
-            INSERT INTO income_optimizer.income_entries
-                (person_id, received_on, kind, amount, source, gig_gross, platform_fee)
-            VALUES (%s, %s, 'gig', %s, %s, %s, %s)
-        """, (person, day(form.get("date", "")), gross - platform_fee,
-              label(form.get("note", ""), "a source"), gross, platform_fee))
-        return
+    if form.get("gig_gross") or form.get("platform_fee"):
+        raise InputError("Enter one recorded self-employment amount without a fee breakdown.")
     amount = decimal_value(form.get("amount", ""), "amount", 10**12, allow_negative=True)
     if not amount:
         raise InputError("Enter a nonzero amount.")
@@ -230,13 +217,13 @@ def create_app():
     @app.get("/")
     def dashboard():
         try:
-            start, end, rate = report_period(request.args)
+            start, end, method, rate = report_period(request.args)
             selected = key(request.args["household"]) if request.args.get("household") else None
             with connection() as conn:
                 conn.read_only = True
-                data = dashboard_data(conn, selected, start, end, rate)
+                data = dashboard_data(conn, selected, start, end, method, rate)
             return render_template(
-                "dashboard.html", **data, start=start, end=end, rate=rate, today=date.today(),
+                "dashboard.html", **data, start=start, end=end, method=method, rate=rate, today=date.today(),
                 income_kinds=INCOME, expense_kinds=EXPENSES, focus=request.args.get("focus"),
             )
         except InputError as exc:
@@ -264,7 +251,7 @@ def create_app():
         if action != "person" and (action not in ("add", "remove") or kind not in (*ENTRY_TABLES, "mileage")):
             abort(404)
         target = {"person": "people", "add": "entry-" + kind, "remove": "recent-" + kind}[action]
-        retained = {k: request.form[k] for k in ("start", "end", "rate") if k in request.form}
+        retained = {k: request.form[k] for k in ("start", "end", "rate", "vehicle_method") if k in request.form}
         try:
             report_period(retained)
         except InputError:

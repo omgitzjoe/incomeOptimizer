@@ -4,7 +4,8 @@ from pathlib import Path
 import re
 import tempfile
 
-from flask import Flask
+from flask import Flask, jsonify
+import psycopg
 
 from expo_api import create_owner_preview
 
@@ -26,7 +27,33 @@ def create_vercel_preview():
         ca.write("\n")
         os.environ["INCOME_DATABASE_CA"] = str(Path(ca.name))
     os.environ["INCOME_APP_HOST"] = hostname
-    return create_owner_preview()
+    app = create_owner_preview()
+
+    # Access to this preview host is independently gated by Vercel Authentication.
+    @app.get("/readyz")
+    def ready():
+        try:
+            with psycopg.connect(
+                os.environ["INCOME_DATABASE_URL"], sslmode="verify-full",
+                sslrootcert=os.environ["INCOME_DATABASE_CA"], gssencmode="disable",
+                connect_timeout=5,
+            ) as conn:
+                safe, = conn.execute("""
+                   SELECT current_user = 'income_cloud' AND count(*) = 6
+                       AND bool_and(row_security_active(c.oid))
+                       AND coalesce((SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()), false)
+                   FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                   WHERE n.nspname='income_optimizer' AND c.relname IN (
+                     'households','household_members','people','income_entries','expense_entries','mileage_weeks'
+                   )
+                """).fetchone()
+                if safe:
+                    return jsonify(ready=True)
+        except psycopg.Error:
+            pass
+        return jsonify(ready=False), 503
+
+    return app
 
 
 app = create_vercel_preview()

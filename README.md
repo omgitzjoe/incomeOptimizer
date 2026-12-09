@@ -107,9 +107,11 @@ Open **http://127.0.0.1:5050** on the same computer. Create a household and add 
 
 ### Log a gig payment
 
-Enter gross earnings and the platform fee withheld (zero if none). The app records the deposit as earnings minus the fee. For example: $100 earned, $10 fee, and $90 deposited. With a separate $20 work expense, the report shows $70 cash after work costs. A $15 mileage-based vehicle allocation reduces estimated gig profit to $55; it is not deducted from cash or counted again as a platform fee.
+Use Paycheck (W-2), Self-employment (including gig work), or Other income. For self-employment, enter the single amount you want to report after accounting for any withheld fees yourself. Reports use the existing recorded amount for older payments; this update does not rewrite existing records or subtract a platform fee again.
 
-Vehicle and other work costs are still pooled per person and period, not allocated across businesses. If vehicle spending exists but mileage is missing, cash remains available and profit is unknown. Single-amount gig entries and corrections keep their original value without guessing whether it was gross or deposited; cash and profit totals are unavailable for a period with those entries.
+Gross Income is the sum of the three categories. Business Expenses include nonvehicle business costs and **one** vehicle calculation: actual vehicle costs times the business-use percentage, or work miles times a rate you enter (up to four decimals). Net Income subtracts Business Expenses once. Net self-employment starts from self-employment income instead of total household income. When recorded vehicle costs cannot be allocated because mileage is missing or total miles are zero, net is unavailable. The app does not resolve which expenses qualify as deductions.
+
+Monthly reports use the end date (or today, whichever is sooner). The three-month average includes the month in progress and the prior two months; the year-to-date monthly average divides by elapsed calendar months including the current one. The monthly averages are calculated from each month’s results. Each month calculates its own business-use share. Enter a valid mileage rate to compare actual and mileage-based Vehicle Expenses and Net Income side by side; only the selected method affects totals. These are ledger averages, not an eligibility calculation.
 
 For an existing database created before this feature, apply `db/gig_payment_breakdown.sql` once as its owner, after backing it up and before running the updated app. Do not run that upgrade on a fresh database initialized from the updated `db/schema.sql`.
 
@@ -139,7 +141,7 @@ python python_companion.py households
 python python_companion.py report --household 1 --start 2026-01-01 --end 2026-12-31 --mileage-rate 0.50
 ```
 
-Both dates are inclusive. The optional mileage rate is an input for comparison, not an official rate. The vehicle calculation pools vehicle costs and mileage per person; it does not track separate vehicles. Weekly mileage is counted by week-ending date; a report that cuts through a week does not prorate that week. If vehicle spending exists but total mileage is missing or zero, the allocated vehicle and resulting net gig estimates are shown as unavailable rather than guessed. Nonvehicle spending is reported separately. The prototype no longer estimates Medicaid eligibility; the original calculation did not implement actual program rules. These reports are for recordkeeping, not tax calculations or benefits decisions.
+Both dates are inclusive. The mileage rate selects the business-mileage method instead of actual vehicle costs. Use one rate only for a period to which it applies. Weekly mileage is assigned by week-ending date; it is not prorated across months. Costs and mileage are pooled per person, not tracked by separate vehicles. Reports are for recordkeeping, not tax or benefits decisions.
 
 Run the SQL regression checks on the same demo database:
 

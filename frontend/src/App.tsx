@@ -5,14 +5,14 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
   add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, remove,
 } from './api';
-import type { Dashboard, Kind, Period, Person } from './api';
+import type { Dashboard, Kind, Period, Person, Totals, VehicleTotal } from './api';
 import { auth, emailCodeLength, existingAccountsOnly } from './auth';
 import { Button, Field, Heading, Panel, color, styles } from './ui';
 
-const demoPeriod = { start: '2026-01-01', end: '2026-12-31', rate: '' };
-const title: Record<Kind, string> = { income: 'Income', expense: 'Expense', mileage: 'Mileage' };
+const demoPeriod: Period = { start: '2026-01-01', end: '2026-12-31', vehicle_method: 'actual', rate: '' };
+const title: Record<Kind, string> = { income: 'Income', expense: 'Business expense', mileage: 'Mileage' };
 const labels: Record<string, string> = {
-  paycheck: 'Paycheck', gig: 'Gig', other: 'Other', work: 'Other work', vehicle: 'Vehicle',
+  paycheck: 'Paycheck (W-2)', gig: 'Self-employment', other: 'Other income', work: 'Other business expense', vehicle: 'Vehicle',
 };
 const categories = { income: ['paycheck', 'gig', 'other'], expense: ['vehicle', 'work'] };
 const tabs = ['Overview', 'Log a record', 'Recent records'] as const;
@@ -31,31 +31,43 @@ function Line({ label, value }: { label: string; value: string }) {
     <Text style={[styles.label, screen.lineValue]}>{value}</Text></View>;
 }
 
-function PersonCard({ person, showRate }: { person: Person; showRate: boolean }) {
+function milesText(work: string | null, total: string | null, percent: string | null) {
+  if (total == null) return 'No records';
+  return work + ' / ' + total + (percent == null ? ' (use unknown)' : ' (' + Number(percent) + '% business)');
+}
+
+function PersonCard({ person }: { person: Person }) {
   return <View style={screen.person}>
     <Text style={screen.personName}>{person.person_name}</Text>
-    <Line label="Paychecks" value={dollars(person.paycheck_income)} />
-    {person.gig_gross != null && <>
-      <Line label="Known gross gig earnings" value={dollars(person.gig_gross)} />
-      <Line label="Platform fees withheld" value={dollars(person.gig_fees)} />
-      <Line label="Known gig deposits" value={dollars(person.gig_deposits)} />
-      <Line label="Gig cash after work costs" value={dollars(person.gig_cash_after_work_costs)} />
-    </>}
-    {Boolean(person.unclassified_gig_count) && <Text style={styles.mute}>
-      Some gig entries only have a single recorded amount. Their earnings and deposits aren’t known, so cash and profit totals are unavailable.
-    </Text>}
+    <Line label="Paychecks (W-2)" value={dollars(person.paycheck_income)} />
+    <Line label="Self-employment" value={dollars(person.gig_income)} />
     <Line label="Other income" value={dollars(person.other_income)} />
-    <Line label="Vehicle spending" value={dollars(person.vehicle_spending)} />
-    <Line label="Other work spending" value={dollars(person.other_work_spending)} />
-    <Line label="Work / total miles" value={person.total_miles == null ? 'No records' : person.work_miles + ' / ' + person.total_miles} />
-    <Line label="Allocated vehicle estimate" value={dollars(person.actual_vehicle_estimate)} />
-    {showRate && <Line label="At supplied mileage rate" value={dollars(person.mileage_estimate)} />}
-    {(person.gig_gross != null || Boolean(person.unclassified_gig_count)) && <View style={screen.subtotal}>
-      <Line label="Estimated gig profit" value={dollars(person.gig_profit_estimate)} />
-      {person.gig_cash_after_work_costs != null && <Text style={styles.mute}>
-        Cash excludes the vehicle estimate. Estimated profit subtracts it once.
-      </Text>}
-    </View>}
+    <Line label="Work / total miles" value={milesText(person.work_miles, person.total_miles, person.business_use_pct)} />
+    <Line label="Vehicle Expenses" value={dollars(person.vehicle_expenses)} />
+    <Line label="Business Expenses" value={dollars(person.business_expenses)} />
+    <Line label="Net Income" value={dollars(person.net)} />
+    <Line label="Net self-employment" value={dollars(person.self_employment_net)} />
+    {person.vehicle_expenses == null && <Text style={styles.mute}>Add mileage for this period to calculate vehicle expenses.</Text>}
+  </View>;
+}
+
+function PeriodAmounts({ label, amounts }: { label: string; amounts: Totals }) {
+  return <View style={screen.person}>
+    <Text style={screen.personName}>{label}</Text>
+    <Line label="Gross Income" value={dollars(amounts.gross)} />
+    <Line label="Business Expenses" value={dollars(amounts.business_expenses)} />
+    <Line label="Net Income" value={dollars(amounts.net)} />
+  </View>;
+}
+
+function VehicleAmounts({ label, amounts }: { label: string; amounts: VehicleTotal | null }) {
+  return <View style={screen.person}>
+    <Text style={screen.personName}>{label}</Text>
+    {amounts ? <>
+      <Line label="Vehicle Expenses" value={dollars(amounts.vehicle_expenses)} />
+      <Line label="Business Expenses" value={dollars(amounts.business_expenses)} />
+      <Line label="Net Income" value={dollars(amounts.net)} />
+    </> : <Text style={styles.mute}>Enter a mileage rate and run the report to compare.</Text>}
   </View>;
 }
 
@@ -167,7 +179,7 @@ function AccountGate() {
 
 function AppShell({ signOut, accountError }: { signOut?: () => void; accountError?: string }) {
   const year = currentDate().slice(0, 4);
-  const initialPeriod = signOut ? { start: year + "-01-01", end: year + "-12-31", rate: "" } : demoPeriod;
+  const initialPeriod: Period = signOut ? { start: year + "-01-01", end: currentDate(), vehicle_method: "actual", rate: "" } : demoPeriod;
   const [data, setData] = useState<Dashboard>();
   const [draft, setDraft] = useState<Period>(initialPeriod);
   const [applied, setApplied] = useState<Period>(initialPeriod);
@@ -177,9 +189,6 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
   const [category, setCategory] = useState('paycheck');
   const [date, setDate] = useState(currentDate);
   const [amount, setAmount] = useState('');
-  const [gross, setGross] = useState('');
-  const [fee, setFee] = useState('0');
-  const [amountOnly, setAmountOnly] = useState(false);
   const [note, setNote] = useState('');
   const [work, setWork] = useState('');
   const [total, setTotal] = useState('');
@@ -196,8 +205,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
   const household = data?.selected;
   const people = data?.rows || [];
   const person = people.find((row) => row.person_id === personId) || people[0];
-  const clear = () => { setAmount(''); setGross(''); setFee('0'); setAmountOnly(false); setNote(''); setWork(''); setTotal(''); };
-  const detailedGig = kind === 'income' && category === 'gig' && !amountOnly;
+  const clear = () => { setAmount(''); setNote(''); setWork(''); setTotal(''); };
   const tell = (text: string, error = false, toTop = true) => {
     setMessage({ text, error });
     if (toTop) scroll.current?.scrollTo({ y: 0, animated: true });
@@ -244,7 +252,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
     const basic = { person: String(person.person_id), date };
     await add(household.id, kind, kind === 'mileage'
       ? { ...basic, work_miles: work, total_miles: total }
-      : { ...basic, category, note, ...(detailedGig ? { gig_gross: gross, platform_fee: fee } : { amount }) });
+      : { ...basic, category, note, amount });
     clear();
     await committed(date < applied.start || date > applied.end
       ? 'Record saved. Its date is outside the current report period.' : 'Record saved.');
@@ -276,14 +284,13 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
   const ledger: LedgerRow[] = filterKind === 'mileage'
     ? (data?.mileage || []).map((row) => ({
       id: row.person_id + '/' + row.week_ending,
-      main: row.work_miles + ' work / ' + row.total_miles + ' total miles',
+      main: milesText(row.work_miles, row.total_miles, row.business_use_pct) + ' · Work / total miles',
       sub: row.person + ' · Week ending ' + row.week_ending,
       remove: { person: String(row.person_id), date: row.week_ending },
     }))
     : ((filterKind === 'income' ? data?.income : data?.expenses) || []).map((row) => ({
       id: String(row.id), main: row.note + ' · ' + dollars(row.amount),
-      sub: row.person + ' · ' + (labels[row.kind] || row.kind) + ' · ' + row.entry_date
-        + (row.gig_gross == null ? '' : ' · Deposited; gross ' + dollars(row.gig_gross) + ', fee ' + dollars(row.platform_fee)),
+      sub: row.person + ' · ' + (labels[row.kind] || row.kind) + ' · ' + row.entry_date,
       remove: { entry: String(row.id) },
     }));
 
@@ -345,27 +352,53 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
                 change={(value) => setDraft({ ...draft, start: value })} />
               <Field label="End date (inclusive)" placeholder="YYYY-MM-DD" value={draft.end} maxLength={10}
                 change={(value) => setDraft({ ...draft, end: value })} />
-              <Field label="Optional dollars per mile" placeholder="0.50" value={draft.rate} maxLength={12}
-                keyboardType="decimal-pad" change={(value) => setDraft({ ...draft, rate: value })} />
             </View>
+            <Text style={styles.label}>Vehicle method used for totals</Text>
+            <View style={styles.row}>
+              <Button text="Actual expenses" variant="line" selected={draft.vehicle_method === 'actual'}
+                onPress={() => setDraft({ ...draft, vehicle_method: 'actual' })} />
+              <Button text="Business mileage" variant="line" selected={draft.vehicle_method === 'mileage'}
+                onPress={() => setDraft({ ...draft, vehicle_method: 'mileage' })} />
+            </View>
+            <Field label="Mileage rate for comparison" placeholder="0.725" value={draft.rate} maxLength={8}
+              keyboardType="decimal-pad" change={(value) => setDraft({ ...draft, rate: value })} />
+            <Text style={styles.mute}>Use the rate that applies to this period, with up to four decimal places. Only the selected method counts in net income.</Text>
             <Button text="Run report" disabled={busy} onPress={() => void run(() => load(draft, household.id))} />
           </Panel>
           <View style={screen.stats}>
             {[
-              ['Recorded income', dollars(data?.gross)],
-              ['Recorded spending', dollars(data?.spending)],
+              ['Gross Income', dollars(data?.gross)],
+              ['Business Expenses', dollars(data?.business_expenses)],
+              ['Net Income', dollars(data?.net)],
             ].map(([label, value]) => <View key={label} style={screen.stat}>
               <Text style={styles.mute}>{label}</Text><Text style={screen.statValue}>{value}</Text>
             </View>)}
           </View>
+          {data?.vehicle_comparison && <Panel>
+            <Heading>Compare vehicle expenses</Heading>
+            <Text style={styles.mute}>Using {applied.vehicle_method === 'actual' ? 'actual expenses' : 'business mileage'} in the report. Never combine the two methods for the same vehicle.</Text>
+            <View style={screen.cards}>
+              <VehicleAmounts label="Actual expenses" amounts={data.vehicle_comparison.actual} />
+              <VehicleAmounts label="Business mileage" amounts={data.vehicle_comparison.mileage} />
+            </View>
+          </Panel>}
           <Panel>
             <Heading>By person</Heading>
             <Text style={styles.mute}>{applied.start} through {applied.end}</Text>
 
             {!people.length && <Text style={styles.mute}>Add a person to start tracking this household.</Text>}
             <View style={screen.cards}>{people.map((row) => <PersonCard key={row.person_id}
-              person={row} showRate={Boolean(applied.rate)} />)}</View>
+              person={row} />)}</View>
           </Panel>
+          {data?.as_of && <Panel>
+            <Heading>Monthly income</Heading>
+            <Text style={styles.mute}>Through {data.as_of}. Averages include months without records and the month in progress.</Text>
+            <View style={screen.cards}>
+              {data.trailing_average && <PeriodAmounts label="3-month average" amounts={data.trailing_average} />}
+              {data.year_to_date_average && <PeriodAmounts label="Year-to-date monthly average" amounts={data.year_to_date_average} />}
+              {[...(data.monthly || [])].reverse().map((row) => <PeriodAmounts key={row.month} label={row.month} amounts={row} />)}
+            </View>
+          </Panel>}
         </>}
 
         {household && tab === 'Log a record' && <Panel>
@@ -380,22 +413,23 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
               onPress={() => setPersonId(row.person_id)} />)}</View>
             <Field label={kind === 'mileage' ? 'Week ending' : 'Date'} value={date} change={setDate}
               placeholder="YYYY-MM-DD" maxLength={10} />
-            {kind === 'mileage' ? <View style={styles.row}>
+            {kind === 'mileage' ? <>
+              <View style={styles.row}>
               <Field label="Work miles" value={work} change={setWork} keyboardType="decimal-pad" maxLength={15} />
               <Field label="Total miles" value={total} change={setTotal} keyboardType="decimal-pad" maxLength={15} />
-            </View> : <>
+              </View>
+              {Number(total) > 0 && Number(work) >= 0 && Number(work) <= Number(total) &&
+                <Text style={styles.mute}>{Number((Number(work) / Number(total) * 100).toFixed(2))}% business use</Text>}
+            </> : <>
               <Text style={styles.label}>Category</Text>
               <View style={styles.row}>{categories[kind].map((option) => <Button key={option} text={labels[option]}
-                variant="line" selected={category === option} disabled={busy} onPress={() => { setCategory(option); setAmountOnly(false); }} />)}</View>
-              {kind === 'income' && category === 'gig' && <Button text={amountOnly ? 'Enter earnings and fee instead' : 'Only have a recorded amount?'}
-                variant="line" disabled={busy} onPress={() => setAmountOnly(!amountOnly)} />}
-              {detailedGig ? <>
-                <Field label="Gross gig earnings ($)" value={gross} change={setGross} keyboardType="decimal-pad" maxLength={16} />
-                <Field label="Platform fee withheld ($)" value={fee} change={setFee} keyboardType="decimal-pad" maxLength={16} />
-                <Text style={styles.mute}>Enter zero if there was no fee. The deposit is earnings minus the fee.</Text>
-              </> : <Field label="Amount ($)" value={amount} change={setAmount} keyboardType="numbers-and-punctuation" maxLength={16} />}
+                variant="line" selected={category === option} disabled={busy} onPress={() => setCategory(option)} />)}</View>
+              <Field label={kind === 'income' ? 'Income amount ($)' : 'Expense amount ($)'}
+                value={amount} change={setAmount} keyboardType="numbers-and-punctuation" maxLength={16} />
               <Field label={kind === 'income' ? 'Source' : 'Description'} value={note} change={setNote} />
-              {!detailedGig && <Text style={styles.mute}>Use a negative amount for refunds or corrections. An amount-only gig entry won’t be treated as gross or as a deposit.</Text>}
+              {kind === 'income' && category === 'gig' && <Text style={styles.mute}>
+                Enter the amount you want counted. The app does not subtract platform fees.
+              </Text>}
             </>}
             <Button text={'Save ' + title[kind].toLowerCase()} onPress={() => void saveRecord()} disabled={busy} />
           </>}

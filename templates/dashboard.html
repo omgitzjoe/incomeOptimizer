@@ -4,6 +4,7 @@
 {% if kind %}<input type="hidden" name="kind" value="{{ kind }}">{% endif %}
 <input type="hidden" name="start" value="{{ start }}">
 <input type="hidden" name="end" value="{{ end }}">
+<input type="hidden" name="vehicle_method" value="{{ method }}">
 <input type="hidden" name="rate" value="{{ rate if rate is not none else '' }}">
 {%- endmacro %}
 {% macro removal(kind, entry) -%}
@@ -45,47 +46,72 @@
     </select></label>
     <label>From<input type="date" name="start" value="{{ start }}" required></label>
     <label>Through<input type="date" name="end" value="{{ end }}" required></label>
-    <label>Optional $/mile<input type="number" name="rate" step=".0001" min="0" max="999.9999" value="{{ rate if rate is not none else '' }}"></label>
+    <label>Vehicle expense method<select name="vehicle_method">
+      <option value="actual" {% if method == 'actual' %}selected{% endif %}>Actual expenses</option>
+      <option value="mileage" {% if method == 'mileage' %}selected{% endif %}>Business mileage</option>
+    </select></label>
+    <label>Mileage rate for comparison<input type="number" name="rate" step=".0001" min=".0001" max="999.9999" value="{{ rate if rate is not none else '' }}"></label>
     <button type="submit">Run report</button>
   </form>
   {% if rows %}
   <dl class="stats">
-    <div><dt>Recorded income</dt><dd>{{ gross|money }}</dd></div>
-    <div><dt>Recorded spending</dt><dd>{{ spending|money }}</dd></div>
+    <div><dt>Gross Income</dt><dd>{{ gross|money }}</dd></div>
+    <div><dt>Business Expenses</dt><dd>{{ business_expenses|money }}    </dd></div>
+    <div><dt>Net Income</dt><dd>{{ net|money }}</dd></div>
   </dl>
+  <h3>Compare vehicle expenses</h3>
+  <p class="muted">Only your chosen method counts in Net Income.</p>
+  <div class="people">
+    {% for title, result in [('Actual expenses', vehicle_comparison.actual), ('Business mileage', vehicle_comparison.mileage)] %}
+    <article class="person"><h4>{{ title }}</h4>
+      {% if result %}
+      <dl><dt>Vehicle Expenses</dt><dd>{{ result.vehicle_expenses|money }}</dd>
+      <dt>Business Expenses</dt><dd>{{ result.business_expenses|money }}</dd>
+      <dt>Net Income</dt><dd>{{ result.net|money }}</dd></dl>
+      {% else %}
+      <p>Enter a mileage rate and run the report to compare.</p>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </div>
   <div class="people">
     {% for row in rows %}
     <article class="person">
       <h3>{{ row.person_name }}</h3>
       <dl class="numbers">
-        <div><dt>Paychecks</dt><dd>{{ row.paycheck_income|money }}</dd></div>
-        {% if row.gig_gross is not none %}
-        <div><dt>Known gross gig earnings</dt><dd>{{ row.gig_gross|money }}</dd></div>
-        <div><dt>Platform fees withheld</dt><dd>{{ row.gig_fees|money }}</dd></div>
-        <div><dt>Known gig deposits</dt><dd>{{ row.gig_deposits|money }}</dd></div>
-        <div><dt>Gig cash after work costs</dt><dd>{{ row.gig_cash_after_work_costs|money }}</dd></div>
-        {% endif %}
+        <div><dt>Paychecks (W-2)</dt><dd>{{ row.paycheck_income|money }}</dd></div>
+        <div><dt>Self-employment</dt><dd>{{ row.gig_income|money }}</dd></div>
         <div><dt>Other income</dt><dd>{{ row.other_income|money }}</dd></div>
-        <div><dt>Other work spending</dt><dd>{{ row.other_work_spending|money }}</dd></div>
-        <div><dt>Vehicle spending</dt><dd>{{ row.vehicle_spending|money }}</dd></div>
-        <div><dt>Allocated vehicle estimate</dt><dd>{{ row.actual_vehicle_estimate|money }}</dd></div>
-        <div><dt>Work / total miles</dt><dd>{% if row.total_miles is not none %}{{ row.work_miles }} / {{ row.total_miles }}{% else %}No records{% endif %}</dd></div>
-        {% if rate is not none %}<div><dt>At supplied mileage rate</dt><dd>{{ row.mileage_estimate|money }}</dd></div>{% endif %}
-        {% if row.gig_gross is not none or row.unclassified_gig_count %}
-        <div class="total"><dt>Estimated gig profit</dt><dd>{{ row.gig_profit_estimate|money }}</dd></div>
-        {% endif %}
+        <div><dt>Vehicle Expenses</dt><dd>{{ row.vehicle_expenses|money }}</dd></div>
+        <div><dt>Work / total miles</dt><dd>{% if row.total_miles is not none %}{{ row.work_miles }} / {{ row.total_miles }}{% if row.business_use_pct is not none %} ({{ row.business_use_pct }}% business){% else %} (use unknown){% endif %}{% else %}No records{% endif %}</dd></div>
+        <div><dt>Business Expenses</dt><dd>{{ row.business_expenses|money }}</dd></div>
+        <div class="total"><dt>Net Income</dt><dd>{{ row.net|money }}</dd></div>
+        <div><dt>Net self-employment</dt><dd>{{ row.self_employment_net|money }}</dd></div>
       </dl>
-      {% if row.unclassified_gig_count %}
-      <p class="muted">Some gig entries have one recorded amount. Their earnings and deposits aren’t known, so cash and profit totals are unavailable.</p>
-      {% elif row.gig_cash_after_work_costs is not none %}
-      <p class="muted">Cash excludes the vehicle estimate. Estimated profit subtracts it once.</p>
-      {% endif %}
     </article>
     {% endfor %}
   </div>
   {% else %}
   <p class="muted">Add a person to start tracking this household.</p>
   {% endif %}
+  <h3>Monthly income through {{ as_of }}</h3>
+  <p class="muted">Averages include months without records and the month in progress.</p>
+  <div class="people">
+    {% for title, summary in [('3-month average', trailing_average), ('Year-to-date monthly average', year_to_date_average)] %}
+    <article class="person"><h4>{{ title }}</h4><dl>
+      <dt>Gross Income</dt><dd>{{ summary.gross|money }}</dd>
+      <dt>Business Expenses</dt><dd>{{ summary.business_expenses|money }}</dd>
+      <dt>Net Income</dt><dd>{{ summary.net|money }}</dd>
+    </dl></article>
+    {% endfor %}
+    {% for month in monthly|reverse %}
+    <article class="person"><h4>{{ month.month }}</h4><dl>
+      <dt>Gross Income</dt><dd>{{ month.gross|money }}</dd>
+      <dt>Business Expenses</dt><dd>{{ month.business_expenses|money }}</dd>
+      <dt>Net Income</dt><dd>{{ month.net|money }}</dd>
+    </dl></article>
+    {% endfor %}
+  </div>
 </section>
 <details id="people" class="panel compact" {% if not rows or focus == "people" %}open{% endif %}>
   <summary>Add a person</summary>
@@ -99,23 +125,7 @@
   <h2 id="log">Log a record</h2>
   <p class="muted">Use negative amounts for refunds or corrections.</p>
   <div class="entry-grid">
-    <details id="gig-breakdown" class="entry" {% if focus == 'entry-income' %}open{% endif %}>
-      <summary>Gig payment: earnings and fee</summary>
-      <form method="post" action="{{ url_for('change', household=selected.id, action='add') }}">
-        {{ fields('income') }}
-        <input type="hidden" name="category" value="gig">
-        <label>Person<select name="person" required>
-          {% for row in rows %}<option value="{{ row.person_id }}">{{ row.person_name }}</option>{% endfor %}
-        </select></label>
-        <label>Date<input type="date" name="date" value="{{ today }}" required></label>
-        <label>Gross gig earnings ($)<input type="number" step=".01" min=".01" name="gig_gross" required></label>
-        <label>Platform fee withheld ($)<input type="number" step=".01" min="0" name="platform_fee" value="0" required></label>
-        <label>Source<input name="note" maxlength="120" required></label>
-        <p class="muted">The deposit is earnings minus the fee.</p>
-        <button type="submit">Save gig payment</button>
-      </form>
-    </details>
-    {% for kind, title, choices in [('income','Income',income_kinds), ('expense','Expense',expense_kinds), ('mileage','Mileage',none)] %}
+    {% for kind, title, choices in [('income','Income',income_kinds), ('expense','Business Expense',expense_kinds), ('mileage','Mileage',none)] %}
     <details id="entry-{{ kind }}" class="entry" {% if focus == 'entry-' ~ kind or (not focus and kind == 'income') %}open{% endif %}>
       <summary>{{ title }}</summary>
       <form method="post" action="{{ url_for('change', household=selected.id, action='add') }}">
@@ -127,7 +137,7 @@
           <input type="date" name="date" value="{{ today }}" required></label>
         {% if choices %}
         <label>Category<select name="category" required>
-          {% for value, text in choices.items() %}<option value="{{ value }}">{{ text ~ ' (amount only)' if value == 'gig' else text }}</option>{% endfor %}
+          {% for value, text in choices.items() %}<option value="{{ value }}">{{ text }}</option>{% endfor %}
         </select></label>
         <label>Amount ($)<input type="number" step=".01" name="amount" required></label>
         <label>{{ 'Source' if kind == 'income' else 'Description' }}<input name="note" maxlength="120" required></label>
@@ -144,7 +154,7 @@
 <section class="panel" aria-labelledby="activity">
   <h2 id="activity">Recent records</h2>
   <p class="muted">Up to 25 of each type for this household, regardless of the report period.</p>
-  {% for kind, title, entries, choices in [('income','Income',income,income_kinds), ('expense','Expenses',expenses,expense_kinds), ('mileage','Mileage',mileage,none)] %}
+  {% for kind, title, entries, choices in [('income','Income',income,income_kinds), ('expense','Business Expenses',expenses,expense_kinds), ('mileage','Mileage',mileage,none)] %}
   <details id="recent-{{ kind }}" class="recent" {% if focus == "recent-" ~ kind %}open{% endif %}>
     <summary>{{ title }} · {{ entries|length }}</summary>
     {% if entries %}
@@ -152,11 +162,10 @@
     {% for entry in entries %}
       <li><div>
         {% if kind == 'mileage' %}
-        <strong>{{ entry.work_miles }} work / {{ entry.total_miles }} total miles</strong>
+        <strong>{{ entry.work_miles }} work / {{ entry.total_miles }} total miles{% if entry.business_use_pct is not none %} ({{ entry.business_use_pct }}% business){% endif %}</strong>
         <span>{{ entry.person }} · Week ending {{ entry.week_ending }}</span>
         {% else %}
-        <strong>{{ entry.note }} · {{ entry.amount|money }}{% if kind == 'income' and entry.gig_gross is not none %} deposited{% endif %}</strong>
-        {% if kind == 'income' and entry.gig_gross is not none %}<span>{{ entry.gig_gross|money }} earned · {{ entry.platform_fee|money }} fee</span>{% endif %}
+        <strong>{{ entry.note }} · {{ entry.amount|money }}</strong>
         <span>{{ entry.person }} · {{ choices[entry.kind] }} · {{ entry.entry_date }}</span>
         {% endif %}
       </div>{{ removal(kind,entry) }}</li>
