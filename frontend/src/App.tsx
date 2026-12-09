@@ -77,6 +77,7 @@ export default function App() {
 }
 
 type LoginStep = 'login' | 'signup' | 'signup-code' | 'reset' | 'reset-code' | 'new-password';
+const minPasswordLength = 8;
 const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function AccountGate() {
@@ -164,7 +165,7 @@ function AccountGate() {
     await finish();
   });
   const signup = () => void run(async () => {
-    if (existingAccountsOnly || password.length < 12 || password !== confirm) return;
+    if (existingAccountsOnly || password.length < minPasswordLength || password !== confirm) return;
     const address = email.trim();
     const result = await auth!.signUp({ email: address, password });
     if (result.error) throw new Error('Could not start sign-up. Check the address and try a stronger password.');
@@ -196,7 +197,7 @@ function AccountGate() {
     else await finish();
   });
   const savePassword = () => void run(async () => {
-    if (password.length < 12 || password !== confirm || !recovery.current) return;
+    if (password.length < minPasswordLength || password !== confirm || !recovery.current) return;
     const result = await recovery.current.updateUser({ password });
     if (result.error?.code === 'same_password') throw new Error('Choose a different password.');
     if (result.error) throw new Error('Could not change your password. Try a stronger password or request a new reset code.');
@@ -219,7 +220,7 @@ function AccountGate() {
   const seconds = Math.max(0, Math.ceil((resendAt - now) / 1000));
   const newPassword = step === 'signup' || step === 'new-password';
   const verifying = step === 'signup-code' || step === 'reset-code';
-  const allowNew = password.length >= 12 && password === confirm;
+  const allowNew = password.length >= minPasswordLength && password === confirm;
   return <SafeAreaView style={screen.root}>
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={screen.scroll}>
       <View style={screen.content}><Panel>
@@ -240,7 +241,7 @@ function AccountGate() {
           {newPassword && <>
             <Field label="Confirm new password" value={confirm} change={setConfirm} secure maxLength={72}
               autoComplete="new-password" />
-            <Text style={styles.mute}>Use at least 12 characters.</Text>
+            <Text style={styles.mute}>Use at least {minPasswordLength} characters.</Text>
           </>}
           {verifying && <>
             <Text style={styles.text}>{step === 'reset-code'
