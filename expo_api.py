@@ -1,16 +1,19 @@
-"""Same-machine JSON API and web export; fictional data only until sign-in exists."""
+"""Expo ledger API for a local demo or authenticated cloud database."""
 
+from contextlib import contextmanager
 from datetime import date
 import os
 import re
 from pathlib import Path
 
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, g, jsonify, request, send_from_directory
 from flask.json.provider import DefaultJSONProvider
 import psycopg
+from psycopg.rows import dict_row
 from waitress import serve
 from werkzeug.exceptions import HTTPException
 
+from cloud_auth import AuthUnavailable, verify_user
 from web_app import (
     ENTRY_TABLES, InputError, add_record, connection, dashboard_data, key, label, remove_record, report_period,
 )
@@ -27,24 +30,74 @@ class ISOJSONProvider(DefaultJSONProvider):
 
 
 def create_api():
-    database = os.getenv("PGDATABASE", "")
-    if os.getenv("INCOME_EXPO_DEMO") != "1" or not re.fullmatch(r"[A-Za-z0-9_]+_(demo|expo_test)", database):
-        raise RuntimeError("Set INCOME_EXPO_DEMO=1 and use a disposable database ending in _demo or _expo_test.")
-    loopback = ("", "127.0.0.1", "::1", "localhost")
-    host = os.getenv("PGHOST", "")
-    if ((host not in loopback and not host.startswith("/")) or "," in host
-            or os.getenv("PGHOSTADDR", "") not in loopback or os.getenv("PGSERVICE")):
-        raise RuntimeError("The Expo demo requires a local PostgreSQL connection.")
+    cloud = os.getenv("INCOME_EXPO_CLOUD") == "1"
+    trusted_hosts = ["localhost", "127.0.0.1", "10.0.2.2"]
+    if cloud:
+        if os.getenv("INCOME_EXPO_DEMO") == "1":
+            raise RuntimeError("Select one API mode.")
+        url = os.environ["SUPABASE_URL"].rstrip("/")
+        publishable_key = os.environ["SUPABASE_PUBLISHABLE_KEY"]
+        hostname = os.environ["INCOME_APP_HOST"]
+        if (not re.fullmatch(r"https://[a-z0-9-]+\.supabase\.co", url)
+                or not publishable_key.startswith("sb_publishable_")
+                or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]+", hostname)):
+            raise RuntimeError("Check the Supabase URL, publishable key and public host.")
+        trusted_hosts = [hostname]
+        dsn = os.environ["INCOME_DATABASE_URL"]
+        tls_root = os.environ["INCOME_DATABASE_CA"]
+    else:
+        database = os.getenv("PGDATABASE", "")
+        if os.getenv("INCOME_EXPO_DEMO") != "1" or not re.fullmatch(r"[A-Za-z0-9_]+_(demo|expo_test)", database):
+            raise RuntimeError("Set INCOME_EXPO_DEMO=1 and use a disposable database ending in _demo or _expo_test.")
+        loopback = ("", "127.0.0.1", "::1", "localhost")
+        host = os.getenv("PGHOST", "")
+        if ((host not in loopback and not host.startswith("/")) or "," in host
+                or os.getenv("PGHOSTADDR", "") not in loopback or os.getenv("PGSERVICE")):
+            raise RuntimeError("The Expo demo requires a local PostgreSQL connection.")
     app = Flask(__name__)
     app.json = ISOJSONProvider(app)
-    app.config.update(TRUSTED_HOSTS=["localhost", "127.0.0.1", "10.0.2.2"], MAX_CONTENT_LENGTH=8192)
+    app.config.update(TRUSTED_HOSTS=trusted_hosts, MAX_CONTENT_LENGTH=8192)
+
+    @contextmanager
+    def ledger():
+        if not cloud:
+            with connection() as conn:
+                yield conn
+            return
+        with psycopg.connect(
+            dsn, sslmode="verify-full", sslrootcert=tls_root, gssencmode="disable",
+            connect_timeout=4, row_factory=dict_row,
+        ) as conn:
+            if conn.execute("""
+                SELECT current_user = 'income_cloud' AND
+                    bool_and(row_security_active(c.oid)) AND count(*) = 6 AS safe
+                FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'income_optimizer' AND c.relname IN (
+                    'households', 'household_members', 'people', 'income_entries',
+                    'expense_entries', 'mileage_weeks'
+                )
+            """).fetchone()["safe"] is not True:
+                raise AuthUnavailable
+            conn.execute("SELECT set_config('income.user_id', %s, true)", (str(g.user_id),))
+            yield conn
+
+    @app.before_request
+    def authenticate():
+        if cloud and request.path.startswith("/api/"):
+            g.user_id = verify_user(url, publishable_key, request.headers.get("Authorization", ""))
+            if g.user_id is None:
+                return jsonify(error="Sign in to continue."), 401
+
+    @app.errorhandler(AuthUnavailable)
+    def auth_unavailable(_error):
+        return jsonify(error="Account service is temporarily unavailable."), 503
 
     @app.before_request
     def local_writes():
         if request.method not in ("POST", "DELETE"):
             return
         origin = request.headers.get("Origin")
-        if (origin and origin != request.host_url.rstrip("/")) or request.headers.get("Sec-Fetch-Site") == "cross-site":
+        if (origin and origin != (f"https://{hostname}" if cloud else request.host_url.rstrip("/"))) or request.headers.get("Sec-Fetch-Site") == "cross-site":
             return jsonify(error="Cross-origin writes are disabled."), 403
         if request.method == "POST" and not request.is_json:
             return jsonify(error="Use JSON for record changes."), 415
@@ -74,7 +127,7 @@ def create_api():
 
     @app.errorhandler(psycopg.Error)
     def unavailable(_error):
-        return jsonify(error="The demo database could not finish the operation. Check its connection and setup."), 503
+        return jsonify(error="The database could not finish the operation."), 503
 
     @app.errorhandler(HTTPException)
     def http_error(error):
@@ -82,19 +135,36 @@ def create_api():
             return jsonify(error=error.description), error.code
         return error
 
+    @app.post("/api/v1/account")
+    def initialize_account():
+        if not cloud:
+            return jsonify(error="Accounts are available in cloud mode."), 404
+        body()
+        with ledger() as conn:
+            row = conn.execute("""
+                INSERT INTO income_optimizer.households(name) VALUES ('My household')
+                ON CONFLICT (owner_id) DO NOTHING RETURNING id
+            """).fetchone()
+            if row:
+                conn.execute("INSERT INTO income_optimizer.people(household_id, name) VALUES (%s, 'Me')", (row["id"],))
+        return jsonify(ready=True)
+
     @app.get("/api/v1/dashboard")
     def dashboard():
         start, end, rate = report_period(request.args)
         chosen = key(request.args["household"]) if request.args.get("household") else None
-        with connection() as conn:
-            conn.read_only = True
+        with ledger() as conn:
+            if not cloud:
+                conn.read_only = True
             data = dashboard_data(conn, chosen, start, end, rate)
         return jsonify(data)
 
     @app.post("/api/v1/households")
     def add_household():
+        if cloud:
+            return jsonify(error="Your private household is created at sign-in."), 409
         name = label(body().get("name", ""), "a household name")
-        with connection() as conn:
+        with ledger() as conn:
             row = conn.execute(
                 "INSERT INTO income_optimizer.households(name) VALUES (%s) RETURNING id", (name,),
             ).fetchone()
@@ -103,7 +173,7 @@ def create_api():
     @app.post("/api/v1/households/<household>/people")
     def add_person(household):
         name = label(body().get("name", ""), "a name")
-        with connection() as conn:
+        with ledger() as conn:
             row = conn.execute("""
                 INSERT INTO income_optimizer.people(household_id, name)
                 SELECT id, %s FROM income_optimizer.households WHERE id = %s RETURNING id
@@ -116,7 +186,7 @@ def create_api():
     def add(household, kind):
         if kind not in (*ENTRY_TABLES, "mileage"):
             return jsonify(error="Unknown record type."), 404
-        with connection() as conn:
+        with ledger() as conn:
             add_record(conn, body(), key(household), kind)
         return jsonify(saved=True), 201
 
@@ -124,7 +194,7 @@ def create_api():
     def remove(household, kind):
         if kind not in (*ENTRY_TABLES, "mileage"):
             return jsonify(error="Unknown record type."), 404
-        with connection() as conn:
+        with ledger() as conn:
             remove_record(conn, body(), key(household), kind)
         return jsonify(removed=True)
 
@@ -146,5 +216,5 @@ if __name__ == "__main__":
         api = create_api()
     except RuntimeError as exc:
         raise SystemExit(str(exc)) from exc
-    print("Income Optimizer Expo demo: http://127.0.0.1:5051", flush=True)
+    print("Income Optimizer API listening on http://127.0.0.1:5051", flush=True)
     serve(api, host="127.0.0.1", port=5051, clear_untrusted_proxy_headers=True)

@@ -30,15 +30,15 @@ export function Button({ text, onPress, disabled, variant = 'solid', selected }:
   </Pressable>;
 }
 
-export function Field({ label, value, change, placeholder, keyboardType, maxLength = 120 }: {
+export function Field({ label, value, change, placeholder, keyboardType, autoComplete, maxLength = 120 }: {
   label: string; value: string; change: (v: string) => void; placeholder?: string;
-  keyboardType?: KeyboardTypeOptions; maxLength?: number;
+  keyboardType?: KeyboardTypeOptions; autoComplete?: 'email' | 'one-time-code'; maxLength?: number;
 }) {
   return <View style={styles.field}>
     <Text style={styles.label}>{label}</Text>
     <TextInput accessibilityLabel={label} value={value} onChangeText={change} placeholder={placeholder}
       placeholderTextColor={color.mute} keyboardType={keyboardType} maxLength={maxLength}
-      autoCorrect={false} style={styles.input} />
+      autoCorrect={false} autoCapitalize={autoComplete ? "none" : "sentences"} autoComplete={autoComplete} style={styles.input} />
   </View>;
 }
 
