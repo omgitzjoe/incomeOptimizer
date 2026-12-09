@@ -47,7 +47,7 @@ Open the local Expo Go development URL on the connected phone. In Bash, set the 
 Use a dedicated Supabase project with MFA on its owner account. The app has ordinary user sessions and no app-wide administrator role.
 
 1. On an empty project, apply `db/schema.sql` as the database owner. Create a dedicated `income_cloud` login with a unique generated password, no privileged role memberships and no ownership of application objects. Then apply `db/cloud_auth.sql` as the database owner. Skip the demo seed. Keep `income_optimizer` out of Supabase's exposed Data API schemas.
-2. Enable email confirmation, configure production SMTP, and put `{{ .Token }}` in both the **Confirm sign up** and **Magic link or OTP** templates so first-time and returning users receive a code. Set the email OTP lifetime to 600 seconds and configure Auth rate limits. Disable anonymous Auth. The app verifies sessions against Supabase Auth and creates the user's private household on first sign-in. Household invites are reserved for a later release.
+2. Enable email confirmation, configure production SMTP, and put `{{ .Token }}` in both the **Confirm sign up** and **Magic link or OTP** templates so first-time and returning users receive a code. Set the email OTP lifetime to 600 seconds and configure Auth rate limits. Match the project’s Email OTP length with `EXPO_PUBLIC_SUPABASE_EMAIL_CODE_LENGTH` at build time (default: 6; for the UrbanHustler project use 8). Disable anonymous Auth. The app verifies sessions against Supabase Auth and creates the user's private household on first sign-in. Household invites are reserved for a later release.
 3. Set the API environment below. Supply the database connection string from your host's secret store, and use the Supabase database CA and a hostname that matches the certificate. Enable SSL enforcement for PostgreSQL in Supabase. The API requires certificate-verified TLS and checks that it is using the restricted role with row-level security active.
 
    | Variable | Value |
@@ -60,6 +60,14 @@ Use a dedicated Supabase project with MFA on its owner account. The app has ordi
    | `INCOME_DATABASE_CA` | Path to the database CA certificate |
 
 4. Build the Expo app with `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` set to the same project. Set `EXPO_PUBLIC_API_URL` to the public HTTPS origin for native builds. The web build uses the same origin as its Flask API. Start `python expo_api.py` behind an HTTPS reverse proxy that preserves the public Host header and forwards to loopback port 5051. Cloud sessions currently live in memory and require another code after a full app restart or page reload.
+
+### Owner-only persistence test
+
+Use a separate test ledger or the empty project with fictional data only. Do not import old financial records.
+
+1. Build with `EXPO_PUBLIC_EXISTING_ACCOUNTS_ONLY=1` in addition to the cloud settings above. This is a user-interface setting, not the access restriction.
+2. Set `INCOME_PREVIEW_OWNER_ID` to the UUID of the existing, confirmed Supabase test account. Only store it in the host’s environment, not in Git or the frontend. Start the **owner-preview** factory, not the regular cloud factory. Locally run `waitress-serve --listen=127.0.0.1:5051 --call expo_api:create_owner_preview` behind a private HTTPS proxy preserving the trusted host. A hosted preview should additionally require access at the host before presenting the sign-in page.
+3. `/healthz` is liveness only. Verify that signed-out ledger requests get 401 and a different valid account gets 403. Sign in as the owner, enter a fictional $20 gig payment, then close the tab and sign in again. Confirm a single $20 entry and remove it. Verify it stays removed after another reload. A real Postgres connection must use the restricted role and certificate verification.
 
 Keep production credentials and data out of GitHub and CI. Run the suite locally against a **disposable** PostgreSQL instance with a user allowed to create test databases and roles:
 
@@ -139,3 +147,9 @@ psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f tests/demo_checks.sql
 - **Household report** totals each source before combining them. It avoids counting one paycheck multiple times just because the person has multiple expenses, and it can report past years without changing the SQL.
 
 The original proposal is historical. This is a fresh PostgreSQL schema, not an automatic migration of a MySQL database. It has not been deployed. The local app and CLI let their operators select any household their local database role can read. Cloud mode uses the restricted role and row policies described above.
+
+### Protected Vercel test deployment
+
+1. Use a dedicated personal Vercel project. Confirm **Deployment Protection → Vercel Authentication → Standard Protection** before deployment. Do not connect automatic production deployment or promote this preview. Open the unique deployment URL, not a production or branch alias.
+2. Scope all app configuration to **Preview** only. Use the Cloud mode variables above, the owner UUID, `INCOME_VERCEL_PREVIEW=1`, and `INCOME_DATABASE_CA_PEM` containing the Supabase database CA certificate instead of a local CA path. Vercel supplies `VERCEL_URL`; the app derives its allowed hostname from that value. Use the restricted session-pooler PostgreSQL connection and keep its credential in the host’s secret store.
+3. Build with the public Supabase URL/key and code length (eight for the current test project). Deploy without `--prod`. Verify a signed-out request to the preview URL hits Vercel’s sign-in wall before any financial data or app secrets are connected. After connecting the test database, repeat the access check and run the fictional $20 test described above. Production URLs do not serve the app.
