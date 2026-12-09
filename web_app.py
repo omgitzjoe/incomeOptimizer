@@ -79,7 +79,8 @@ def report_period(args):
     rate = None
     raw_rate = args.get("rate", "").strip()
     if raw_rate or method == "mileage":
-        rate = decimal_value(raw_rate, "mileage rate", 1000, scale=4)
+        rate = decimal_value("0" + raw_rate if raw_rate.startswith(".") else raw_rate,
+                             "mileage rate", 1000, scale=4)
         if rate <= 0:
             raise InputError("Enter a mileage rate greater than zero.")
     return start, end, method, rate

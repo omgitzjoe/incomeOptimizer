@@ -94,24 +94,29 @@
   {% else %}
   <p class="muted">Add a person to start tracking this household.</p>
   {% endif %}
-  <h3>Monthly income through {{ as_of }}</h3>
-  <p class="muted">Averages include months without records and the month in progress.</p>
+  <h3>Income summary through {{ as_of }}</h3>
+  <p class="muted">Previous months are complete. Year to date includes the current period.</p>
   <div class="people">
-    {% for title, summary in [('3-month average', trailing_average), ('Year-to-date monthly average', year_to_date_average)] %}
+    {% for title, summary in [('Previous month · ' ~ previous_month.month, previous_month), ('Previous 3 months · monthly average', trailing_average), ('Year-to-date monthly average', year_to_date_average)] %}
     <article class="person"><h4>{{ title }}</h4><dl>
       <dt>Gross Income</dt><dd>{{ summary.gross|money }}</dd>
       <dt>Business Expenses</dt><dd>{{ summary.business_expenses|money }}</dd>
       <dt>Net Income</dt><dd>{{ summary.net|money }}</dd>
     </dl></article>
     {% endfor %}
-    {% for month in monthly|reverse %}
-    <article class="person"><h4>{{ month.month }}</h4><dl>
-      <dt>Gross Income</dt><dd>{{ month.gross|money }}</dd>
-      <dt>Business Expenses</dt><dd>{{ month.business_expenses|money }}</dd>
-      <dt>Net Income</dt><dd>{{ month.net|money }}</dd>
-    </dl></article>
-    {% endfor %}
   </div>
+  <details>
+    <summary>View History</summary>
+    <div class="people">
+      {% for month in monthly|reverse %}
+      <article class="person"><h4>{{ month.month }}{% if month.month == ongoing_month %} · Ongoing{% elif month.month == partial_month %} · Partial month{% endif %}</h4><dl>
+        <dt>Gross Income</dt><dd>{{ month.gross|money }}</dd>
+        <dt>Business Expenses</dt><dd>{{ month.business_expenses|money }}</dd>
+        <dt>Net Income</dt><dd>{{ month.net|money }}</dd>
+      </dl></article>
+      {% endfor %}
+    </div>
+  </details>
 </section>
 <details id="people" class="panel compact" {% if not rows or focus == "people" %}open{% endif %}>
   <summary>Add a person</summary>

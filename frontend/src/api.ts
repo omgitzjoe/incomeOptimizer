@@ -16,6 +16,7 @@ export type Dashboard = Partial<Totals> & {
   households: Household[]; selected?: Household; rows?: Person[];
   income?: Entry[]; expenses?: Entry[]; mileage?: Mileage[];
   as_of?: string; monthly?: (Totals & { month: string })[];
+  previous_month?: Totals & { month: string }; ongoing_month?: string | null; partial_month?: string | null;
   trailing_average?: Totals; year_to_date_average?: Totals;
   vehicle_comparison?: { actual: VehicleTotal; mileage: VehicleTotal | null };
 };
