@@ -308,7 +308,6 @@ function AccountGate() {
               variant="line" disabled={busy} onPress={() => social(provider)} />)}
           </> : <Button text="Back to sign in" variant="line" disabled={busy} onPress={back} />}
         </>}
-        {tab === 'Overview' && <MedicaidCard key={household?.id ?? 'default'} asOf={currentDate()} householdId={household?.id} refreshToken={data} />}
         {busy && <ActivityIndicator accessibilityLabel="Working" color={color.accent} />}
         {notice && <Text accessibilityRole="alert" style={styles.text}>{notice}</Text>}
         {error && <Text accessibilityRole="alert" style={screen.errorText}>{error}</Text>}
@@ -451,6 +450,7 @@ function AppShell({ signOut, accountError, documentsEnabled = false }: { signOut
           {tabs.map((item) => <Button key={item} text={item} variant="line" selected={tab === item}
             disabled={busy} onPress={() => selectTab(item)} />)}
         </View>
+        {tab === 'Overview' && <MedicaidCard key={household?.id ?? 'default'} asOf={currentDate()} householdId={household?.id} refreshToken={data} />}
         {busy && <ActivityIndicator accessibilityLabel="Working" color={color.accent} />}
         {message && <View style={[screen.message, message.error && screen.error]}><Text accessibilityRole="alert"
           style={message.error ? screen.errorText : styles.text}>{message.text}</Text></View>}
