@@ -335,7 +335,7 @@ def create_api(*, owner_preview=False):
         from benefits_documents import StorageUnavailable, register_benefits_documents
 
         @contextmanager
-        def vault_upload_lock():
+        def vault_write_lock():
             # Serialize quota checks across Vercel workers, not just in one process.
             with ledger() as conn:
                 acquired = conn.execute(
@@ -347,7 +347,7 @@ def create_api(*, owner_preview=False):
                 yield
 
         register_benefits_documents(app, supabase_url=url, publishable_key=publishable_key, owner_id=owner_id,
-                                    synthetic_only=True, upload_lock=vault_upload_lock)
+                                    synthetic_only=True, write_lock=vault_write_lock)
 
     return app
 

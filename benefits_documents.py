@@ -19,11 +19,12 @@ from flask import g, jsonify, request, send_file
 from cloud_auth import NoRedirect
 
 BUCKET = "benefits-verification-documents"
+# Transport limit for the legacy JSON path, not the vault quota.
 MAX_DOCUMENT_BYTES = 3 * 1024 * 1024
 # Base64 expands the file to 4 MiB; the small JSON envelope stays below 4.5 MB.
 MAX_REQUEST_BYTES = 4 * ((MAX_DOCUMENT_BYTES + 2) // 3) + 4096
-MAX_VAULT_FILES = 20
-MAX_VAULT_BYTES = MAX_VAULT_FILES * MAX_DOCUMENT_BYTES
+MAX_VAULT_BYTES = 60 * 1024 * 1024
+USAGE_PAGE_SIZE = 100
 PAGE_SIZE = 25
 KNOWN_TYPES = {
     "application/pdf": (b"%PDF-", (".pdf",)),
@@ -112,7 +113,7 @@ def storage_call(url, key, auth, method, path, body=None, headers=None, maximum=
         raise StorageUnavailable from None
 
 
-def register_benefits_documents(app, *, supabase_url, publishable_key, owner_id, synthetic_only=False, upload_lock=nullcontext):
+def register_benefits_documents(app, *, supabase_url, publishable_key, owner_id, synthetic_only=False, write_lock=nullcontext):
     """Register after provisioning and testing; callers must have verified g.user_id."""
     if not isinstance(owner_id, UUID):
         raise RuntimeError("A verified preview owner is required to enable the document vault.")
@@ -146,16 +147,21 @@ def register_benefits_documents(app, *, supabase_url, publishable_key, owner_id,
             query["search"] = search
         return json_call("POST", "/object/list/" + BUCKET, query)
 
-    def vault_usage(rows=None):
-        # At most 21 rows: enough to distinguish an existing over-limit vault.
-        # Only provider metadata, never filenames or bytes, is used for this check.
-        if rows is None:
-            rows = list_objects(MAX_VAULT_FILES + 1)
-        sizes = [(row.get("metadata") or {}).get("size")
-                 if isinstance(row.get("metadata"), dict) else None for row in rows]
-        if any(type(size) is not int or size <= 0 for size in sizes):
-            raise StorageUnavailable
-        return len(rows), sum(sizes)
+    def vault_usage(complete_rows=None):
+        # Count every committed object's provider-reported size, not just the visible page.
+        used_bytes = 0
+        offset = 0
+        while True:
+            rows = complete_rows if complete_rows is not None else list_objects(USAGE_PAGE_SIZE, offset=offset)
+            for row in rows:
+                metadata = row.get("metadata")
+                size = metadata.get("size") if isinstance(metadata, dict) else None
+                if type(size) is not int or size <= 0:
+                    raise StorageUnavailable
+                used_bytes += size
+            if complete_rows is not None or len(rows) < USAGE_PAGE_SIZE:
+                return used_bytes
+            offset += len(rows)
 
     def complete_metadata(rows):
         # Some Storage list versions return system metadata but omit user_metadata.
@@ -226,10 +232,10 @@ def register_benefits_documents(app, *, supabase_url, publishable_key, owner_id,
         offset = int(offset)
         rows = list_objects(PAGE_SIZE + 1, offset=offset)
         documents = [item for row in complete_metadata(rows[:PAGE_SIZE]) if (item := document_info(row))]
-        used_files, used_bytes = vault_usage(rows) if not offset else (0, 0)
-        return jsonify(documents=documents, max_bytes=MAX_DOCUMENT_BYTES,
-                       usage=dict(files=used_files, bytes=used_bytes,
-                                  max_files=MAX_VAULT_FILES, max_bytes=MAX_VAULT_BYTES) if not offset else None,
+        usage = None if offset else dict(
+            bytes=vault_usage(rows if len(rows) <= PAGE_SIZE else None), max_bytes=MAX_VAULT_BYTES
+        )
+        return jsonify(documents=documents, max_bytes=MAX_DOCUMENT_BYTES, usage=usage,
                        next_offset=offset + PAGE_SIZE if len(rows) > PAGE_SIZE else None)
 
     @app.post("/api/v1/documents")
@@ -265,9 +271,8 @@ def register_benefits_documents(app, *, supabase_url, publishable_key, owner_id,
 
         doc_id = str(uuid4())
         metadata = base64.b64encode(json.dumps({"filename": filename}).encode("utf-8")).decode("ascii")
-        with upload_lock():
-            used_files, used_bytes = vault_usage()
-            if used_files >= MAX_VAULT_FILES or used_bytes + len(data) > MAX_VAULT_BYTES:
+        with write_lock():
+            if vault_usage() + len(data) > MAX_VAULT_BYTES:
                 return jsonify(error="Vault full. Download a copy, then delete a file to free up space."), 409
             call("POST", f"/object/{BUCKET}/{owner_id}/{doc_id}", data,
                  headers={"Content-Type": kind, "Cache-Control": "max-age=0", "x-metadata": metadata,
@@ -300,7 +305,9 @@ def register_benefits_documents(app, *, supabase_url, publishable_key, owner_id,
         if not require_owner():
             return jsonify(error="This preview is only available to its owner."), 403
         path = f"{owner_id}/{document_id}"
-        deleted = json_call("DELETE", f"/object/{BUCKET}", {"prefixes": [path]})
+        # Keep this listing stable during another request's quota scan.
+        with write_lock():
+            deleted = json_call("DELETE", f"/object/{BUCKET}", {"prefixes": [path]})
         if not any(row.get("name") == path for row in deleted):
             raise DocumentNotFound
         return jsonify(deleted=True)
