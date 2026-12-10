@@ -208,6 +208,7 @@ class HouseholdIsolation(unittest.TestCase):
             household = call("/dashboard").json["selected"]["id"]
             auto_route = f"/households/{household}/benefits/summary"
             self.assertFalse(call(auto_route).json["configured"])
+            self.assertEqual(call(auto_route + "?as_of=1900-01-01").status_code, 400)
             self.assertEqual(call("/households/999999/benefits/summary").status_code, 400)
             self.assertIsNone(call("/benefits/household").json["household_size"])
             self.assertEqual(call("/benefits/household", payload={"household_size": "4", "state": "XX"}).status_code, 400)

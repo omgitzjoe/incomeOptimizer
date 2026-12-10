@@ -55,11 +55,11 @@ function PeriodCheck({ item }: { item: BenefitsPeriod }) {
   </View>;
 }
 
-export function MedicaidCard({ initialMonth, householdId, refreshToken }: {
-  initialMonth: string; householdId?: number; refreshToken?: object;
+export function MedicaidCard({ asOf, householdId, refreshToken }: {
+  asOf: string; householdId?: number; refreshToken?: object;
 }) {
   const [edit, setEdit] = useState(false);
-  const [month, setMonth] = useState(initialMonth);
+  const [month, setMonth] = useState(asOf.slice(0, 7));
   const [size, setSize] = useState('');
   const [state, setState] = useState('');
   const [choosing, setChoosing] = useState(false);
@@ -96,12 +96,12 @@ export function MedicaidCard({ initialMonth, householdId, refreshToken }: {
     setAutomatic([]);
     setLoadingEstimate(true);
     setAutomaticFailed(false);
-    void getAutomaticBenefits(householdId).then((response) => {
+    void getAutomaticBenefits(householdId, asOf).then((response) => {
       if (active) setAutomatic(response.periods);
     }).catch(() => { if (active) setAutomaticFailed(true); })
       .finally(() => { if (active) setLoadingEstimate(false); });
     return () => { active = false; };
-  }, [householdId, saved, refreshToken]);
+  }, [householdId, saved, refreshToken, asOf]);
   const [income, setIncome] = useState('');
   const [result, setResult] = useState<MedicaidComparison>();
   const [message, setMessage] = useState('');

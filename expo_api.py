@@ -226,6 +226,10 @@ def create_api(*, owner_preview=False):
     def benefits_summary(household):
         if not consent_enabled:
             return jsonify(periods=[], configured=False)
+        utc_today = date.today()
+        as_of = day(request.args.get("as_of", utc_today.isoformat()))
+        if abs((as_of - utc_today).days) > 1:
+            raise InputError("Check the date on your device.")
         with ledger() as conn:
             household_id = key(household)
             if not conn.execute(
@@ -238,7 +242,7 @@ def create_api(*, owner_preview=False):
             if not profile or not profile["state"]:
                 return jsonify(periods=[], configured=False)
             return jsonify(configured=True, periods=snapshot(
-                conn, household_id, profile["state"], profile["household_size"],
+                conn, household_id, profile["state"], profile["household_size"], today=as_of,
             ))
 
     @app.post("/api/v1/benefits/medicaid")
