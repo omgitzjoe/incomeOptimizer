@@ -31,10 +31,15 @@ export function VerificationDocuments({ enabled }: { enabled: boolean }) {
   </Panel>;
 }
 
+function sizeLabel(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
+}
+
 function DocumentFiles() {
   const { color, styles } = useTheme();
   const [files, setFiles] = useState<VerificationDocument[]>([]);
-  const [limit, setLimit] = useState(0);
   const [usage, setUsage] = useState<VaultUsage | null>(null);
   const [next, setNext] = useState<number | null>(null);
   const [confirm, setConfirm] = useState<string>();
@@ -44,7 +49,6 @@ function DocumentFiles() {
   const load = async (offset = 0) => {
     const result = await listDocuments(offset);
     setFiles((old) => offset ? [...old, ...result.documents] : result.documents);
-    setLimit(result.max_bytes);
     if (!offset) setUsage(result.usage ?? null);
     setNext(result.next_offset ?? null);
   };
@@ -73,26 +77,25 @@ function DocumentFiles() {
     link.remove();
     setTimeout(() => URL.revokeObjectURL(href), 10000);
   });
-  const full = !!usage && (usage.files >= usage.max_files || usage.bytes >= usage.max_bytes);
+  const full = !!usage && usage.bytes >= usage.max_bytes;
   return <>
     {usage && <View>
       <Text style={styles.label}>
-        {usage.files > usage.max_files ? `More than ${usage.max_files} files` : `${usage.files} of ${usage.max_files} files used`}
+        {sizeLabel(usage.bytes)} used of {usage.max_bytes / (1024 * 1024)} MiB
       </Text>
       <View style={{ backgroundColor: color.tint, height: 8, borderRadius: 4, overflow: 'hidden' }}>
-        <View style={{ height: '100%', width: `${Math.min(100, 100 * usage.files / usage.max_files)}%`,
+        <View style={{ height: '100%', width: `${Math.min(100, 100 * usage.bytes / usage.max_bytes)}%`,
           backgroundColor: full ? color.error : color.accent }} />
       </View>
-      <Text style={styles.mute}>{limit / (1024 * 1024)} MiB per file · {usage.max_bytes / (1024 * 1024)} MiB vault budget</Text>
     </View>}
     {full && <Text style={styles.text}>Vault full. Download a copy, then delete a file to make room.</Text>}
     <Text style={styles.mute}>Test mode. Add a built-in sample PDF, then download or delete it. This preview does not accept personal documents.</Text>
     <View style={styles.row}>
-      <Button text="Add sample PDF" disabled={busy || !limit || !usage || full} onPress={upload} />
+      <Button text="Add sample PDF" disabled={busy || !usage || full} onPress={upload} />
       <Button text="Refresh documents" disabled={busy} variant="line" onPress={() => void run(load)} />
     </View>
     {notice && <Text accessibilityRole="alert" style={styles.text}>{notice}</Text>}
-    {!busy && !!limit && !files.length && <Text style={styles.mute}>No documents uploaded.</Text>}
+    {!busy && !!usage && !files.length && <Text style={styles.mute}>No documents uploaded.</Text>}
     {files.map((file) => <View key={file.id}>
       <Text style={styles.label}>{file.filename}</Text>
       <Text style={styles.mute}>{Math.ceil(file.size / 1024)} KiB · {file.created_at?.slice(0, 10)}</Text>
