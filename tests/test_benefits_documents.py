@@ -147,7 +147,7 @@ class DocumentsTest(unittest.TestCase):
         large = f"{OWNER}/{FOREIGN_DOC}"
         self.objects[large] = ({"id": "large-fixture", "metadata": {
             "size": MAX_VAULT_BYTES - 200, "mimetype": "application/pdf",
-        }}, b"")
+        }, "user_metadata": {"filename": "large-fixture.pdf"}}, b"")
         self.assertEqual(self.upload(data=FAKE_PDF[:201]).status_code, 409)
         added = self.upload(data=FAKE_PDF[:200])
         self.assertEqual(added.status_code, 201)
@@ -165,7 +165,7 @@ class DocumentsTest(unittest.TestCase):
             name = f"{OWNER}/{UUID(int=i + 1)}"
             self.objects[name] = ({"id": "fixture", "metadata": {
                 "size": 200, "mimetype": "application/pdf",
-            }, "user_metadata": {"filename": "fixture.pdf"}}, b"")
+            }, "user_metadata": {"filename": "fixture.pdf"}, "user_metadata": {"filename": "large-fixture.pdf"}}, b"")
         result = self.upload(data=FAKE_PDF[:200])
         self.assertEqual(result.status_code, 201)
         listed = self.client.get(self.documents, headers=self.owner).get_json()
