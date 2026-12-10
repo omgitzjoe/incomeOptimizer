@@ -32,9 +32,9 @@ if (auth && Platform.OS !== 'web' && !base.startsWith('https://')) {
   throw new Error('Configure the HTTPS API URL for the cloud mobile app.');
 }
 
-async function request<T>(path: string, data?: Record<string, string>): Promise<T> {
+async function request<T>(path: string, data?: Record<string, string>, options?: { method?: 'DELETE'; download?: boolean; timeout?: number }): Promise<T> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8000);
+  const timeout = setTimeout(() => controller.abort(), options?.timeout ?? 8000);
   try {
     let response: Response;
     try {
@@ -42,12 +42,13 @@ async function request<T>(path: string, data?: Record<string, string>): Promise<
       if (auth && !session) throw new Error('Sign in to continue.');
       response = await fetch(base + '/api/v1' + path, {
         headers: { Accept: 'application/json', ...(session ? { Authorization: 'Bearer ' + session.access_token } : {}), ...(data ? { 'Content-Type': 'application/json' } : {}) },
-        method: data ? 'POST' : 'GET', body: data ? JSON.stringify(data) : undefined,
+        method: options?.method ?? (data ? 'POST' : 'GET'), body: data ? JSON.stringify(data) : undefined,
         signal: controller.signal,
       });
     } catch {
       throw new Error(auth ? 'Could not connect. Sign in again if your session has ended.' : 'Could not reach the demo server. Make sure expo_api.py is running.');
     }
+    if (options?.download && response.ok) return (await response.blob()) as T;
     if (!response.headers.get('content-type')?.includes('application/json')) {
       throw new Error('The server returned an unexpected response.');
     }
@@ -79,3 +80,43 @@ export function dollars(input?: string | null) {
   const [, sign, whole, cents] = match;
   return sign + '$' + whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '.' + (cents || '').padEnd(2, '0');
 }
+
+export type MonthlyRecord = Entry | Mileage;
+export function monthRecords(household: number, month: string, period: Period, kind: Kind, offset = 0) {
+  const query = new URLSearchParams({ ...period, kind, offset: String(offset) });
+  return request<{ records: MonthlyRecord[]; next_offset: number | null }>(
+    `/households/${household}/history/${month}?${query}`);
+}
+
+export type MedicaidComparison = {
+  status: 'under_limit' | 'at_limit' | 'over_limit' | 'not_enough_info';
+  reason: string; monthly_income: string | null; monthly_limit: string | null; amount_over: string | null;
+  source_url: string | null; effective_month: string | null; month: string;
+};
+export const compareMedicaid = (month: string, household_size: string, monthly_income: string) =>
+  request<MedicaidComparison>('/benefits/medicaid', {
+    state: 'ID', program: 'adult_expansion', month, household_size, monthly_income,
+  });
+
+type PreviewNotice = { enabled: boolean; accepted: boolean; version: string | null; documents_enabled?: boolean };
+export const getPreviewNotice = () => request<PreviewNotice>('/preview-notice');
+export const acceptPreviewNotice = (version: string) => request<PreviewNotice>('/preview-notice', { version });
+
+
+export type VerificationDocument = {
+  id: string; filename: string; content_type: string; size: number; created_at: string;
+};
+export const listDocuments = (offset = 0) => request<{
+  documents: VerificationDocument[]; max_bytes: number; next_offset?: number | null;
+}>(`/documents?offset=${offset}`);
+export const storeDocument = (filename: string, content_base64: string) =>
+  request<unknown>('/documents', { filename, content_base64 }, { timeout: 25000 });
+export const fetchDocument = (id: string) =>
+  request<Blob>('/documents/' + encodeURIComponent(id), undefined, { download: true, timeout: 25000 });
+export const deleteDocument = (id: string) =>
+  request<{ deleted: boolean }>('/documents/' + encodeURIComponent(id), undefined, { method: 'DELETE' });
+
+type BenefitsHousehold = { enabled: boolean; household_size: number | null };
+export const readBenefitsHousehold = () => request<BenefitsHousehold>('/benefits/household');
+export const storeBenefitsHousehold = (household_size: string) =>
+  request<BenefitsHousehold>('/benefits/household', { household_size });

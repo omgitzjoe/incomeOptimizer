@@ -1,0 +1,93 @@
+import { useEffect, useRef, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { dollars, kinds, monthRecords } from './api';
+import type { Kind, MonthlyRecord, Period, Totals } from './api';
+import { Button, color, styles } from './ui';
+
+const names: Record<Kind, string> = { income: 'Income', expense: 'Expenses', mileage: 'Mileage' };
+const category: Record<string, string> = {
+  paycheck: 'Paycheck (W-2)', gig: 'Self-employment', other: 'Other income', vehicle: 'Vehicle', work: 'Other business expense',
+};
+
+function AmountBars({ amounts }: { amounts: Totals }) {
+  const values = [['Gross income', amounts.gross], ['Business expenses', amounts.business_expenses], ['Net income', amounts.net]] as const;
+  const max = Math.max(1, ...values.map(([, value]) => Math.abs(Number(value))));
+  return <View style={card.chart}>{values.map(([label, value]) => <View key={label}>
+    <Text style={styles.text}>{label}: {dollars(value)}</Text>
+    {value !== null && <View accessible={false} style={card.track}><View style={[
+      card.bar, { width: `${Math.abs(Number(value)) / max * 100}%` }, Number(value) < 0 && card.negative,
+    ]} /></View>}
+  </View>)}</View>;
+}
+
+export function MonthSummary({ title, month, totals, household, period }: {
+  title: string; month: string; totals: Totals; household: number; period: Period;
+}) {
+  const [open, setOpen] = useState(false);
+  const [kind, setKind] = useState<Kind>('income');
+  const [records, setRecords] = useState<MonthlyRecord[]>([]);
+  const [offset, setOffset] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  const generation = useRef(0);
+  const load = async (type: Kind, start: number) => {
+    const id = ++generation.current;
+    setBusy(true);
+    setError(false);
+    try {
+      const response = await monthRecords(household, month, period, type, start);
+      if (id !== generation.current) return;
+      setRecords((old) => start === 0 ? response.records : [...old, ...response.records]);
+      setOffset(response.next_offset);
+    } catch {
+      if (id === generation.current) setError(true);
+    } finally {
+      if (id === generation.current) setBusy(false);
+    }
+  };
+  useEffect(() => () => { generation.current++; }, []);
+  const select = (type: Kind) => {
+    setKind(type);
+    setRecords([]);
+    setOffset(null);
+    void load(type, 0);
+  };
+  const toggle = () => {
+    if (open) { generation.current++; setOpen(false); setBusy(false); return; }
+    setOpen(true);
+    select(kind);
+  };
+  return <View style={card.root}>
+    <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={toggle} style={card.head}>
+      <Text style={styles.label}>{title}</Text><Text style={styles.label}>{open ? 'Hide details' : 'Show details'}</Text>
+    </Pressable>
+    <Text style={styles.mute}>Gross {dollars(totals.gross)} · Expenses {dollars(totals.business_expenses)} · Net {dollars(totals.net)}</Text>
+    {open && <>
+      <AmountBars amounts={totals} />
+      <View style={styles.row}>{kinds.map((type) => <Button key={type} text={names[type]} variant="line" selected={type === kind} onPress={() => select(type)} />)}</View>
+      {records.map((row) => 'week_ending' in row
+        ? <View style={card.record} key={row.person_id + ':' + row.week_ending}>
+          <Text style={styles.label}>{row.work_miles} / {row.total_miles} mi{row.business_use_pct == null ? '' : ' · ' + Number(row.business_use_pct) + '% business'}</Text>
+          <Text style={styles.mute}>Week ending {row.week_ending} · {row.person}</Text>
+        </View>
+        : <View style={card.record} key={row.id}>
+          <Text style={styles.label}>{row.note} · {dollars(row.amount)}</Text>
+          <Text style={styles.mute}>{row.entry_date} · {row.person} · {category[row.kind] || row.kind}</Text>
+        </View>)}
+      {busy && <Text style={styles.mute} accessibilityLiveRegion="polite">Loading records…</Text>}
+      {error && <Button text="Retry loading records" variant="line" onPress={() => void load(kind, offset ?? 0)} />}
+      {!busy && !error && !records.length && <Text style={styles.mute}>No {names[kind].toLowerCase()} records for this month.</Text>}
+      {!busy && !error && offset !== null && <Button text="Show more records" variant="line" onPress={() => void load(kind, offset)} />}
+    </>}
+  </View>;
+}
+
+const card = StyleSheet.create({
+  root: { padding: 12, gap: 8, borderRadius: 12, borderColor: color.border, borderWidth: 1 },
+  head: { minHeight: 44, justifyContent: 'space-between', alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  chart: { gap: 8, marginVertical: 6 },
+  track: { backgroundColor: color.tint, borderRadius: 6, height: 9, overflow: 'hidden' },
+  bar: { backgroundColor: color.green, height: 9 },
+  negative: { backgroundColor: color.error },
+  record: { paddingTop: 7, borderColor: color.border, borderTopWidth: 1, gap: 2 },
+});

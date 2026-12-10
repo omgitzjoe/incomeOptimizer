@@ -16,6 +16,8 @@ def main():
     with closing(psycopg.connect(dbname="postgres", autocommit=True)) as admin:
         admin.execute("""
             DO $$ BEGIN
+                IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF;
+                IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
                 IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'income_cloud') THEN
                     CREATE ROLE income_cloud NOLOGIN;
                 END IF;
@@ -24,7 +26,7 @@ def main():
         for target, test_files in (
             ("web", ["db/schema.sql"]),
             ("expo", ["db/schema.sql", "db/demo.sql", "tests/demo_checks.sql"]),
-            ("cloud", ["db/schema.sql", "db/cloud_auth.sql"]),
+            ("cloud", ["db/schema.sql", "db/cloud_auth.sql", "db/preview_consent.sql"]),
         ):
             database = f"{prefix}_{target}_test"
             admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database)))
