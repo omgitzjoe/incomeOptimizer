@@ -63,7 +63,7 @@ export function MonthSummary({ title, month, totals, household, period }: {
     select(kind);
   };
   return <View style={card.root}>
-    <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={toggle} style={card.head}>
+    <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} aria-expanded={open} onPress={toggle} style={card.head}>
       <Text style={styles.label}>{title}</Text><Text style={styles.label}>{open ? 'Hide details' : 'Show details'}</Text>
     </Pressable>
     <Text style={styles.mute}>Gross {dollars(totals.gross)} · Expenses {dollars(totals.business_expenses)} · Net {dollars(totals.net)}</Text>

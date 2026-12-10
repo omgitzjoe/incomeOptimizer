@@ -84,7 +84,7 @@ export function Button({ text, onPress, disabled, variant = 'solid', selected }:
   const filled = variant === 'solid' || selected;
   return <Pressable
     accessibilityRole="button" accessibilityState={{ disabled, ...(selected == null ? {} : { selected }) }}
-    disabled={disabled} onPress={onPress}
+    aria-pressed={selected} disabled={disabled} onPress={onPress}
     style={({ pressed }) => [styles.button, filled && styles.filled, variant === 'danger' && styles.danger,
       (disabled || pressed) && styles.dim]}
   >

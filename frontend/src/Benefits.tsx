@@ -55,7 +55,7 @@ function PeriodTile({ item, expanded, onPress }: { item: BenefitsPeriod; expande
     : item.status === 'at_limit' ? 'At limit' : 'No estimate';
   return <Pressable onPress={onPress} accessibilityRole="button"
     accessibilityLabel={displayMonth(item) + ', ' + amount + (item.ongoing ? ' so far' : '')}
-    accessibilityState={{ expanded }}
+    accessibilityState={{ expanded }} aria-expanded={expanded}
     style={({ pressed }) => [tile.card, { backgroundColor: background, borderColor: expanded ? accent : color.border,
       opacity: pressed ? 0.8 : 1 }]}>
     <View style={tile.top}>
