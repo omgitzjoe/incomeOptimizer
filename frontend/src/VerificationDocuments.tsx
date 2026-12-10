@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Linking, Platform, Text, View } from 'react-native';
 import { deleteDocument, fetchDocument, listDocuments, addSampleDocument } from './api';
-import type { VerificationDocument } from './api';
+import type { VaultUsage, VerificationDocument } from './api';
 import { Button, Heading, Panel, useTheme } from './ui';
 import { stateAgencyDirectory } from './Benefits';
 
@@ -10,11 +10,11 @@ export function VerificationDocuments({ enabled }: { enabled: boolean }) {
   const [resources, setResources] = useState(false);
   return <Panel>
     <Heading>Document vault</Heading>
-    <Text style={styles.text}>A private place for pay stubs, scans, self-employment forms, and receipts. Nothing is sent to a benefits agency.</Text>
+    <Text style={styles.text}>Keep only what you need for an active application. Store originals on your device or in private storage you control.</Text>
     {enabled && Platform.OS === 'web' ? <DocumentFiles /> :
       <Text style={styles.mute}>{enabled ? 'Open the protected web preview to manage document files.' :
         'File upload is off in this preview. Do not upload real records until storage and privacy controls are verified.'}</Text>}
-    <Text style={styles.mute}>Keep the original copies. Check which documents your agency asks for before submitting anything.</Text>
+    <Text style={styles.mute}>Download a copy before deleting it here. Nothing is sent to a benefits agency.</Text>
     <Button text={resources ? 'Hide forms and agency links' : 'Show forms and agency links'}
       variant="line" onPress={() => setResources(!resources)} />
     {resources && <>
@@ -32,9 +32,10 @@ export function VerificationDocuments({ enabled }: { enabled: boolean }) {
 }
 
 function DocumentFiles() {
-  const { styles } = useTheme();
+  const { color, styles } = useTheme();
   const [files, setFiles] = useState<VerificationDocument[]>([]);
   const [limit, setLimit] = useState(0);
+  const [usage, setUsage] = useState<VaultUsage | null>(null);
   const [next, setNext] = useState<number | null>(null);
   const [confirm, setConfirm] = useState<string>();
   const [notice, setNotice] = useState('');
@@ -44,6 +45,7 @@ function DocumentFiles() {
     const result = await listDocuments(offset);
     setFiles((old) => offset ? [...old, ...result.documents] : result.documents);
     setLimit(result.max_bytes);
+    if (!offset) setUsage(result.usage ?? null);
     setNext(result.next_offset ?? null);
   };
   const run = async (action: () => Promise<void>) => {
@@ -71,10 +73,22 @@ function DocumentFiles() {
     link.remove();
     setTimeout(() => URL.revokeObjectURL(href), 10000);
   });
+  const full = !!usage && (usage.files >= usage.max_files || usage.bytes >= usage.max_bytes);
   return <>
+    {usage && <View>
+      <Text style={styles.label}>
+        {usage.files > usage.max_files ? `More than ${usage.max_files} files` : `${usage.files} of ${usage.max_files} files used`}
+      </Text>
+      <View style={{ backgroundColor: color.tint, height: 8, borderRadius: 4, overflow: 'hidden' }}>
+        <View style={{ height: '100%', width: `${Math.min(100, 100 * usage.files / usage.max_files)}%`,
+          backgroundColor: full ? color.error : color.accent }} />
+      </View>
+      <Text style={styles.mute}>{limit / (1024 * 1024)} MiB per file · {usage.max_bytes / (1024 * 1024)} MiB vault budget</Text>
+    </View>}
+    {full && <Text style={styles.text}>Vault full. Download a copy, then delete a file to make room.</Text>}
     <Text style={styles.mute}>Test mode. Add a built-in sample PDF, then download or delete it. This preview does not accept personal documents.</Text>
     <View style={styles.row}>
-      <Button text="Add sample PDF" disabled={busy || !limit} onPress={upload} />
+      <Button text="Add sample PDF" disabled={busy || !limit || !usage || full} onPress={upload} />
       <Button text="Refresh documents" disabled={busy} variant="line" onPress={() => void run(load)} />
     </View>
     {notice && <Text accessibilityRole="alert" style={styles.text}>{notice}</Text>}

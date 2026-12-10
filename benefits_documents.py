@@ -3,6 +3,7 @@
 import base64
 from binascii import Error as Base64Error
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from http.client import HTTPException
 from io import BytesIO
@@ -21,6 +22,8 @@ BUCKET = "benefits-verification-documents"
 MAX_DOCUMENT_BYTES = 3 * 1024 * 1024
 # Base64 expands the file to 4 MiB; the small JSON envelope stays below 4.5 MB.
 MAX_REQUEST_BYTES = 4 * ((MAX_DOCUMENT_BYTES + 2) // 3) + 4096
+MAX_VAULT_FILES = 20
+MAX_VAULT_BYTES = MAX_VAULT_FILES * MAX_DOCUMENT_BYTES
 PAGE_SIZE = 25
 KNOWN_TYPES = {
     "application/pdf": (b"%PDF-", (".pdf",)),
@@ -109,7 +112,7 @@ def storage_call(url, key, auth, method, path, body=None, headers=None, maximum=
         raise StorageUnavailable from None
 
 
-def register_benefits_documents(app, *, supabase_url, publishable_key, owner_id, synthetic_only=False):
+def register_benefits_documents(app, *, supabase_url, publishable_key, owner_id, synthetic_only=False, upload_lock=nullcontext):
     """Register after provisioning and testing; callers must have verified g.user_id."""
     if not isinstance(owner_id, UUID):
         raise RuntimeError("A verified preview owner is required to enable the document vault.")
@@ -142,6 +145,17 @@ def register_benefits_documents(app, *, supabase_url, publishable_key, owner_id,
         if search is not None:
             query["search"] = search
         return json_call("POST", "/object/list/" + BUCKET, query)
+
+    def vault_usage(rows=None):
+        # At most 21 rows: enough to distinguish an existing over-limit vault.
+        # Only provider metadata, never filenames or bytes, is used for this check.
+        if rows is None:
+            rows = list_objects(MAX_VAULT_FILES + 1)
+        sizes = [(row.get("metadata") or {}).get("size")
+                 if isinstance(row.get("metadata"), dict) else None for row in rows]
+        if any(type(size) is not int or size <= 0 for size in sizes):
+            raise StorageUnavailable
+        return len(rows), sum(sizes)
 
     def complete_metadata(rows):
         # Some Storage list versions return system metadata but omit user_metadata.
@@ -212,7 +226,10 @@ def register_benefits_documents(app, *, supabase_url, publishable_key, owner_id,
         offset = int(offset)
         rows = list_objects(PAGE_SIZE + 1, offset=offset)
         documents = [item for row in complete_metadata(rows[:PAGE_SIZE]) if (item := document_info(row))]
+        used_files, used_bytes = vault_usage(rows) if not offset else (0, 0)
         return jsonify(documents=documents, max_bytes=MAX_DOCUMENT_BYTES,
+                       usage=dict(files=used_files, bytes=used_bytes,
+                                  max_files=MAX_VAULT_FILES, max_bytes=MAX_VAULT_BYTES) if not offset else None,
                        next_offset=offset + PAGE_SIZE if len(rows) > PAGE_SIZE else None)
 
     @app.post("/api/v1/documents")
@@ -248,9 +265,13 @@ def register_benefits_documents(app, *, supabase_url, publishable_key, owner_id,
 
         doc_id = str(uuid4())
         metadata = base64.b64encode(json.dumps({"filename": filename}).encode("utf-8")).decode("ascii")
-        call("POST", f"/object/{BUCKET}/{owner_id}/{doc_id}", data,
-             headers={"Content-Type": kind, "Cache-Control": "max-age=0", "x-metadata": metadata,
-                      "x-upsert": "false", "x-robots-tag": "noindex, nofollow"})
+        with upload_lock():
+            used_files, used_bytes = vault_usage()
+            if used_files >= MAX_VAULT_FILES or used_bytes + len(data) > MAX_VAULT_BYTES:
+                return jsonify(error="Vault full. Download a copy, then delete a file to free up space."), 409
+            call("POST", f"/object/{BUCKET}/{owner_id}/{doc_id}", data,
+                 headers={"Content-Type": kind, "Cache-Control": "max-age=0", "x-metadata": metadata,
+                          "x-upsert": "false", "x-robots-tag": "noindex, nofollow"})
         return jsonify(id=doc_id, filename=filename, content_type=kind, size=len(data),
                        created_at=datetime.now(timezone.utc).isoformat()), 201
 

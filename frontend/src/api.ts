@@ -106,8 +106,9 @@ export const acceptPreviewNotice = (version: string) => request<PreviewNotice>('
 export type VerificationDocument = {
   id: string; filename: string; content_type: string; size: number; created_at: string;
 };
+export type VaultUsage = { files: number; bytes: number; max_files: number; max_bytes: number };
 export const listDocuments = (offset = 0) => request<{
-  documents: VerificationDocument[]; max_bytes: number; next_offset?: number | null;
+  documents: VerificationDocument[]; max_bytes: number; next_offset?: number | null; usage?: VaultUsage | null;
 }>(`/documents?offset=${offset}`);
 export const addSampleDocument = () =>
   request<unknown>('/documents', { sample: 'yes' }, { timeout: 25000 });

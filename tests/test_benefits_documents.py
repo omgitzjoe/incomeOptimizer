@@ -10,7 +10,7 @@ from flask import Flask, g, jsonify, request
 from werkzeug.exceptions import HTTPException
 
 from benefits_documents import (
-    BUCKET, MAX_DOCUMENT_BYTES, MAX_REQUEST_BYTES, DocumentNotFound,
+    BUCKET, MAX_DOCUMENT_BYTES, MAX_REQUEST_BYTES, MAX_VAULT_FILES, MAX_VAULT_BYTES, DocumentNotFound,
     StorageUnavailable, register_benefits_documents, sample_pdf,
 )
 
@@ -141,6 +141,18 @@ class DocumentsTest(unittest.TestCase):
         self.assertEqual(self.client.get(path, headers=self.owner).status_code, 404)
         self.assertEqual(self.client.delete(path, headers=self.owner).status_code, 404)
         self.assertEqual(self.client.get(self.documents, headers=self.owner).get_json()["documents"], [])
+
+    def test_vault_full_then_delete_and_retry(self):
+        uploaded = [self.upload(data=FAKE_PDF[:200]) for _ in range(MAX_VAULT_FILES)]
+        self.assertTrue(all(item.status_code == 201 for item in uploaded))
+        listed = self.client.get(self.documents, headers=self.owner).get_json()
+        self.assertEqual(listed["usage"], dict(files=MAX_VAULT_FILES, bytes=200 * MAX_VAULT_FILES,
+                                               max_files=MAX_VAULT_FILES, max_bytes=MAX_VAULT_BYTES))
+        self.assertEqual(self.upload().status_code, 409)
+        self.assertEqual(len(self.objects), MAX_VAULT_FILES)
+        path = self.documents + "/" + uploaded[0].json["id"]
+        self.assertEqual(self.client.delete(path, headers=self.owner).status_code, 200)
+        self.assertEqual(self.upload().status_code, 201)
 
     def test_provider_list_without_user_metadata_uses_owner_scoped_info(self):
         self.omit_user_metadata = True

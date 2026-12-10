@@ -332,10 +332,22 @@ def create_api(*, owner_preview=False):
         return send_from_directory(DIST, asset)
 
     if documents_enabled:
-        from benefits_documents import register_benefits_documents
+        from benefits_documents import StorageUnavailable, register_benefits_documents
+
+        @contextmanager
+        def vault_upload_lock():
+            # Serialize quota checks across Vercel workers, not just in one process.
+            with ledger() as conn:
+                acquired = conn.execute(
+                    "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0)) AS acquired",
+                    (f"income-optimizer/vault/{g.user_id}",),
+                ).fetchone()["acquired"]
+                if not acquired:
+                    raise StorageUnavailable
+                yield
 
         register_benefits_documents(app, supabase_url=url, publishable_key=publishable_key, owner_id=owner_id,
-                                    synthetic_only=True)
+                                    synthetic_only=True, upload_lock=vault_upload_lock)
 
     return app
 
