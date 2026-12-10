@@ -101,9 +101,9 @@ export function MedicaidCard({ initialMonth }: { initialMonth: string }) {
       </>}
       <Text style={styles.mute}>Your Medicaid household may differ from who’s in the ledger. This check doesn’t use your ledger’s gross or net totals.</Text>
       <View style={styles.row}>
-        <Field label="Month (YYYY-MM)" value={month} change={(v) => {setMonth(v); setResult(undefined);}} maxLength={7} />
+        {state && !unsupported && <Field label="Month (YYYY-MM)" value={month} change={(v) => {setMonth(v); setResult(undefined);}} maxLength={7} />}
         <Field label="Medicaid household size" value={size} change={(v) => {setSize(v); setResult(undefined);}} keyboardType="number-pad" maxLength={3} />
-        <Field label="Countable monthly income ($)" value={income} change={(v) => {setIncome(v); setResult(undefined);}} keyboardType="decimal-pad" maxLength={16} />
+        {state && !unsupported && <Field label="Countable monthly income ($)" value={income} change={(v) => {setIncome(v); setResult(undefined);}} keyboardType="decimal-pad" maxLength={16} />}
       </View>
       <View style={styles.row}>
         <Button text="Compare income" disabled={busy || choosing || !state || unsupported || !month.trim() || !size.trim() || !income.trim()} onPress={() => void compare()} />
