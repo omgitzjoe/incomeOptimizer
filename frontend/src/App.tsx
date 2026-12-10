@@ -8,7 +8,7 @@ import {
 import type { Dashboard, Kind, Period, Person, Totals, VehicleTotal } from './api';
 import { auth, createRecoveryAuth, emailCodeLength, existingAccountsOnly, socialProviders, takeSocialCallback } from './auth';
 import type { SocialProvider } from './auth';
-import { VerificationDocuments } from './VerificationDocuments';
+import { DocumentResources } from './DocumentResources';
 import { MonthSummary } from './MonthSummary';
 import { MedicaidCard, PreviewNoticeText } from './Benefits';
 import { AppearanceSwitch, Button, Field, Heading, Panel, ThemeProvider, palettes, useTheme } from './ui';
@@ -109,7 +109,6 @@ function AccountGate() {
   const [userId, setUserId] = useState<string>();
   const [ready, setReady] = useState(false);
   const [noticeVersion, setNoticeVersion] = useState<string>();
-  const [documentsEnabled, setDocumentsEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -125,7 +124,6 @@ function AccountGate() {
       setNoticeVersion(agreement.version);
       return;
     }
-    setDocumentsEnabled(agreement.documents_enabled === true);
     await initializeAccount();
     setNoticeVersion(undefined);
     setReady(true);
@@ -245,7 +243,7 @@ function AccountGate() {
     next('login'); setReady(false); setUserId(undefined);
   });
 
-  if (ready && userId) return <AppShell key={userId} signOut={signOut} accountError={error} documentsEnabled={documentsEnabled} />;
+  if (ready && userId) return <AppShell key={userId} signOut={signOut} accountError={error} />;
   if (noticeVersion && userId) return <SafeAreaView style={screen.root}>
     <ScrollView contentContainerStyle={screen.scroll}><View style={screen.content}><Panel>
       <Heading>Before using the preview</Heading>
@@ -316,7 +314,7 @@ function AccountGate() {
   </SafeAreaView>;
 }
 
-function AppShell({ signOut, accountError, documentsEnabled = false }: { signOut?: () => void; accountError?: string; documentsEnabled?: boolean }) {
+function AppShell({ signOut, accountError }: { signOut?: () => void; accountError?: string }) {
   const { styles, color, mode } = useTheme();
   const screen = screens[mode];
   const year = currentDate().slice(0, 4);
@@ -551,7 +549,7 @@ function AppShell({ signOut, accountError, documentsEnabled = false }: { signOut
               : row.month === data?.partial_month ? ' · Partial month' : '')} />)}
         </Panel>}
 
-        {tab === 'Documents' && <VerificationDocuments enabled={documentsEnabled} />}
+        {tab === 'Documents' && <DocumentResources />}
 
         {household && tab === 'Log a record' && <Panel>
           <Heading>Log a record</Heading>

@@ -32,9 +32,9 @@ if (auth && Platform.OS !== 'web' && !base.startsWith('https://')) {
   throw new Error('Configure the HTTPS API URL for the cloud mobile app.');
 }
 
-async function request<T>(path: string, data?: Record<string, string>, options?: { method?: 'DELETE'; download?: boolean; timeout?: number }): Promise<T> {
+async function request<T>(path: string, data?: Record<string, string>): Promise<T> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), options?.timeout ?? 8000);
+  const timeout = setTimeout(() => controller.abort(), 8000);
   try {
     let response: Response;
     try {
@@ -42,13 +42,12 @@ async function request<T>(path: string, data?: Record<string, string>, options?:
       if (auth && !session) throw new Error('Sign in to continue.');
       response = await fetch(base + '/api/v1' + path, {
         headers: { Accept: 'application/json', ...(session ? { Authorization: 'Bearer ' + session.access_token } : {}), ...(data ? { 'Content-Type': 'application/json' } : {}) },
-        method: options?.method ?? (data ? 'POST' : 'GET'), body: data ? JSON.stringify(data) : undefined,
+        method: data ? 'POST' : 'GET', body: data ? JSON.stringify(data) : undefined,
         signal: controller.signal,
       });
     } catch {
       throw new Error(auth ? 'Could not connect. Sign in again if your session has ended.' : 'Could not reach the demo server. Make sure expo_api.py is running.');
     }
-    if (options?.download && response.ok) return (await response.blob()) as T;
     if (!response.headers.get('content-type')?.includes('application/json')) {
       throw new Error('The server returned an unexpected response.');
     }
@@ -98,24 +97,10 @@ export const compareMedicaid = (state: string, month: string, household_size: st
     state, program: 'adult_expansion', month, household_size, monthly_income,
   });
 
-type PreviewNotice = { enabled: boolean; accepted: boolean; version: string | null; documents_enabled?: boolean };
+type PreviewNotice = { enabled: boolean; accepted: boolean; version: string | null };
 export const getPreviewNotice = () => request<PreviewNotice>('/preview-notice');
 export const acceptPreviewNotice = (version: string) => request<PreviewNotice>('/preview-notice', { version });
 
-
-export type VerificationDocument = {
-  id: string; filename: string; content_type: string; size: number; created_at: string;
-};
-export type VaultUsage = { bytes: number; max_bytes: number };
-export const listDocuments = (offset = 0) => request<{
-  documents: VerificationDocument[]; max_bytes: number; next_offset?: number | null; usage?: VaultUsage | null;
-}>(`/documents?offset=${offset}`);
-export const addSampleDocument = () =>
-  request<unknown>('/documents', { sample: 'yes' }, { timeout: 25000 });
-export const fetchDocument = (id: string) =>
-  request<Blob>('/documents/' + encodeURIComponent(id), undefined, { download: true, timeout: 25000 });
-export const deleteDocument = (id: string) =>
-  request<{ deleted: boolean }>('/documents/' + encodeURIComponent(id), undefined, { method: 'DELETE' });
 
 type BenefitsHousehold = { enabled: boolean; household_size: number | null; state: string | null; verified_states: string[] };
 export const readBenefitsHousehold = () => request<BenefitsHousehold>('/benefits/household');

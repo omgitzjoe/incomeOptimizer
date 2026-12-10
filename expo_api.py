@@ -41,7 +41,6 @@ def create_api(*, owner_preview=False):
     trusted_hosts = ["localhost", "127.0.0.1", "10.0.2.2"]
     owner_id = None
     consent_enabled = owner_preview and os.getenv("INCOME_PREVIEW_CONSENT") == "1"
-    documents_enabled = consent_enabled and os.getenv("INCOME_BENEFITS_DOCUMENTS") == "1"
     if owner_preview:
         if not cloud:
             raise RuntimeError("An owner preview requires cloud mode.")
@@ -194,7 +193,7 @@ def create_api(*, owner_preview=False):
                     INSERT INTO income_optimizer.preview_acknowledgments (user_id, version)
                     VALUES (%s, %s) ON CONFLICT DO NOTHING
                 """, (g.user_id, PREVIEW_NOTICE))
-            return jsonify(enabled=True, accepted=notice_accepted(conn), version=PREVIEW_NOTICE, documents_enabled=documents_enabled)
+            return jsonify(enabled=True, accepted=notice_accepted(conn), version=PREVIEW_NOTICE)
 
     @app.route("/api/v1/benefits/household", methods=["GET", "POST"])
     def benefits_household():
@@ -331,23 +330,6 @@ def create_api(*, owner_preview=False):
     def static_asset(asset):
         return send_from_directory(DIST, asset)
 
-    if documents_enabled:
-        from benefits_documents import StorageUnavailable, register_benefits_documents
-
-        @contextmanager
-        def vault_write_lock():
-            # Serialize quota checks across Vercel workers, not just in one process.
-            with ledger() as conn:
-                acquired = conn.execute(
-                    "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0)) AS acquired",
-                    (f"income-optimizer/vault/{g.user_id}",),
-                ).fetchone()["acquired"]
-                if not acquired:
-                    raise StorageUnavailable
-                yield
-
-        register_benefits_documents(app, supabase_url=url, publishable_key=publishable_key, owner_id=owner_id,
-                                    synthetic_only=True, write_lock=vault_write_lock)
 
     return app
 

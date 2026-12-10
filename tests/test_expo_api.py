@@ -8,6 +8,12 @@ from expo_api import create_api
 
 @unittest.skipUnless(os.getenv("PGDATABASE", "").endswith("_expo_test"), "requires disposable *_expo_test database")
 class ExpoAPI(unittest.TestCase):
+    def test_document_upload_routes_are_removed(self):
+        app = create_api()
+        self.assertFalse(any(rule.rule.startswith("/api/v1/documents") for rule in app.url_map.iter_rules()))
+        upload = app.test_client().post("/api/v1/documents", json={"sample": "yes"})
+        self.assertEqual(upload.status_code, 405)
+
     def test_dashboard_and_record_changes(self):
         client = create_api().test_client()
         url = "/api/v1/dashboard?start=2026-01-01&end=2026-12-31&vehicle_method=mileage&rate=0.50&household="
