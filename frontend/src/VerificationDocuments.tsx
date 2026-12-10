@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Linking, Platform, Text, View } from 'react-native';
-import { deleteDocument, fetchDocument, listDocuments, storeDocument } from './api';
+import { deleteDocument, fetchDocument, listDocuments, addSampleDocument } from './api';
 import type { VerificationDocument } from './api';
 import { Button, Heading, Panel, styles } from './ui';
 import { stateAgencyDirectory } from './Benefits';
@@ -34,11 +34,9 @@ function DocumentFiles() {
   const [files, setFiles] = useState<VerificationDocument[]>([]);
   const [limit, setLimit] = useState(0);
   const [next, setNext] = useState<number | null>(null);
-  const [selected, setSelected] = useState<File>();
   const [confirm, setConfirm] = useState<string>();
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
-  const picker = useRef<HTMLInputElement>(null);
   const lock = useRef(false);
   const load = async (offset = 0) => {
     const result = await listDocuments(offset);
@@ -56,17 +54,7 @@ function DocumentFiles() {
   };
   useEffect(() => { void run(load); }, []);
   const upload = () => void run(async () => {
-    if (!selected) return;
-    if (!selected.size || selected.size > limit) throw new Error('That file is empty or above the upload limit.');
-    const content = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onerror = () => reject(new Error('Could not read this file.'));
-      reader.onload = () => resolve(String(reader.result).split(',', 2)[1] || '');
-      reader.readAsDataURL(selected);
-    });
-    await storeDocument(selected.name, content);
-    setSelected(undefined);
-    if (picker.current) picker.current.value = '';
+    await addSampleDocument();
     try { await load(); setNotice('Document saved.'); }
     catch { setNotice('Document saved. Refresh the list to see it.'); }
   });
@@ -82,12 +70,9 @@ function DocumentFiles() {
     setTimeout(() => URL.revokeObjectURL(href), 10000);
   });
   return <>
-    <Text style={styles.mute}>Test files only. PDF, JPEG, or PNG{limit ? `, up to ${limit / (1024 * 1024)} MiB per file` : ''}.</Text>
-    <label>Choose verification document <input ref={picker} type="file" accept=".pdf,.jpg,.jpeg,.png"
-      disabled={busy || !limit} onChange={(event) => setSelected(event.target.files?.[0])}
-      style={{ display: 'block', maxWidth: '100%', marginTop: 6 }} /></label>
+    <Text style={styles.mute}>Test mode. Add a built-in sample PDF, then download or delete it. This preview does not accept personal documents.</Text>
     <View style={styles.row}>
-      <Button text="Upload document" disabled={busy || !selected || !limit} onPress={upload} />
+      <Button text="Add sample PDF" disabled={busy || !limit} onPress={upload} />
       <Button text="Refresh documents" disabled={busy} variant="line" onPress={() => void run(load)} />
     </View>
     {notice && <Text accessibilityRole="alert" style={styles.text}>{notice}</Text>}

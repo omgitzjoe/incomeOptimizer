@@ -11,7 +11,7 @@ from werkzeug.exceptions import HTTPException
 
 from benefits_documents import (
     BUCKET, MAX_DOCUMENT_BYTES, MAX_REQUEST_BYTES, DocumentNotFound,
-    StorageUnavailable, register_benefits_documents,
+    StorageUnavailable, register_benefits_documents, sample_pdf,
 )
 
 OWNER = UUID("00875c2d-987e-4df7-8eef-37be6b955419")
@@ -25,6 +25,9 @@ FAKE_PDF = b"%PDF-1.7\nFictional test file only\n" + b" " * 9000
 
 class DocumentsTest(unittest.TestCase):
     def setUp(self):
+        self.setup_client()
+
+    def setup_client(self, synthetic_only=False):
         app = Flask(__name__)
         app.config.update(TESTING=True, MAX_CONTENT_LENGTH=8192)
 
@@ -43,7 +46,8 @@ class DocumentsTest(unittest.TestCase):
             return jsonify(error=error.description), error.code
 
         register_benefits_documents(app, supabase_url="https://fixture.supabase.co",
-                                    publishable_key="sb_publishable_fixture", owner_id=OWNER)
+                                    publishable_key="sb_publishable_fixture", owner_id=OWNER,
+                                    synthetic_only=synthetic_only)
         self.client = app.test_client()
         self.owner = {"Authorization": OWNER_AUTH}
         self.other = {"Authorization": OTHER_AUTH}
@@ -51,6 +55,19 @@ class DocumentsTest(unittest.TestCase):
         self.objects = {}
         self.omit_user_metadata = False
         self.provider = self.enterContext(patch("benefits_documents.storage_call", side_effect=self.fake_storage))
+
+    def test_preview_accepts_only_builtin_sample_and_roundtrips(self):
+        self.setup_client(synthetic_only=True)
+        arbitrary = dict(filename="real.pdf", content_base64=base64.b64encode(FAKE_PDF[:200]).decode())
+        self.assertEqual(self.client.post(self.documents, headers=self.owner, json=arbitrary).status_code, 403)
+        self.provider.assert_not_called()
+        result = self.client.post(self.documents, headers=self.owner, json={"sample": "yes"})
+        self.assertEqual(result.status_code, 201)
+        self.assertEqual(result.json["filename"], "Income-Optimizer-Sample.pdf")
+        target = self.documents + "/" + result.json["id"]
+        self.assertEqual(self.client.get(target, headers=self.owner).data, sample_pdf())
+        self.assertEqual(self.client.delete(target, headers=self.owner).status_code, 200)
+        self.assertEqual(self.client.get(target, headers=self.owner).status_code, 404)
 
     def fake_storage(self, url, key, auth, method, path, body=None, headers=None, **_limits):
         self.assertEqual(url, "https://fixture.supabase.co")

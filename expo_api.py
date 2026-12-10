@@ -330,7 +330,8 @@ def create_api(*, owner_preview=False):
     if documents_enabled:
         from benefits_documents import register_benefits_documents
 
-        register_benefits_documents(app, supabase_url=url, publishable_key=publishable_key, owner_id=owner_id)
+        register_benefits_documents(app, supabase_url=url, publishable_key=publishable_key, owner_id=owner_id,
+                                    synthetic_only=True)
 
     return app
 
