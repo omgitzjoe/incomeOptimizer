@@ -47,8 +47,9 @@ class DocumentsTest(unittest.TestCase):
         self.client = app.test_client()
         self.owner = {"Authorization": OWNER_AUTH}
         self.other = {"Authorization": OTHER_AUTH}
-        self.documents = f"/api/v1/documents"
+        self.documents = "/api/v1/documents"
         self.objects = {}
+        self.omit_user_metadata = False
         self.provider = self.enterContext(patch("benefits_documents.storage_call", side_effect=self.fake_storage))
 
     def fake_storage(self, url, key, auth, method, path, body=None, headers=None, **_limits):
@@ -63,6 +64,9 @@ class DocumentsTest(unittest.TestCase):
                 for name, (meta, _data) in sorted(self.objects.items())
                 if name.startswith(prefix) and params.get("search", "") in name.removeprefix(prefix)
             ]
+            if self.omit_user_metadata:
+                for row in rows:
+                    row.pop("user_metadata", None)
             return json.dumps(rows[params["offset"]:params["offset"] + params["limit"]]).encode()
         if method == "POST":
             object_path = path.removeprefix(f"/object/{BUCKET}/")
@@ -75,6 +79,12 @@ class DocumentsTest(unittest.TestCase):
                  "user_metadata": custom, "created_at": "2026-12-10T00:00:00+00:00"}, body,
             )
             return b"{}"
+        if method == "GET" and path.startswith(f"/object/info/authenticated/{BUCKET}/"):
+            name = path.removeprefix(f"/object/info/authenticated/{BUCKET}/")
+            self.assertTrue(name.startswith(str(OWNER) + "/"))
+            if name not in self.objects:
+                raise DocumentNotFound
+            return json.dumps({"metadata": self.objects[name][0]["user_metadata"]}).encode()
         if method == "GET":
             name = path.removeprefix(f"/object/authenticated/{BUCKET}/")
             self.assertTrue(name.startswith(str(OWNER) + "/"))
@@ -114,6 +124,14 @@ class DocumentsTest(unittest.TestCase):
         self.assertEqual(self.client.get(path, headers=self.owner).status_code, 404)
         self.assertEqual(self.client.delete(path, headers=self.owner).status_code, 404)
         self.assertEqual(self.client.get(self.documents, headers=self.owner).get_json()["documents"], [])
+
+    def test_provider_list_without_user_metadata_uses_owner_scoped_info(self):
+        self.omit_user_metadata = True
+        item = self.upload(name="Fictional expense.pdf").get_json()
+        result = self.client.get(self.documents, headers=self.owner).get_json()
+        self.assertEqual(result["documents"][0]["filename"], "Fictional expense.pdf")
+        download = self.client.get(self.documents + "/" + item["id"], headers=self.owner)
+        self.assertIn("Fictional expense.pdf", download.headers["Content-Disposition"])
 
     def test_owner_auth_before_any_storage_action(self):
         for headers, status in (({}, 401), (self.other, 403)):

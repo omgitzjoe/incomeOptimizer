@@ -12,6 +12,9 @@ export function VerificationDocuments({ enabled }: { enabled: boolean }) {
     <Text style={styles.label} accessibilityRole="link" onPress={() => void Linking.openURL('https://idalink.idaho.gov/')}>
       Idaho benefits portal
     </Text>
+    <Text style={styles.label} accessibilityRole="link" onPress={() => void Linking.openURL("https://healthandwelfare.idaho.gov/services-programs/medicaid-health/apply-medicaid")}>
+      Idaho Medicaid forms and instructions
+    </Text>
     {enabled && Platform.OS === 'web' ? <DocumentFiles /> :
       <Text style={styles.mute}>{enabled ? 'Open the protected web preview to manage document files.' :
         'File upload is off in this preview. Do not upload real records until storage and privacy controls are verified.'}</Text>}

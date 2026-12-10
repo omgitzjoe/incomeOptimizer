@@ -61,7 +61,7 @@ CREATE POLICY verification_require_owner ON storage.objects
 CREATE POLICY verification_read_operations ON storage.objects
     AS RESTRICTIVE FOR SELECT TO authenticated
     USING (bucket_id <> 'benefits-verification-documents' OR
-           storage.allow_any_operation(ARRAY['object.get_authenticated', 'object.list', 'object.delete_many']));
+           storage.allow_any_operation(ARRAY['object.get_authenticated', 'object.get_authenticated_info', 'object.list', 'object.delete_many']));
 CREATE POLICY verification_insert_operations ON storage.objects
     AS RESTRICTIVE FOR INSERT TO authenticated
     WITH CHECK (bucket_id <> 'benefits-verification-documents' OR

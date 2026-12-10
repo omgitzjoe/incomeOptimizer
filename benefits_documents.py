@@ -2,6 +2,7 @@
 
 import base64
 from binascii import Error as Base64Error
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from http.client import HTTPException
 from io import BytesIO
@@ -61,7 +62,7 @@ def matching_filename(name, kind):
 
 
 def storage_call(url, key, auth, method, path, body=None, headers=None, maximum=1024 * 1024,
-                 allow_not_found=False):
+                 allow_not_found=False, timeout=8):
     req = Request(
         url + "/storage/v1" + path,
         data=body,
@@ -69,7 +70,7 @@ def storage_call(url, key, auth, method, path, body=None, headers=None, maximum=
         method=method,
     )
     try:
-        with build_opener(NoRedirect()).open(req, timeout=8) as response:
+        with build_opener(NoRedirect()).open(req, timeout=timeout) as response:
             data = response.read(maximum + 1)
             if len(data) > maximum:
                 raise StorageUnavailable
@@ -119,6 +120,34 @@ def register_benefits_documents(app, *, supabase_url, publishable_key, owner_id)
             query["search"] = search
         return json_call("POST", "/object/list/" + BUCKET, query)
 
+    def complete_metadata(rows):
+        # Some Storage list versions return system metadata but omit user_metadata.
+        # Fetch only missing metadata, using a bounded batch and the same owner token.
+        auth = request.headers["Authorization"]
+
+        def fetch(row):
+            name = row.get("name")
+            if not isinstance(name, str) or not re.fullmatch(r"[0-9a-f-]{36}", name):
+                return row
+            try:
+                if str(UUID(name)) != name or row.get("user_metadata") is not None or not row.get("id"):
+                    return row
+                path = f"/object/info/authenticated/{BUCKET}/{owner_id}/{name}"
+                raw = storage_call(supabase_url, publishable_key, auth, "GET", path,
+                                   maximum=16 * 1024, allow_not_found=True, timeout=4)
+                info = json.loads(raw)
+                if isinstance(info, dict):
+                    return {**row, "user_metadata": info.get("metadata")}
+            except (DocumentNotFound, StorageUnavailable, ValueError, UnicodeError, RecursionError):
+                # A concurrent deletion or metadata outage must not disclose another filename.
+                pass
+            return row
+
+        if all(row.get("user_metadata") is not None for row in rows):
+            return rows
+        with ThreadPoolExecutor(max_workers=8) as workers:
+            return list(workers.map(fetch, rows))
+
     def document_info(row):
         name = row.get("name")
         try:
@@ -159,7 +188,7 @@ def register_benefits_documents(app, *, supabase_url, publishable_key, owner_id)
             return jsonify(error="Invalid document page."), 400
         offset = int(offset)
         rows = list_objects(PAGE_SIZE + 1, offset=offset)
-        documents = [item for row in rows[:PAGE_SIZE] if (item := document_info(row))]
+        documents = [item for row in complete_metadata(rows[:PAGE_SIZE]) if (item := document_info(row))]
         return jsonify(documents=documents, max_bytes=MAX_DOCUMENT_BYTES,
                        next_offset=offset + PAGE_SIZE if len(rows) > PAGE_SIZE else None)
 
@@ -201,8 +230,8 @@ def register_benefits_documents(app, *, supabase_url, publishable_key, owner_id)
     def download_document(document_id):
         if not require_owner():
             return jsonify(error="This preview is only available to its owner."), 403
-        rows = list_objects(5, search=str(document_id))
-        item = next((document_info(row) for row in rows if row.get("name") == str(document_id)), None)
+        rows = [row for row in list_objects(5, search=str(document_id)) if row.get("name") == str(document_id)]
+        item = next((document_info(row) for row in complete_metadata(rows)), None)
         if item is None:
             raise DocumentNotFound
         path = f"/object/authenticated/{BUCKET}/{owner_id}/{document_id}"
