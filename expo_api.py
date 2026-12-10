@@ -20,6 +20,7 @@ from web_app import (
 )
 
 from monthly_details import get_month
+from benefits_snapshot import snapshot
 from medicaid_limits import STATE_CODES, compare_monthly_income, supported_states
 
 PREVIEW_NOTICE = "owner-preview-2026-12-v1"
@@ -220,6 +221,25 @@ def create_api(*, owner_preview=False):
             """, (g.user_id,)).fetchone()
             return jsonify(enabled=True, household_size=row["household_size"] if row else None,
                            state=row["state"] if row else None, verified_states=verified_states)
+
+    @app.get("/api/v1/households/<household>/benefits/summary")
+    def benefits_summary(household):
+        if not consent_enabled:
+            return jsonify(periods=[], configured=False)
+        with ledger() as conn:
+            household_id = key(household)
+            if not conn.execute(
+                "SELECT 1 FROM income_optimizer.households WHERE id = %s", (household_id,),
+            ).fetchone():
+                raise InputError("That household was not found.")
+            profile = conn.execute("""
+                SELECT state, household_size FROM income_optimizer.benefits_household_setup WHERE user_id = %s
+            """, (g.user_id,)).fetchone()
+            if not profile or not profile["state"]:
+                return jsonify(periods=[], configured=False)
+            return jsonify(configured=True, periods=snapshot(
+                conn, household_id, profile["state"], profile["household_size"],
+            ))
 
     @app.post("/api/v1/benefits/medicaid")
     def medicaid_comparison():

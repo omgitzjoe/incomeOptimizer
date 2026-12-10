@@ -430,7 +430,7 @@ function AppShell({ signOut, accountError, documentsEnabled = false }: { signOut
           <Text style={screen.brand}>INCOME OPTIMIZER</Text>
           {signOut ? <Button text="Sign out" variant="line" onPress={signOut} /> : <Text style={screen.badge}>LOCAL DEMO</Text>}
         </View>
-        {tab === 'Overview' && <MedicaidCard key={household?.id ?? 'default'} initialMonth={currentDate().slice(0, 7)} />}
+        {tab === 'Overview' && <MedicaidCard key={household?.id ?? 'default'} initialMonth={currentDate().slice(0, 7)} householdId={household?.id} refreshToken={data} />}
         <View style={screen.hero}>
           <Text style={screen.kicker}>HOUSEHOLD LEDGER</Text>
           <Text accessibilityRole="header" style={screen.heroTitle}>{household?.name || 'Your finances, in one place'}</Text>

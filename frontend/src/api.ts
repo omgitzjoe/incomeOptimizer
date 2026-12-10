@@ -120,3 +120,7 @@ type BenefitsHousehold = { enabled: boolean; household_size: number | null; stat
 export const readBenefitsHousehold = () => request<BenefitsHousehold>('/benefits/household');
 export const storeBenefitsHousehold = (household_size: string, state: string) =>
   request<BenefitsHousehold>('/benefits/household', { household_size, state });
+
+export type BenefitsPeriod = MedicaidComparison & { as_of: string; ongoing: boolean; amount_below: string | null };
+export const getAutomaticBenefits = (household: number) =>
+  request<{ configured: boolean; periods: BenefitsPeriod[] }>(`/households/${household}/benefits/summary`);

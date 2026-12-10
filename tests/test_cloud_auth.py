@@ -198,11 +198,17 @@ class HouseholdIsolation(unittest.TestCase):
             self.assertEqual(call("/preview-notice", "bob", {"version": PREVIEW_NOTICE}).status_code, 403)
             self.assertFalse(call("/preview-notice").json["accepted"])
             self.assertEqual(call("/dashboard").status_code, 428)
+            self.assertEqual(call("/households/1/benefits/summary").status_code, 428)
             self.assertEqual(call("/benefits/household").status_code, 428)
             self.assertEqual(call("/preview-notice", payload={"version": "outdated"}).status_code, 409)
             self.assertTrue(call("/preview-notice", payload={"version": PREVIEW_NOTICE}).json["accepted"])
             self.assertTrue(call("/preview-notice").json["accepted"])
             self.assertEqual(call("/dashboard").status_code, 200)
+            self.assertEqual(call("/account", payload={}).status_code, 200)
+            household = call("/dashboard").json["selected"]["id"]
+            auto_route = f"/households/{household}/benefits/summary"
+            self.assertFalse(call(auto_route).json["configured"])
+            self.assertEqual(call("/households/999999/benefits/summary").status_code, 400)
             self.assertIsNone(call("/benefits/household").json["household_size"])
             self.assertEqual(call("/benefits/household", payload={"household_size": "4", "state": "XX"}).status_code, 400)
             saved = call("/benefits/household", payload={"household_size": "4", "state": "WA"}).json
@@ -218,6 +224,11 @@ class HouseholdIsolation(unittest.TestCase):
             self.assertIsNone(unavailable["monthly_limit"])
             self.assertEqual(call("/benefits/medicaid", payload=compare | {"state": "ID"}).json["monthly_limit"], "4449.00")
             self.assertEqual(call("/benefits/household", user="bob").status_code, 403)
+            self.assertEqual(call(auto_route, user="bob").status_code, 403)
+            auto = call(auto_route).json
+            self.assertTrue(auto["configured"])
+            self.assertEqual(len(auto["periods"]), 2)
+            self.assertIsNone(auto["periods"][0]["monthly_limit"])
 
         with closing(connect()) as conn, conn.transaction():
             conn.execute("SET LOCAL ROLE income_cloud")
