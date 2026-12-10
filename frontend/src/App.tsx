@@ -11,7 +11,8 @@ import type { SocialProvider } from './auth';
 import { VerificationDocuments } from './VerificationDocuments';
 import { MonthSummary } from './MonthSummary';
 import { MedicaidCard, PreviewNoticeText } from './Benefits';
-import { Button, Field, Heading, Panel, color, styles } from './ui';
+import { AppearanceSwitch, Button, Field, Heading, Panel, ThemeProvider, palettes, useTheme } from './ui';
+import type { Palette } from './ui';
 
 const demoPeriod: Period = { start: '2026-01-01', end: '2026-12-31', vehicle_method: 'actual', rate: '' };
 const title: Record<Kind, string> = { income: 'Income', expense: 'Business expense', mileage: 'Mileage' };
@@ -36,6 +37,8 @@ function monthLabel(month: string) {
 }
 
 function Line({ label, value }: { label: string; value: string }) {
+  const { styles, mode } = useTheme();
+  const screen = screens[mode];
   return <View style={screen.line}><Text style={[styles.mute, screen.lineLabel]}>{label}</Text>
     <Text style={[styles.label, screen.lineValue]}>{value}</Text></View>;
 }
@@ -46,6 +49,8 @@ function milesText(work: string | null, total: string | null, percent: string | 
 }
 
 function PersonCard({ person }: { person: Person }) {
+  const { styles, mode } = useTheme();
+  const screen = screens[mode];
   return <View style={screen.person}>
     <Text style={screen.personName}>{person.person_name}</Text>
     <Line label="Paychecks (W-2)" value={dollars(person.paycheck_income)} />
@@ -61,6 +66,8 @@ function PersonCard({ person }: { person: Person }) {
 }
 
 function PeriodAmounts({ label, amounts }: { label: string; amounts: Totals }) {
+  const { styles, mode } = useTheme();
+  const screen = screens[mode];
   return <View style={screen.person}>
     <Text style={screen.personName}>{label}</Text>
     <Line label="Gross Income" value={dollars(amounts.gross)} />
@@ -70,6 +77,8 @@ function PeriodAmounts({ label, amounts }: { label: string; amounts: Totals }) {
 }
 
 function VehicleAmounts({ label, amounts }: { label: string; amounts: VehicleTotal | null }) {
+  const { styles, mode } = useTheme();
+  const screen = screens[mode];
   return <View style={screen.person}>
     <Text style={screen.personName}>{label}</Text>
     {amounts ? <>
@@ -81,7 +90,7 @@ function VehicleAmounts({ label, amounts }: { label: string; amounts: VehicleTot
 }
 
 export default function App() {
-  return <SafeAreaProvider>{auth ? <AccountGate /> : <AppShell />}</SafeAreaProvider>;
+  return <ThemeProvider><SafeAreaProvider>{auth ? <AccountGate /> : <AppShell />}</SafeAreaProvider></ThemeProvider>;
 }
 
 type LoginStep = 'login' | 'signup' | 'signup-code' | 'reset' | 'reset-code' | 'new-password';
@@ -89,6 +98,8 @@ const minPasswordLength = 8;
 const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function AccountGate() {
+  const { styles, color, mode } = useTheme();
+  const screen = screens[mode];
   const [step, setStep] = useState<LoginStep>('login');
   const [email, setEmail] = useState('');
   const [target, setTarget] = useState('');
@@ -246,7 +257,7 @@ function AccountGate() {
       })} />
       <Button text="Decline and sign out" disabled={busy} variant="line" onPress={signOut} />
       {error && <Text accessibilityRole="alert" style={screen.errorText}>{error}</Text>}
-    </Panel></View></ScrollView>
+    </Panel><AppearanceSwitch /></View></ScrollView>
   </SafeAreaView>;
   const seconds = Math.max(0, Math.ceil((resendAt - now) / 1000));
   const newPassword = step === 'signup' || step === 'new-password';
@@ -297,15 +308,18 @@ function AccountGate() {
               variant="line" disabled={busy} onPress={() => social(provider)} />)}
           </> : <Button text="Back to sign in" variant="line" disabled={busy} onPress={back} />}
         </>}
-        {busy && <ActivityIndicator accessibilityLabel="Working" color={color.green} />}
+        {tab === 'Overview' && <MedicaidCard key={household?.id ?? 'default'} asOf={currentDate()} householdId={household?.id} refreshToken={data} />}
+        {busy && <ActivityIndicator accessibilityLabel="Working" color={color.accent} />}
         {notice && <Text accessibilityRole="alert" style={styles.text}>{notice}</Text>}
         {error && <Text accessibilityRole="alert" style={screen.errorText}>{error}</Text>}
-      </Panel></View>
+      </Panel><AppearanceSwitch /></View>
     </ScrollView>
   </SafeAreaView>;
 }
 
 function AppShell({ signOut, accountError, documentsEnabled = false }: { signOut?: () => void; accountError?: string; documentsEnabled?: boolean }) {
+  const { styles, color, mode } = useTheme();
+  const screen = screens[mode];
   const year = currentDate().slice(0, 4);
   const initialPeriod: Period = signOut ? { start: year + "-01-01", end: currentDate(), vehicle_method: "actual", rate: "" } : demoPeriod;
   const [data, setData] = useState<Dashboard>();
@@ -423,24 +437,21 @@ function AppShell({ signOut, accountError, documentsEnabled = false }: { signOut
     }));
 
   return <SafeAreaView style={screen.root}>
-    <StatusBar barStyle="dark-content" />
+    <StatusBar barStyle={mode === 'dark' ? 'light-content' : 'dark-content'} />
     <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={screen.scroll}>
       <View style={screen.content}>
         <View style={screen.header}>
-          <Text style={screen.brand}>INCOME OPTIMIZER</Text>
+          <View style={screen.wordmark}>
+            <View style={screen.mark} accessible={false}><Text style={screen.markText}>IO</Text></View>
+            <Text accessibilityRole="header" style={screen.brand}>Income Optimizer</Text>
+          </View>
           {signOut ? <Button text="Sign out" variant="line" onPress={signOut} /> : <Text style={screen.badge}>LOCAL DEMO</Text>}
-        </View>
-        {tab === 'Overview' && <MedicaidCard key={household?.id ?? 'default'} asOf={currentDate()} householdId={household?.id} refreshToken={data} />}
-        <View style={screen.hero}>
-          <Text style={screen.kicker}>HOUSEHOLD LEDGER</Text>
-          <Text accessibilityRole="header" style={screen.heroTitle}>{household?.name || 'Your finances, in one place'}</Text>
-          <Text style={screen.heroText}>Track income, work expenses, and mileage in one ledger.</Text>
         </View>
         <View style={styles.row}>
           {tabs.map((item) => <Button key={item} text={item} variant="line" selected={tab === item}
             disabled={busy} onPress={() => selectTab(item)} />)}
         </View>
-        {busy && <ActivityIndicator accessibilityLabel="Working" color={color.green} />}
+        {busy && <ActivityIndicator accessibilityLabel="Working" color={color.accent} />}
         {message && <View style={[screen.message, message.error && screen.error]}><Text accessibilityRole="alert"
           style={message.error ? screen.errorText : styles.text}>{message.text}</Text></View>}
         {accountError && <Text accessibilityRole="alert" style={screen.errorText}>{accountError}</Text>}
@@ -448,20 +459,20 @@ function AppShell({ signOut, accountError, documentsEnabled = false }: { signOut
           {!signOut && <Text style={styles.mute}>Start the local Flask API, then retry.</Text>}
           <Button text="Retry" onPress={() => void run(() => load(applied))} /></Panel>}
 
-        {data && <Panel>
-          <Heading>Household</Heading>
-          {data.households.length > 0 && <View style={styles.row}>
-            {data.households.map((entry) => <Button key={entry.id} text={entry.name} variant="line"
-              selected={household?.id === entry.id} disabled={busy}
-              onPress={() => void run(async () => { await load(applied, entry.id); setPersonId(undefined); clear(); setConfirm(undefined); })} />)}
-          </View>}
+        {data && <View style={screen.householdTools}>
           <View style={styles.row}>
-            <Button text={manage ? 'Close setup' : 'Manage households and people'} variant="line"
+            <Button text={manage ? 'Close setup' : 'Household settings'} variant="line"
               onPress={() => setManage(!manage)} disabled={busy} />
             <Button text="Refresh" variant="line" disabled={busy}
               onPress={() => void run(() => load(applied, household?.id))} />
           </View>
-          {(manage || !household) && <>
+          {(manage || !household) && <Panel>
+            <Heading>Household setup</Heading>
+            {data.households.length > 1 && <View style={styles.row}>
+              {data.households.map((entry) => <Button key={entry.id} text={entry.name} variant="line"
+                selected={household?.id === entry.id} disabled={busy}
+                onPress={() => void run(async () => { await load(applied, entry.id); setPersonId(undefined); clear(); setConfirm(undefined); })} />)}
+            </View>}
             {!signOut && <>
               <Field label="New household name" value={householdName} change={setHouseholdName} />
               <Button text="Create household" disabled={busy || !householdName.trim()} onPress={() => void saveHousehold()} />
@@ -470,8 +481,8 @@ function AppShell({ signOut, accountError, documentsEnabled = false }: { signOut
               <Field label="New person name" value={personName} change={setPersonName} />
               <Button text="Add person" disabled={busy || !personName.trim()} onPress={() => void savePerson()} />
             </>}
-          </>}
-        </Panel>}
+          </Panel>}
+        </View>}
 
         {household && tab === 'Overview' && <>
           <Panel>
@@ -591,24 +602,26 @@ function AppShell({ signOut, accountError, documentsEnabled = false }: { signOut
             </View> : <Button text="Remove" variant="line" disabled={busy} onPress={() => setConfirm(row.id)} />}
           </View>)}
         </Panel>}
-        <Text style={screen.footer}>Fictional data only · For recordkeeping, not tax or benefits advice.</Text>
+        <Text style={screen.footer}>{signOut ? 'For recordkeeping, not tax or benefits advice.' : 'Fictional data only · For recordkeeping, not tax or benefits advice.'}</Text>
+        <AppearanceSwitch />
       </View>
     </ScrollView>
   </SafeAreaView>;
 }
 
-const screen = StyleSheet.create({
+const makeScreen = (color: Palette) => StyleSheet.create({
   root: { flex: 1, backgroundColor: color.background },
   scroll: { alignItems: 'center' },
   content: { width: '100%', maxWidth: 1060, paddingHorizontal: 16, paddingVertical: 20, gap: 14 },
   header: { flexWrap: 'wrap', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
-  brand: { color: color.dark, fontWeight: '800', letterSpacing: 1.4, fontSize: 15 },
+  wordmark: { flexDirection: 'row', alignItems: 'center', gap: 9, flexShrink: 1 },
+  mark: { backgroundColor: color.accent, alignItems: 'center', justifyContent: 'center',
+    width: 38, height: 38, borderRadius: 13 },
+  markText: { color: color.onAccent, fontWeight: '800', fontSize: 13, letterSpacing: 1.1 },
+  brand: { color: color.dark, fontWeight: '900', letterSpacing: -0.25, fontSize: 21, flexShrink: 1 },
+  householdTools: { gap: 8 },
   badge: { color: color.dark, backgroundColor: color.tint, paddingHorizontal: 9, paddingVertical: 5,
     borderRadius: 14, fontWeight: '800', fontSize: 11, letterSpacing: 0.8 },
-  hero: { backgroundColor: color.dark, padding: 22, borderRadius: 20, gap: 8 },
-  kicker: { color: color.gold, fontSize: 11, fontWeight: '800', letterSpacing: 1.65 },
-  heroTitle: { fontSize: 34, lineHeight: 40, color: 'white', fontWeight: '800' },
-  heroText: { color: color.pale, fontSize: 15 },
   stats: { flexDirection: 'row', gap: 10, flexWrap: 'wrap' },
   stat: { flexBasis: 160, flexGrow: 1, backgroundColor: color.tint, borderRadius: 13, padding: 14, gap: 4 },
   statValue: { color: color.dark, fontSize: 24, fontWeight: '800', fontVariant: ['tabular-nums'] },
@@ -627,3 +640,5 @@ const screen = StyleSheet.create({
   recordText: { flexBasis: 200, flexGrow: 1, gap: 2 },
   footer: { color: color.mute, fontSize: 13, marginBottom: 16 },
 });
+
+const screens = { light: makeScreen(palettes.light), dark: makeScreen(palettes.dark) };

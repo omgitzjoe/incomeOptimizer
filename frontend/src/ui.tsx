@@ -1,24 +1,86 @@
-import { PropsWithChildren } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { createContext, useContext, useEffect, useState } from 'react';
+import type { PropsWithChildren } from 'react';
+import { Platform, Pressable, StyleSheet, Text, TextInput, View, useColorScheme } from 'react-native';
 import type { KeyboardTypeOptions } from 'react-native';
 
-export const color = {
-  background: '#edf3ee', ink: '#173128', mute: '#4b655b', surface: '#ffffff',
-  border: '#d0ded6', tint: '#e0efe6', green: '#166448', dark: '#12392e',
-  pale: '#c9eddb', gold: '#f4d082', error: '#842f1c', errorBg: '#fff0e9',
+export const palettes = {
+  light: {
+    background: '#f2eef9', ink: '#251b39', mute: '#5d506f', surface: '#fffdfd',
+    border: '#dcd1ec', tint: '#ede3fa', accent: '#6635a1', dark: '#492174',
+    pale: '#dfccf7', gold: '#9a5417', onAccent: '#ffffff', inputBorder: '#9987ae',
+    error: '#9e283f', errorBg: '#fde8ed', success: '#146448', successBg: '#dbf5e9',
+    neutral: '#795017', neutralBg: '#fff0d5',
+  },
+  dark: {
+    background: '#171223', ink: '#f4ecff', mute: '#c3b3d2', surface: '#231a33',
+    border: '#463657', tint: '#342445', accent: '#cba6fa', dark: '#e3ccff',
+    pale: '#4e396b', gold: '#ffcc91', onAccent: '#261339', inputBorder: '#826c9a',
+    error: '#ff9db2', errorBg: '#482235', success: '#87e3b9', successBg: '#18382f',
+    neutral: '#f4cf88', neutralBg: '#463520',
+  },
 };
+export type Palette = typeof palettes.light;
+type ThemeMode = 'light' | 'dark';
+const preferenceKey = 'income-optimizer-appearance';
+const ThemeContext = createContext<{ mode: ThemeMode; setMode: (mode: ThemeMode) => void }>({
+  mode: 'light', setMode: () => {},
+});
+
+export function ThemeProvider({ children }: PropsWithChildren) {
+  const scheme = useColorScheme();
+  const [preferred, setPreferred] = useState<ThemeMode | null>(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
+    try {
+      const stored = window.localStorage.getItem(preferenceKey);
+      return stored === 'light' || stored === 'dark' ? stored : null;
+    } catch { return null; }
+  });
+  const mode = preferred ?? (scheme === 'dark' ? 'dark' : 'light');
+  const setMode = (next: ThemeMode) => {
+    setPreferred(next);
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      try { window.localStorage.setItem(preferenceKey, next); } catch { /* Still applies for this session. */ }
+    }
+  };
+  useEffect(() => {
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      document.documentElement.style.colorScheme = mode;
+      document.body.style.backgroundColor = palettes[mode].background;
+    }
+  }, [mode]);
+  return <ThemeContext.Provider value={{ mode, setMode }}>{children}</ThemeContext.Provider>;
+}
+
+export function useTheme() {
+  const context = useContext(ThemeContext);
+  return { ...context, color: palettes[context.mode], styles: appearance[context.mode] };
+}
+
+export function AppearanceSwitch() {
+  const { mode, setMode, styles } = useTheme();
+  return <View style={styles.appearance}>
+    <Text style={styles.label}>Appearance</Text>
+    <View style={styles.row}>
+      <Button text="Light" variant="line" selected={mode === 'light'} onPress={() => setMode('light')} />
+      <Button text="Dark" variant="line" selected={mode === 'dark'} onPress={() => setMode('dark')} />
+    </View>
+  </View>;
+}
 
 export function Panel({ children }: PropsWithChildren) {
+  const { styles } = useTheme();
   return <View style={styles.panel}>{children}</View>;
 }
 
 export function Heading({ children }: PropsWithChildren) {
+  const { styles } = useTheme();
   return <Text accessibilityRole="header" style={styles.heading}>{children}</Text>;
 }
 
 export function Button({ text, onPress, disabled, variant = 'solid', selected }: {
   text: string; onPress: () => void; disabled?: boolean; variant?: 'solid' | 'line' | 'danger'; selected?: boolean;
 }) {
+  const { color, styles } = useTheme();
   const filled = variant === 'solid' || selected;
   return <Pressable
     accessibilityRole="button" accessibilityState={{ disabled, ...(selected == null ? {} : { selected }) }}
@@ -34,6 +96,7 @@ export function Field({ label, value, change, placeholder, keyboardType, autoCom
   label: string; value: string; change: (v: string) => void; placeholder?: string;
   keyboardType?: KeyboardTypeOptions; autoComplete?: 'email' | 'one-time-code' | 'current-password' | 'new-password'; secure?: boolean; maxLength?: number;
 }) {
+  const { color, styles } = useTheme();
   return <View style={styles.field}>
     <Text style={styles.label}>{label}</Text>
     <TextInput accessibilityLabel={label} value={value} onChangeText={change} placeholder={placeholder}
@@ -42,7 +105,7 @@ export function Field({ label, value, change, placeholder, keyboardType, autoCom
   </View>;
 }
 
-export const styles = StyleSheet.create({
+const makeAppearance = (color: Palette) => StyleSheet.create({
   panel: { backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, borderRadius: 18, padding: 16, gap: 12 },
   heading: { color: color.ink, fontSize: 21, fontWeight: '800' },
   text: { color: color.ink, fontSize: 16, lineHeight: 23 },
@@ -50,13 +113,17 @@ export const styles = StyleSheet.create({
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   field: { flexGrow: 1, flexBasis: 150, gap: 4 },
   label: { color: color.ink, fontSize: 14, fontWeight: '700' },
-  input: { color: color.ink, backgroundColor: color.surface, borderWidth: 1, borderColor: '#829d8f',
+  input: { color: color.ink, backgroundColor: color.surface, borderWidth: 1, borderColor: color.inputBorder,
     borderRadius: 9, minHeight: 46, paddingHorizontal: 12, fontSize: 16 },
   button: { borderRadius: 10, minHeight: 44, justifyContent: 'center', alignItems: 'center',
-    paddingHorizontal: 14, paddingVertical: 8, borderWidth: 1, borderColor: '#88aa98', backgroundColor: color.surface },
+    paddingHorizontal: 14, paddingVertical: 8, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface },
   buttonText: { color: color.dark, fontWeight: '700', fontSize: 14, textAlign: 'center' },
-  filled: { backgroundColor: color.green, borderColor: color.green },
-  danger: { borderColor: '#cda799' },
+  filled: { backgroundColor: color.accent, borderColor: color.accent },
+  danger: { borderColor: color.error, backgroundColor: color.errorBg },
   dim: { opacity: 0.55 },
-  white: { color: '#ffffff' },
+  white: { color: color.onAccent },
+  appearance: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap',
+    gap: 8, borderRadius: 16, padding: 12, borderColor: color.border, borderWidth: 1, backgroundColor: color.surface },
 });
+
+const appearance = { light: makeAppearance(palettes.light), dark: makeAppearance(palettes.dark) };

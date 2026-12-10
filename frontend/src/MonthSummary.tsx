@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { dollars, kinds, monthRecords } from './api';
 import type { Kind, MonthlyRecord, Period, Totals } from './api';
-import { Button, color, styles } from './ui';
+import { Button, palettes, useTheme } from './ui';
+import type { Palette } from './ui';
 
 const names: Record<Kind, string> = { income: 'Income', expense: 'Expenses', mileage: 'Mileage' };
 const category: Record<string, string> = {
@@ -10,6 +11,8 @@ const category: Record<string, string> = {
 };
 
 function AmountBars({ amounts }: { amounts: Totals }) {
+  const { styles, mode } = useTheme();
+  const card = cards[mode];
   const values = [['Gross income', amounts.gross], ['Business expenses', amounts.business_expenses], ['Net income', amounts.net]] as const;
   const max = Math.max(1, ...values.map(([, value]) => Math.abs(Number(value))));
   return <View style={card.chart}>{values.map(([label, value]) => <View key={label}>
@@ -23,6 +26,8 @@ function AmountBars({ amounts }: { amounts: Totals }) {
 export function MonthSummary({ title, month, totals, household, period }: {
   title: string; month: string; totals: Totals; household: number; period: Period;
 }) {
+  const { styles, mode } = useTheme();
+  const card = cards[mode];
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<Kind>('income');
   const [records, setRecords] = useState<MonthlyRecord[]>([]);
@@ -82,12 +87,14 @@ export function MonthSummary({ title, month, totals, household, period }: {
   </View>;
 }
 
-const card = StyleSheet.create({
+const makeCard = (color: Palette) => StyleSheet.create({
   root: { padding: 12, gap: 8, borderRadius: 12, borderColor: color.border, borderWidth: 1 },
   head: { minHeight: 44, justifyContent: 'space-between', alignItems: 'center', flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   chart: { gap: 8, marginVertical: 6 },
   track: { backgroundColor: color.tint, borderRadius: 6, height: 9, overflow: 'hidden' },
-  bar: { backgroundColor: color.green, height: 9 },
+  bar: { backgroundColor: color.accent, height: 9 },
   negative: { backgroundColor: color.error },
   record: { paddingTop: 7, borderColor: color.border, borderTopWidth: 1, gap: 2 },
 });
+
+const cards = { light: makeCard(palettes.light), dark: makeCard(palettes.dark) };
