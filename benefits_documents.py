@@ -1,0 +1,228 @@
+"""Private document routes for the single-owner preview, disabled by default."""
+
+import base64
+from binascii import Error as Base64Error
+from datetime import datetime, timezone
+from http.client import HTTPException
+from io import BytesIO
+import json
+import re
+import unicodedata
+from urllib.error import HTTPError
+from urllib.request import Request, build_opener
+from uuid import UUID, uuid4
+
+from flask import g, jsonify, request, send_file
+
+from cloud_auth import NoRedirect
+
+BUCKET = "benefits-verification-documents"
+MAX_DOCUMENT_BYTES = 3 * 1024 * 1024
+# Base64 expands the file to 4 MiB; the small JSON envelope stays below 4.5 MB.
+MAX_REQUEST_BYTES = 4 * ((MAX_DOCUMENT_BYTES + 2) // 3) + 4096
+PAGE_SIZE = 25
+KNOWN_TYPES = {
+    "application/pdf": (b"%PDF-", (".pdf",)),
+    "image/jpeg": (b"\xff\xd8\xff", (".jpeg", ".jpg")),
+    "image/png": (b"\x89PNG\r\n\x1a\n", (".png",)),
+}
+
+
+class StorageUnavailable(Exception):
+    pass
+
+
+class DocumentNotFound(Exception):
+    pass
+
+
+def safe_filename(value):
+    if not isinstance(value, str):
+        return None
+    value = unicodedata.normalize("NFC", value).strip()
+    if (
+        not 1 <= len(value) <= 120
+        or value.startswith(".")
+        or any(c in '/\\:<>"|?*' or unicodedata.category(c).startswith("C") for c in value)
+    ):
+        return None
+    return value
+
+
+def content_type(data):
+    for kind, (signature, _ext) in KNOWN_TYPES.items():
+        if data.startswith(signature):
+            return kind
+    return None
+
+
+def matching_filename(name, kind):
+    return bool(name and kind in KNOWN_TYPES and name.lower().endswith(KNOWN_TYPES[kind][1]))
+
+
+def storage_call(url, key, auth, method, path, body=None, headers=None, maximum=1024 * 1024,
+                 allow_not_found=False):
+    req = Request(
+        url + "/storage/v1" + path,
+        data=body,
+        headers={"apikey": key, "Authorization": auth, **(headers or {})},
+        method=method,
+    )
+    try:
+        with build_opener(NoRedirect()).open(req, timeout=8) as response:
+            data = response.read(maximum + 1)
+            if len(data) > maximum:
+                raise StorageUnavailable
+            return data
+    except HTTPError as exc:
+        code = exc.code
+        exc.close()
+        # Never copy provider error strings, object paths, headers, or filenames into errors or logs.
+        if allow_not_found and code in (403, 404):
+            raise DocumentNotFound from None
+        raise StorageUnavailable from None
+    except (OSError, HTTPException):
+        raise StorageUnavailable from None
+
+
+def register_benefits_documents(app, *, supabase_url, publishable_key, owner_id):
+    """Register after provisioning and testing; callers must have verified g.user_id."""
+    if not isinstance(owner_id, UUID):
+        raise RuntimeError("A verified preview owner is required to enable the document vault.")
+
+    def require_owner():
+        return getattr(g, "user_id", None) == owner_id
+
+    def call(*args, **kwargs):
+        return storage_call(supabase_url, publishable_key, request.headers["Authorization"],
+                            *args, **kwargs)
+
+    def json_call(method, path, body):
+        raw = call(method, path, json.dumps(body).encode("utf-8"),
+                   headers={"Content-Type": "application/json"})
+        try:
+            rows = json.loads(raw)
+        except (ValueError, UnicodeError, RecursionError):
+            raise StorageUnavailable from None
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise StorageUnavailable
+        return rows
+
+    def list_objects(limit, *, offset=0, search=None):
+        query = {
+            "prefix": str(owner_id),
+            "limit": limit,
+            "offset": offset,
+            "sortBy": {"column": "name", "order": "asc"},
+        }
+        if search is not None:
+            query["search"] = search
+        return json_call("POST", "/object/list/" + BUCKET, query)
+
+    def document_info(row):
+        name = row.get("name")
+        try:
+            document_id = str(UUID(name))
+        except (ValueError, AttributeError, TypeError):
+            return None
+        if document_id != name or not row.get("id"):
+            return None
+        metadata = row.get("metadata")
+        if not isinstance(metadata, dict):
+            return None
+        kind = metadata.get("mimetype")
+        size = metadata.get("size")
+        if not isinstance(kind, str) or kind not in KNOWN_TYPES or type(size) is not int or not 0 < size <= MAX_DOCUMENT_BYTES:
+            return None
+        custom = row.get("user_metadata")
+        filename = safe_filename(custom.get("filename")) if isinstance(custom, dict) else None
+        if not matching_filename(filename, kind):
+            filename = "document" + KNOWN_TYPES[kind][1][0]
+        created_at = row.get("created_at")
+        return {"id": document_id, "filename": filename, "content_type": kind, "size": size,
+                "created_at": created_at if isinstance(created_at, str) else None}
+
+    @app.errorhandler(StorageUnavailable)
+    def unavailable(_error):
+        return jsonify(error="Document storage is temporarily unavailable."), 503
+
+    @app.errorhandler(DocumentNotFound)
+    def not_found(_error):
+        return jsonify(error="Document not found."), 404
+
+    @app.get("/api/v1/documents")
+    def list_documents():
+        if not require_owner():
+            return jsonify(error="This preview is only available to its owner."), 403
+        offset = request.args.get("offset", "0")
+        if not re.fullmatch(r"[0-9]{1,6}", offset):
+            return jsonify(error="Invalid document page."), 400
+        offset = int(offset)
+        rows = list_objects(PAGE_SIZE + 1, offset=offset)
+        documents = [item for row in rows[:PAGE_SIZE] if (item := document_info(row))]
+        return jsonify(documents=documents, max_bytes=MAX_DOCUMENT_BYTES,
+                       next_offset=offset + PAGE_SIZE if len(rows) > PAGE_SIZE else None)
+
+    @app.post("/api/v1/documents")
+    def upload_document():
+        if not require_owner():
+            return jsonify(error="This preview is only available to its owner."), 403
+        if not request.is_json:
+            return jsonify(error="Use JSON to upload a document."), 415
+        request.max_content_length = MAX_REQUEST_BYTES
+        value = request.get_json(silent=True)
+        if not isinstance(value, dict) or value.keys() != {"filename", "content_base64"}:
+            return jsonify(error="Provide a filename and file data."), 400
+        filename = safe_filename(value["filename"])
+        encoded = value["content_base64"]
+        if not filename or not isinstance(encoded, str):
+            return jsonify(error="Provide a valid filename and file data."), 400
+        if len(encoded) > MAX_REQUEST_BYTES - 4096:
+            return jsonify(error="Documents must be 3 MiB or smaller."), 413
+        try:
+            data = base64.b64decode(encoded, validate=True)
+        except (ValueError, Base64Error):
+            return jsonify(error="The file could not be read."), 400
+        if len(data) > MAX_DOCUMENT_BYTES:
+            return jsonify(error="Documents must be 3 MiB or smaller."), 413
+        kind = content_type(data)
+        if not matching_filename(filename, kind):
+            return jsonify(error="Choose a PDF, JPG, or PNG with a matching file extension."), 415
+
+        doc_id = str(uuid4())
+        metadata = base64.b64encode(json.dumps({"filename": filename}).encode("utf-8")).decode("ascii")
+        call("POST", f"/object/{BUCKET}/{owner_id}/{doc_id}", data,
+             headers={"Content-Type": kind, "Cache-Control": "max-age=0", "x-metadata": metadata,
+                      "x-upsert": "false", "x-robots-tag": "noindex, nofollow"})
+        return jsonify(id=doc_id, filename=filename, content_type=kind, size=len(data),
+                       created_at=datetime.now(timezone.utc).isoformat()), 201
+
+    @app.get("/api/v1/documents/<uuid:document_id>")
+    def download_document(document_id):
+        if not require_owner():
+            return jsonify(error="This preview is only available to its owner."), 403
+        rows = list_objects(5, search=str(document_id))
+        item = next((document_info(row) for row in rows if row.get("name") == str(document_id)), None)
+        if item is None:
+            raise DocumentNotFound
+        path = f"/object/authenticated/{BUCKET}/{owner_id}/{document_id}"
+        data = call("GET", path, maximum=MAX_DOCUMENT_BYTES, allow_not_found=True)
+        if content_type(data) != item["content_type"] or len(data) != item["size"]:
+            # Even if an owner uploads directly to Storage, reject inconsistent bytes here.
+            raise StorageUnavailable
+        response = send_file(BytesIO(data), mimetype="application/octet-stream", as_attachment=True,
+                             download_name=item["filename"], conditional=False, max_age=0, etag=False)
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["Content-Security-Policy"] = "sandbox; default-src 'none'"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    @app.delete("/api/v1/documents/<uuid:document_id>")
+    def delete_document(document_id):
+        if not require_owner():
+            return jsonify(error="This preview is only available to its owner."), 403
+        path = f"{owner_id}/{document_id}"
+        deleted = json_call("DELETE", f"/object/{BUCKET}", {"prefixes": [path]})
+        if not any(row.get("name") == path for row in deleted):
+            raise DocumentNotFound
+        return jsonify(deleted=True)

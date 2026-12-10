@@ -128,3 +128,36 @@ class ExpoAPI(unittest.TestCase):
         self.assertEqual(result["year_to_date_average"]["gross"], "150.00")
         self.assertEqual(result["ongoing_month"], "2025-01")
         self.assertEqual(result["monthly"][-1]["gross"], "150.00")
+
+    def test_month_details_are_paginated_and_match_partial_month(self):
+        client = create_api().test_client()
+        household = client.post("/api/v1/households", json={"name": "Synthetic monthly history"}).json["id"]
+        root = f"/api/v1/households/{household}"
+        person = str(client.post(root + "/people", json={"name": "Sample Month"}).json["id"])
+        for d in ["01"] * 26 + ["21"]:
+            item = dict(person=person, date="2025-01-" + d, amount="10", note="Fixture", category="gig")
+            self.assertEqual(client.post(root + "/records/income", json=item).status_code, 201)
+        path = root + "/history/2025-01?end=2025-01-15&kind=income"
+        result = client.get(path)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(len(result.json["records"]), 25)
+        self.assertEqual(result.json["next_offset"], 25)
+        self.assertTrue(all(row["entry_date"] == "2025-01-01" for row in result.json["records"]))
+        second = client.get(path + "&offset=25").json
+        self.assertEqual(len(second["records"]), 1)
+        self.assertIsNone(second["next_offset"])
+        self.assertNotIn(second["records"][0]["id"], [row["id"] for row in result.json["records"]])
+        self.assertEqual(client.get(root + "/history/2025-02?end=2025-01-15").status_code, 400)
+        self.assertEqual(client.get("/api/v1/households/999999/history/2025-01?end=2025-01-15").status_code, 400)
+
+    def test_medicaid_http_comparison_uses_confirmed_inputs(self):
+        client = create_api().test_client()
+        request = dict(state="ID", program="adult_expansion", month="2026-11",
+                       household_size="4", monthly_income="3795.01")
+        url = "/api/v1/benefits/medicaid"
+        result = client.post(url, json=request)
+        self.assertEqual(result.json["status"], "over_limit")
+        self.assertEqual(result.json["amount_over"], "0.01")
+        self.assertEqual(result.headers["Cache-Control"], "no-store")
+        self.assertEqual(client.post(url, json=request | {"month": "2027-01"}).json["status"], "not_enough_info")
+        self.assertFalse(client.get("/api/v1/preview-notice").json["enabled"])

@@ -3,11 +3,14 @@ import type { ComponentRef } from 'react';
 import { ActivityIndicator, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
-  add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, remove,
+  acceptPreviewNotice, getPreviewNotice, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, remove,
 } from './api';
 import type { Dashboard, Kind, Period, Person, Totals, VehicleTotal } from './api';
 import { auth, createRecoveryAuth, emailCodeLength, existingAccountsOnly, socialProviders, takeSocialCallback } from './auth';
 import type { SocialProvider } from './auth';
+import { VerificationDocuments } from './VerificationDocuments';
+import { MonthSummary } from './MonthSummary';
+import { MedicaidCard, PreviewNoticeText } from './Benefits';
 import { Button, Field, Heading, Panel, color, styles } from './ui';
 
 const demoPeriod: Period = { start: '2026-01-01', end: '2026-12-31', vehicle_method: 'actual', rate: '' };
@@ -16,7 +19,7 @@ const labels: Record<string, string> = {
   paycheck: 'Paycheck (W-2)', gig: 'Self-employment', other: 'Other income', work: 'Other business expense', vehicle: 'Vehicle',
 };
 const categories = { income: ['paycheck', 'gig', 'other'], expense: ['vehicle', 'work'] };
-const tabs = ['Overview', 'Log a record', 'Recent records', 'View History'] as const;
+const tabs = ['Overview', 'Log a record', 'Recent records', 'View History', 'Documents'] as const;
 type Tab = typeof tabs[number];
 type Message = { text: string; error: boolean };
 type LedgerRow = { id: string; main: string; sub: string; remove: Record<string, string> };
@@ -94,6 +97,8 @@ function AccountGate() {
   const [code, setCode] = useState('');
   const [userId, setUserId] = useState<string>();
   const [ready, setReady] = useState(false);
+  const [noticeVersion, setNoticeVersion] = useState<string>();
+  const [documentsEnabled, setDocumentsEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -103,7 +108,15 @@ function AccountGate() {
   const recovery = useRef<ReturnType<typeof createRecoveryAuth> | null>(null);
 
   const finish = async () => {
+    const agreement = await getPreviewNotice();
+    if (agreement.enabled && !agreement.accepted) {
+      if (!agreement.version) throw new Error('The preview notice could not load.');
+      setNoticeVersion(agreement.version);
+      return;
+    }
+    setDocumentsEnabled(agreement.documents_enabled === true);
     await initializeAccount();
+    setNoticeVersion(undefined);
     setReady(true);
   };
   const run = async (action: () => Promise<void>) => {
@@ -123,7 +136,7 @@ function AccountGate() {
   useEffect(() => {
     const subscription = auth!.onAuthStateChange((_event, session) => {
       setUserId(session?.user.id);
-      if (!session) setReady(false);
+      if (!session) { setReady(false); setNoticeVersion(undefined); }
     });
     const callback = takeSocialCallback();
     if (callback) void run(async () => {
@@ -221,7 +234,20 @@ function AccountGate() {
     next('login'); setReady(false); setUserId(undefined);
   });
 
-  if (ready && userId) return <AppShell key={userId} signOut={signOut} accountError={error} />;
+  if (ready && userId) return <AppShell key={userId} signOut={signOut} accountError={error} documentsEnabled={documentsEnabled} />;
+  if (noticeVersion && userId) return <SafeAreaView style={screen.root}>
+    <ScrollView contentContainerStyle={screen.scroll}><View style={screen.content}><Panel>
+      <Heading>Before using the preview</Heading>
+      <PreviewNoticeText />
+      <Button text="I understand and accept" disabled={busy} onPress={() => void run(async () => {
+        const result = await acceptPreviewNotice(noticeVersion);
+        if (!result.accepted) throw new Error('The acknowledgment was not saved.');
+        await finish();
+      })} />
+      <Button text="Decline and sign out" disabled={busy} variant="line" onPress={signOut} />
+      {error && <Text accessibilityRole="alert" style={screen.errorText}>{error}</Text>}
+    </Panel></View></ScrollView>
+  </SafeAreaView>;
   const seconds = Math.max(0, Math.ceil((resendAt - now) / 1000));
   const newPassword = step === 'signup' || step === 'new-password';
   const verifying = step === 'signup-code' || step === 'reset-code';
@@ -279,7 +305,7 @@ function AccountGate() {
   </SafeAreaView>;
 }
 
-function AppShell({ signOut, accountError }: { signOut?: () => void; accountError?: string }) {
+function AppShell({ signOut, accountError, documentsEnabled = false }: { signOut?: () => void; accountError?: string; documentsEnabled?: boolean }) {
   const year = currentDate().slice(0, 4);
   const initialPeriod: Period = signOut ? { start: year + "-01-01", end: currentDate(), vehicle_method: "actual", rate: "" } : demoPeriod;
   const [data, setData] = useState<Dashboard>();
@@ -404,6 +430,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
           <Text style={screen.brand}>INCOME OPTIMIZER</Text>
           {signOut ? <Button text="Sign out" variant="line" onPress={signOut} /> : <Text style={screen.badge}>LOCAL DEMO</Text>}
         </View>
+        {tab === 'Overview' && <MedicaidCard key={household?.id ?? 'default'} initialMonth={currentDate().slice(0, 7)} />}
         <View style={screen.hero}>
           <Text style={screen.kicker}>HOUSEHOLD LEDGER</Text>
           <Text accessibilityRole="header" style={screen.heroTitle}>{household?.name || 'Your finances, in one place'}</Text>
@@ -464,7 +491,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
             </View>
             <Field label="Mileage rate for comparison" placeholder="0.725" value={draft.rate} maxLength={8}
               keyboardType="decimal-pad" change={(value) => setDraft({ ...draft, rate: value })} />
-            <Text style={styles.mute}>Use the rate that applies to this period, with up to four decimal places. Only the selected method counts in net income.</Text>
+            <Text style={styles.mute}>This estimate uses one rate for all miles in the report. For a period where the official rate changed, check each rate period separately. Only the selected method counts in net income.</Text>
             <Button text="Run report" disabled={busy} onPress={() => void run(() => load(draft, household.id))} />
           </Panel>
           <View style={screen.stats}>
@@ -506,12 +533,14 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
         {household && tab === 'View History' && <Panel>
           <Heading>Monthly history</Heading>
           <Text style={styles.mute}>Monthly figures through {data?.as_of} for the vehicle method selected in Overview.</Text>
-          <View style={screen.cards}>
-            {[...(data?.monthly || [])].reverse().map((row) => <PeriodAmounts key={row.month}
-              label={monthLabel(row.month) + (row.month === data?.ongoing_month ? ' · Ongoing'
-                : row.month === data?.partial_month ? ' · Partial month' : '')} amounts={row} />)}
-          </View>
+          {[...(data?.monthly || [])].reverse().map((row) => <MonthSummary
+            key={household.id + ':' + row.month + ':' + JSON.stringify(applied)}
+            household={household.id} period={applied} month={row.month} totals={row}
+            title={monthLabel(row.month) + (row.month === data?.ongoing_month ? ' · Ongoing'
+              : row.month === data?.partial_month ? ' · Partial month' : '')} />)}
         </Panel>}
+
+        {tab === 'Documents' && <VerificationDocuments enabled={documentsEnabled} />}
 
         {household && tab === 'Log a record' && <Panel>
           <Heading>Log a record</Heading>

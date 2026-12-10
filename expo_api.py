@@ -16,8 +16,13 @@ from werkzeug.exceptions import HTTPException
 
 from cloud_auth import AuthUnavailable, verify_user
 from web_app import (
-    ENTRY_TABLES, InputError, add_record, connection, dashboard_data, key, label, remove_record, report_period,
+    ENTRY_TABLES, InputError, add_record, connection, dashboard_data, day, key, label, remove_record, report_period,
 )
+
+from monthly_details import get_month
+from medicaid_limits import compare_monthly_income
+
+PREVIEW_NOTICE = "owner-preview-2026-12-v1"
 
 DIST = Path(__file__).resolve().parent / "frontend" / "dist"
 
@@ -34,6 +39,8 @@ def create_api(*, owner_preview=False):
     cloud = os.getenv("INCOME_EXPO_CLOUD") == "1"
     trusted_hosts = ["localhost", "127.0.0.1", "10.0.2.2"]
     owner_id = None
+    consent_enabled = owner_preview and os.getenv("INCOME_PREVIEW_CONSENT") == "1"
+    documents_enabled = consent_enabled and os.getenv("INCOME_BENEFITS_DOCUMENTS") == "1"
     if owner_preview:
         if not cloud:
             raise RuntimeError("An owner preview requires cloud mode.")
@@ -160,6 +167,74 @@ def create_api(*, owner_preview=False):
                 conn.execute("INSERT INTO income_optimizer.people(household_id, name) VALUES (%s, 'Me')", (row["id"],))
         return jsonify(ready=True)
 
+    def notice_accepted(conn):
+        return conn.execute("""
+            SELECT 1 FROM income_optimizer.preview_acknowledgments
+            WHERE user_id = %s AND version = %s
+        """, (g.user_id, PREVIEW_NOTICE)).fetchone() is not None
+
+    @app.before_request
+    def require_preview_notice():
+        if (consent_enabled and request.path.startswith("/api/")
+                and request.path not in ("/api/v1/account", "/api/v1/preview-notice")):
+            with ledger() as conn:
+                if not notice_accepted(conn):
+                    return jsonify(error="Accept the preview notice to continue."), 428
+
+    @app.route("/api/v1/preview-notice", methods=["GET", "POST"])
+    def preview_notice():
+        if not consent_enabled:
+            return jsonify(enabled=False, accepted=False, version=None)
+        with ledger() as conn:
+            if request.method == "POST":
+                if body().get("version") != PREVIEW_NOTICE:
+                    return jsonify(error="Reload to review the current notice."), 409
+                conn.execute("""
+                    INSERT INTO income_optimizer.preview_acknowledgments (user_id, version)
+                    VALUES (%s, %s) ON CONFLICT DO NOTHING
+                """, (g.user_id, PREVIEW_NOTICE))
+            return jsonify(enabled=True, accepted=notice_accepted(conn), version=PREVIEW_NOTICE, documents_enabled=documents_enabled)
+
+    @app.route("/api/v1/benefits/household", methods=["GET", "POST"])
+    def benefits_household():
+        if not consent_enabled:
+            return jsonify(enabled=False, household_size=None)
+        with ledger() as conn:
+            if request.method == "POST":
+                raw = body().get("household_size", "").strip()
+                if not re.fullmatch(r"[0-9]{1,3}", raw) or not int(raw):
+                    raise InputError("Enter a household size between 1 and 999.")
+                conn.execute("""
+                    INSERT INTO income_optimizer.benefits_household_setup (user_id, household_size) VALUES (%s, %s)
+                    ON CONFLICT (user_id) DO UPDATE SET household_size = EXCLUDED.household_size
+                """, (g.user_id, int(raw)))
+            row = conn.execute("""
+                SELECT household_size FROM income_optimizer.benefits_household_setup WHERE user_id = %s
+            """, (g.user_id,)).fetchone()
+            return jsonify(enabled=True, household_size=row["household_size"] if row else None)
+
+    @app.post("/api/v1/benefits/medicaid")
+    def medicaid_comparison():
+        data = body()
+        return jsonify(compare_monthly_income(
+            data.get("state", ""), data.get("program", ""), data.get("month", ""),
+            data.get("household_size", ""), data.get("monthly_income", ""),
+        ))
+
+    @app.get("/api/v1/households/<household>/history/<month>")
+    def monthly_history(household, month):
+        end = day(request.args.get("end", date.today().isoformat()))
+        if end.year < 2 or end.year > 9998:
+            raise InputError("Choose a valid reporting date.")
+        kind = request.args.get("kind", "income")
+        offset = request.args.get("offset", "0")
+        if kind not in (*ENTRY_TABLES, "mileage") or not re.fullmatch(r"[0-9]{1,6}", offset):
+            raise InputError("Choose a record type and a valid page.")
+        with ledger() as conn:
+            if not cloud:
+                conn.read_only = True
+            return jsonify(get_month(conn, key(household), month, end, kind, int(offset)))
+
     @app.get("/api/v1/dashboard")
     def dashboard():
         start, end, method, rate = report_period(request.args)
@@ -223,6 +298,11 @@ def create_api(*, owner_preview=False):
     @app.get("/<path:asset>")
     def static_asset(asset):
         return send_from_directory(DIST, asset)
+
+    if documents_enabled:
+        from benefits_documents import register_benefits_documents
+
+        register_benefits_documents(app, supabase_url=url, publishable_key=publishable_key, owner_id=owner_id)
 
     return app
 

@@ -173,6 +173,47 @@ class HouseholdIsolation(unittest.TestCase):
             self.assertEqual(request(reopened, records + "/remove", "owner", order).status_code, 200)
             self.assertEqual(request(create_owner_preview().test_client(), dashboard, "owner").json["income"], [])
 
+    def test_preview_notice_is_explicit_versioned_and_owner_scoped(self):
+        from expo_api import PREVIEW_NOTICE
+        connect = psycopg.connect
+
+        def local_connection(_dsn, **options):
+            for key in ("sslmode", "sslrootcert", "gssencmode"):
+                options.pop(key)
+            conn = connect(**options)
+            conn.execute("SET ROLE income_cloud")
+            return conn
+
+        env = CLOUD_ENV | {"INCOME_PREVIEW_OWNER_ID": str(USERS["alice"]), "INCOME_PREVIEW_CONSENT": "1"}
+        with patch.dict(os.environ, env), patch(
+            "expo_api.verify_user", side_effect=lambda _url, _key, header: USERS.get(header.removeprefix("Bearer "))
+        ), patch("expo_api.psycopg.connect", side_effect=local_connection):
+            client = create_owner_preview().test_client()
+
+            def call(path, user="alice", payload=None):
+                return client.open("/api/v1" + path, base_url="https://ledger.test", json=payload,
+                                   method="GET" if payload is None else "POST",
+                                   headers={"Authorization": "Bearer " + user})
+
+            self.assertEqual(call("/preview-notice", "bob", {"version": PREVIEW_NOTICE}).status_code, 403)
+            self.assertFalse(call("/preview-notice").json["accepted"])
+            self.assertEqual(call("/dashboard").status_code, 428)
+            self.assertEqual(call("/benefits/household").status_code, 428)
+            self.assertEqual(call("/preview-notice", payload={"version": "outdated"}).status_code, 409)
+            self.assertTrue(call("/preview-notice", payload={"version": PREVIEW_NOTICE}).json["accepted"])
+            self.assertTrue(call("/preview-notice").json["accepted"])
+            self.assertEqual(call("/dashboard").status_code, 200)
+            self.assertIsNone(call("/benefits/household").json["household_size"])
+            self.assertEqual(call("/benefits/household", payload={"household_size": "4"}).json["household_size"], 4)
+            self.assertEqual(call("/benefits/household", payload={"household_size": "5"}).json["household_size"], 5)
+            self.assertEqual(call("/benefits/household", user="bob").status_code, 403)
+
+        with closing(connect()) as conn, conn.transaction():
+            conn.execute("SET LOCAL ROLE income_cloud")
+            conn.execute("SELECT set_config('income.user_id', %s, true)", (str(USERS["bob"]),))
+            for table in ("preview_acknowledgments", "benefits_household_setup"):
+                self.assertEqual(conn.execute(f"SELECT count(*) FROM income_optimizer.{table}").fetchone()[0], 0)
+
 
 class VercelPreviewGate(unittest.TestCase):
     def test_production_and_unenabled_preview_serve_no_app(self):
