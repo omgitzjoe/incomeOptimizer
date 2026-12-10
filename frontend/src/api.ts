@@ -93,9 +93,9 @@ export type MedicaidComparison = {
   reason: string; monthly_income: string | null; monthly_limit: string | null; amount_over: string | null;
   source_url: string | null; effective_month: string | null; month: string;
 };
-export const compareMedicaid = (month: string, household_size: string, monthly_income: string) =>
+export const compareMedicaid = (state: string, month: string, household_size: string, monthly_income: string) =>
   request<MedicaidComparison>('/benefits/medicaid', {
-    state: 'ID', program: 'adult_expansion', month, household_size, monthly_income,
+    state, program: 'adult_expansion', month, household_size, monthly_income,
   });
 
 type PreviewNotice = { enabled: boolean; accepted: boolean; version: string | null; documents_enabled?: boolean };
@@ -116,7 +116,7 @@ export const fetchDocument = (id: string) =>
 export const deleteDocument = (id: string) =>
   request<{ deleted: boolean }>('/documents/' + encodeURIComponent(id), undefined, { method: 'DELETE' });
 
-type BenefitsHousehold = { enabled: boolean; household_size: number | null };
+type BenefitsHousehold = { enabled: boolean; household_size: number | null; state: string | null; verified_states: string[] };
 export const readBenefitsHousehold = () => request<BenefitsHousehold>('/benefits/household');
-export const storeBenefitsHousehold = (household_size: string) =>
-  request<BenefitsHousehold>('/benefits/household', { household_size });
+export const storeBenefitsHousehold = (household_size: string, state: string) =>
+  request<BenefitsHousehold>('/benefits/household', { household_size, state });

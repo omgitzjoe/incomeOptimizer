@@ -36,6 +36,13 @@ SCHEDULES = {
         ),
     ),
 }
+STATE_CODES = frozenset("AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split())
+
+
+def supported_states():
+    return sorted({state for state, _ in SCHEDULES})
+
+
 _MONTH = re.compile(r"[0-9]{4}-(?:0[1-9]|1[0-2])")
 _SIZE = re.compile(r"[0-9]{1,3}")
 _AMOUNT = re.compile(r"(?:[0-9]{1,12}(?:\.[0-9]{1,2})?|\.[0-9]{1,2})")

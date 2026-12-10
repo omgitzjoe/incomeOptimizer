@@ -204,8 +204,19 @@ class HouseholdIsolation(unittest.TestCase):
             self.assertTrue(call("/preview-notice").json["accepted"])
             self.assertEqual(call("/dashboard").status_code, 200)
             self.assertIsNone(call("/benefits/household").json["household_size"])
-            self.assertEqual(call("/benefits/household", payload={"household_size": "4"}).json["household_size"], 4)
-            self.assertEqual(call("/benefits/household", payload={"household_size": "5"}).json["household_size"], 5)
+            self.assertEqual(call("/benefits/household", payload={"household_size": "4", "state": "XX"}).status_code, 400)
+            saved = call("/benefits/household", payload={"household_size": "4", "state": "WA"}).json
+            self.assertEqual((saved["household_size"], saved["state"]), (4, "WA"))
+            self.assertNotIn("WA", saved["verified_states"])
+            self.assertIn("ID", saved["verified_states"])
+            legacy = call("/benefits/household", payload={"household_size": "5"}).json
+            self.assertEqual((legacy["household_size"], legacy["state"]), (5, "WA"))
+            self.assertEqual(call("/benefits/household").json["state"], "WA")
+            compare = dict(state="WA", program="adult_expansion", household_size="5", month="2026-12", monthly_income="3500")
+            unavailable = call("/benefits/medicaid", payload=compare).json
+            self.assertEqual(unavailable["status"], "not_enough_info")
+            self.assertIsNone(unavailable["monthly_limit"])
+            self.assertEqual(call("/benefits/medicaid", payload=compare | {"state": "ID"}).json["monthly_limit"], "4449.00")
             self.assertEqual(call("/benefits/household", user="bob").status_code, 403)
 
         with closing(connect()) as conn, conn.transaction():

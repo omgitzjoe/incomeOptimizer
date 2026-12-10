@@ -3,21 +3,30 @@ import { Linking, Platform, Text, View } from 'react-native';
 import { deleteDocument, fetchDocument, listDocuments, storeDocument } from './api';
 import type { VerificationDocument } from './api';
 import { Button, Heading, Panel, styles } from './ui';
+import { stateAgencyDirectory } from './Benefits';
 
 export function VerificationDocuments({ enabled }: { enabled: boolean }) {
+  const [resources, setResources] = useState(false);
   return <Panel>
-    <Heading>Verification documents</Heading>
-    <Text style={styles.text}>Keep pay stubs, self-employment records, and receipts together. This app does not file forms or send documents to an agency.</Text>
-    <Text style={styles.mute}>Check the proof requested for your case. Keep the originals and redact account numbers or identifiers an agency doesn’t need.</Text>
-    <Text style={styles.label} accessibilityRole="link" onPress={() => void Linking.openURL('https://idalink.idaho.gov/')}>
-      Idaho benefits portal
-    </Text>
-    <Text style={styles.label} accessibilityRole="link" onPress={() => void Linking.openURL("https://healthandwelfare.idaho.gov/services-programs/medicaid-health/apply-medicaid")}>
-      Idaho Medicaid forms and instructions
-    </Text>
+    <Heading>Document vault</Heading>
+    <Text style={styles.text}>A private place for pay stubs, scans, self-employment forms, and receipts. Nothing is sent to a benefits agency.</Text>
     {enabled && Platform.OS === 'web' ? <DocumentFiles /> :
       <Text style={styles.mute}>{enabled ? 'Open the protected web preview to manage document files.' :
         'File upload is off in this preview. Do not upload real records until storage and privacy controls are verified.'}</Text>}
+    <Text style={styles.mute}>Keep the original copies. Check which documents your agency asks for before submitting anything.</Text>
+    <Button text={resources ? 'Hide forms and agency links' : 'Show forms and agency links'}
+      variant="line" onPress={() => setResources(!resources)} />
+    {resources && <>
+      <Text style={styles.label} accessibilityRole="link" onPress={() => void Linking.openURL(stateAgencyDirectory)}>
+        Find your state Medicaid agency
+      </Text>
+      <Text style={styles.label} accessibilityRole="link" onPress={() => void Linking.openURL('https://idalink.idaho.gov/')}>
+        Idaho benefits portal
+      </Text>
+      <Text style={styles.label} accessibilityRole="link" onPress={() => void Linking.openURL('https://healthandwelfare.idaho.gov/services-programs/medicaid-health/apply-medicaid')}>
+        Idaho Medicaid forms and instructions
+      </Text>
+    </>}
   </Panel>;
 }
 
