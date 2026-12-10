@@ -29,6 +29,29 @@ KNOWN_TYPES = {
 }
 
 
+def sample_pdf():
+    """One valid PDF fixture with no personal information or active content."""
+    stream = b"BT /F1 18 Tf 70 710 Td (Income Optimizer - SAMPLE DOCUMENT) Tj ET"
+    objects = (
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Length " + str(len(stream)).encode("ascii") + b" >>\nstream\n" + stream + b"\nendstream",
+    )
+    data = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, obj in enumerate(objects, 1):
+        offsets.append(len(data))
+        data += f"{number} 0 obj\n".encode("ascii") + obj + b"\nendobj\n"
+    xref = len(data)
+    data += b"xref\n0 6\n0000000000 65535 f \n"
+    for offset in offsets:
+        data += f"{offset:010d} 00000 n \n".encode("ascii")
+    data += f"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode("ascii")
+    return bytes(data)
+
+
 class StorageUnavailable(Exception):
     pass
 
@@ -86,7 +109,7 @@ def storage_call(url, key, auth, method, path, body=None, headers=None, maximum=
         raise StorageUnavailable from None
 
 
-def register_benefits_documents(app, *, supabase_url, publishable_key, owner_id):
+def register_benefits_documents(app, *, supabase_url, publishable_key, owner_id, synthetic_only=False):
     """Register after provisioning and testing; callers must have verified g.user_id."""
     if not isinstance(owner_id, UUID):
         raise RuntimeError("A verified preview owner is required to enable the document vault.")
@@ -198,22 +221,27 @@ def register_benefits_documents(app, *, supabase_url, publishable_key, owner_id)
             return jsonify(error="This preview is only available to its owner."), 403
         if not request.is_json:
             return jsonify(error="Use JSON to upload a document."), 415
-        request.max_content_length = MAX_REQUEST_BYTES
-        value = request.get_json(silent=True)
-        if not isinstance(value, dict) or value.keys() != {"filename", "content_base64"}:
-            return jsonify(error="Provide a filename and file data."), 400
-        filename = safe_filename(value["filename"])
-        encoded = value["content_base64"]
-        if not filename or not isinstance(encoded, str):
-            return jsonify(error="Provide a valid filename and file data."), 400
-        if len(encoded) > MAX_REQUEST_BYTES - 4096:
-            return jsonify(error="Documents must be 3 MiB or smaller."), 413
-        try:
-            data = base64.b64decode(encoded, validate=True)
-        except (ValueError, Base64Error):
-            return jsonify(error="The file could not be read."), 400
-        if len(data) > MAX_DOCUMENT_BYTES:
-            return jsonify(error="Documents must be 3 MiB or smaller."), 413
+        if synthetic_only:
+            if request.get_json(silent=True) != {"sample": "yes"}:
+                return jsonify(error="This preview accepts only the built-in sample PDF."), 403
+            filename, data = "Income-Optimizer-Sample.pdf", sample_pdf()
+        else:
+            request.max_content_length = MAX_REQUEST_BYTES
+            value = request.get_json(silent=True)
+            if not isinstance(value, dict) or value.keys() != {"filename", "content_base64"}:
+                return jsonify(error="Provide a filename and file data."), 400
+            filename = safe_filename(value["filename"])
+            encoded = value["content_base64"]
+            if not filename or not isinstance(encoded, str):
+                return jsonify(error="Provide a valid filename and file data."), 400
+            if len(encoded) > MAX_REQUEST_BYTES - 4096:
+                return jsonify(error="Documents must be 3 MiB or smaller."), 413
+            try:
+                data = base64.b64decode(encoded, validate=True)
+            except (ValueError, Base64Error):
+                return jsonify(error="The file could not be read."), 400
+            if len(data) > MAX_DOCUMENT_BYTES:
+                return jsonify(error="Documents must be 3 MiB or smaller."), 413
         kind = content_type(data)
         if not matching_filename(filename, kind):
             return jsonify(error="Choose a PDF, JPG, or PNG with a matching file extension."), 415

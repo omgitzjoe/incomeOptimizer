@@ -109,8 +109,8 @@ export type VerificationDocument = {
 export const listDocuments = (offset = 0) => request<{
   documents: VerificationDocument[]; max_bytes: number; next_offset?: number | null;
 }>(`/documents?offset=${offset}`);
-export const storeDocument = (filename: string, content_base64: string) =>
-  request<unknown>('/documents', { filename, content_base64 }, { timeout: 25000 });
+export const addSampleDocument = () =>
+  request<unknown>('/documents', { sample: 'yes' }, { timeout: 25000 });
 export const fetchDocument = (id: string) =>
   request<Blob>('/documents/' + encodeURIComponent(id), undefined, { download: true, timeout: 25000 });
 export const deleteDocument = (id: string) =>
@@ -120,3 +120,8 @@ type BenefitsHousehold = { enabled: boolean; household_size: number | null; stat
 export const readBenefitsHousehold = () => request<BenefitsHousehold>('/benefits/household');
 export const storeBenefitsHousehold = (household_size: string, state: string) =>
   request<BenefitsHousehold>('/benefits/household', { household_size, state });
+
+export type BenefitsPeriod = MedicaidComparison & { as_of: string; ongoing: boolean; amount_below: string | null };
+export const getAutomaticBenefits = (household: number, asOf: string) =>
+  request<{ configured: boolean; periods: BenefitsPeriod[] }>(
+    `/households/${household}/benefits/summary?as_of=${encodeURIComponent(asOf)}`);

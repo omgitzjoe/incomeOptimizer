@@ -161,3 +161,37 @@ class ExpoAPI(unittest.TestCase):
         self.assertEqual(result.headers["Cache-Control"], "no-store")
         self.assertEqual(client.post(url, json=request | {"month": "2027-01"}).json["status"], "not_enough_info")
         self.assertFalse(client.get("/api/v1/preview-notice").json["enabled"])
+
+    def test_automatic_benefits_uses_prior_month_and_current_to_date(self):
+        from datetime import date
+        from benefits_snapshot import snapshot
+        from web_app import connection
+
+        client = create_api().test_client()
+        household = client.post("/api/v1/households", json={"name": "Synthetic income check"}).json["id"]
+        root = f"/api/v1/households/{household}"
+        person = str(client.post(root + "/people", json={"name": "Sample worker"}).json["id"])
+        def add(kind, **fields):
+            self.assertEqual(client.post(root + "/records/" + kind, json={"person": person, **fields}).status_code, 201)
+        add("income", date="2026-11-08", category="paycheck", amount="2000", note="Fake pay stub")
+        add("income", date="2026-11-09", category="gig", amount="2200", note="Fake gigs")
+        add("expense", date="2026-11-09", category="vehicle", amount="100", note="Fake vehicle")
+        add("expense", date="2026-11-09", category="work", amount="200", note="Fake work cost")
+        add("mileage", date="2026-11-14", work_miles="50", total_miles="100")
+        add("income", date="2026-12-02", category="paycheck", amount="1500", note="Fake pay stub")
+        add("income", date="2026-12-20", category="paycheck", amount="9000", note="Future record")
+        with connection() as conn:
+            previous, ongoing = snapshot(conn, household, "ID", 4, today=date(2026, 12, 10))
+            self.assertEqual((previous["month"], previous["monthly_income"], previous["amount_over"]),
+                             ("2026-11", "3950.00", "155.00"))
+            self.assertEqual((ongoing["month"], ongoing["monthly_income"], ongoing["amount_below"]),
+                             ("2026-12", "1500.00", "2295.00"))
+            self.assertTrue(ongoing["ongoing"])
+            self.assertEqual(ongoing["as_of"], "2026-12-10")
+            self.assertIsNone(snapshot(conn, household, "WA", 4, today=date(2026, 12, 10))[0]["monthly_limit"])
+            empty, _ = snapshot(conn, household, "ID", 4, today=date(2026, 11, 10))
+            self.assertEqual((empty["reason"], empty["monthly_income"]), ("no_income_records", None))
+        add("expense", date="2026-12-08", category="vehicle", amount="15", note="Needs mileage")
+        with connection() as conn:
+            _, missing = snapshot(conn, household, "ID", 4, today=date(2026, 12, 10))
+            self.assertEqual((missing["reason"], missing["monthly_income"]), ("missing_vehicle_mileage", None))

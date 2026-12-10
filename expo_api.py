@@ -20,6 +20,7 @@ from web_app import (
 )
 
 from monthly_details import get_month
+from benefits_snapshot import snapshot
 from medicaid_limits import STATE_CODES, compare_monthly_income, supported_states
 
 PREVIEW_NOTICE = "owner-preview-2026-12-v1"
@@ -221,6 +222,29 @@ def create_api(*, owner_preview=False):
             return jsonify(enabled=True, household_size=row["household_size"] if row else None,
                            state=row["state"] if row else None, verified_states=verified_states)
 
+    @app.get("/api/v1/households/<household>/benefits/summary")
+    def benefits_summary(household):
+        if not consent_enabled:
+            return jsonify(periods=[], configured=False)
+        utc_today = date.today()
+        as_of = day(request.args.get("as_of", utc_today.isoformat()))
+        if abs((as_of - utc_today).days) > 1:
+            raise InputError("Check the date on your device.")
+        with ledger() as conn:
+            household_id = key(household)
+            if not conn.execute(
+                "SELECT 1 FROM income_optimizer.households WHERE id = %s", (household_id,),
+            ).fetchone():
+                raise InputError("That household was not found.")
+            profile = conn.execute("""
+                SELECT state, household_size FROM income_optimizer.benefits_household_setup WHERE user_id = %s
+            """, (g.user_id,)).fetchone()
+            if not profile or not profile["state"]:
+                return jsonify(periods=[], configured=False)
+            return jsonify(configured=True, periods=snapshot(
+                conn, household_id, profile["state"], profile["household_size"], today=as_of,
+            ))
+
     @app.post("/api/v1/benefits/medicaid")
     def medicaid_comparison():
         data = body()
@@ -310,7 +334,8 @@ def create_api(*, owner_preview=False):
     if documents_enabled:
         from benefits_documents import register_benefits_documents
 
-        register_benefits_documents(app, supabase_url=url, publishable_key=publishable_key, owner_id=owner_id)
+        register_benefits_documents(app, supabase_url=url, publishable_key=publishable_key, owner_id=owner_id,
+                                    synthetic_only=True)
 
     return app
 
