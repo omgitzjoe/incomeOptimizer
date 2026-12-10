@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Linking, Text, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { compareMedicaid, dollars, getAutomaticBenefits, readBenefitsHousehold, storeBenefitsHousehold } from './api';
 import type { BenefitsPeriod, MedicaidComparison } from './api';
-import { Button, Field, Heading, Panel, styles } from './ui';
+import { Button, Field, Heading, Panel, useTheme } from './ui';
 
 export const stateAgencyDirectory = 'https://www.medicaid.gov/about-us/where-can-people-get-help-medicaid-chip';
 
@@ -22,6 +22,7 @@ const states = [
 ] as const;
 
 export function PreviewNoticeText() {
+  const { styles } = useTheme();
   return <>
     <Text style={styles.text}>Income Optimizer helps you keep records. It is not affiliated with a benefits agency. It does not determine eligibility or submit documents.</Text>
     <Text style={styles.text}>Use estimates at your own risk. Income limits, eligibility rules, and documentation requirements can change. Verify them with your state agency before relying on an estimate or submitting information.</Text>
@@ -39,25 +40,75 @@ const pendingReasons: Record<string, string> = {
   unsupported_program: 'No verified limit for this state yet.',
 };
 
-function PeriodCheck({ item }: { item: BenefitsPeriod }) {
-  return <View style={{ paddingVertical: 6, gap: 4 }}>
-    <Text style={styles.label}>{item.ongoing ? 'This month so far' : 'Last month'} · {item.month}</Text>
-    <Text style={styles.text}>{item.status === 'not_enough_info'
-      ? (pendingReasons[item.reason] || 'Not enough information to compare.')
-      : status[item.status] + (item.status === 'over_limit' ? ' · ' + dollars(item.amount_over) + ' over'
-        : item.amount_below !== null ? ' · ' + dollars(item.amount_below) + ' below' : '')}</Text>
-    {(item.monthly_income !== null || item.monthly_limit !== null) && <Text style={styles.mute}>
-      {item.monthly_income !== null ? `Recorded estimate ${dollars(item.monthly_income)} · ` : ''}
-      Monthly limit {dollars(item.monthly_limit)}{item.ongoing ? ` · Through ${item.as_of}` : ''}
+function displayMonth(item: BenefitsPeriod) {
+  return item.ongoing ? 'This month' : 'Last month';
+}
+
+function PeriodTile({ item, expanded, onPress }: { item: BenefitsPeriod; expanded: boolean; onPress: () => void }) {
+  const { color } = useTheme();
+  const under = item.status === 'under_limit';
+  const over = item.status === 'over_limit';
+  const mark = under ? '✓' : over ? '×' : item.status === 'at_limit' ? '=' : '…';
+  const accent = under ? color.success : over ? color.error : color.neutral;
+  const background = under ? color.successBg : over ? color.errorBg : color.neutralBg;
+  const amount = under ? dollars(item.amount_below) + ' under' : over ? dollars(item.amount_over) + ' over'
+    : item.status === 'at_limit' ? 'At limit' : 'No estimate';
+  return <Pressable onPress={onPress} accessibilityRole="button"
+    accessibilityLabel={displayMonth(item) + ', ' + amount + (item.ongoing ? ' so far' : '')}
+    accessibilityState={{ expanded }} aria-expanded={expanded}
+    style={({ pressed }) => [tile.card, { backgroundColor: background, borderColor: expanded ? accent : color.border,
+      opacity: pressed ? 0.8 : 1 }]}>
+    <View style={tile.top}>
+      <Text style={[tile.period, { color: color.ink }]}>{displayMonth(item)}</Text>
+      <Text accessible={false} style={[tile.toggle, { color: accent }]}>{expanded ? '−' : '+'}</Text>
+    </View>
+    <View style={tile.reading}>
+      <Text accessible={false} style={[tile.mark, { color: accent, backgroundColor: color.surface }]}>{mark}</Text>
+      <Text style={[tile.amount, { color: accent }]}>{amount}</Text>
+    </View>
+    <Text style={{ fontSize: 12, color: color.mute }}>{item.ongoing ? 'So far' : 'Full month'}</Text>
+  </Pressable>;
+}
+
+function PeriodDetail({ item }: { item: BenefitsPeriod }) {
+  const { styles, color } = useTheme();
+  return <View style={[tile.detail, { borderColor: color.border, backgroundColor: color.tint }]}>
+    <Text style={styles.label}>{displayMonth(item)} · {item.month}</Text>
+    <View style={tile.metrics}>
+      {item.monthly_income !== null && <View style={tile.metric}><Text style={styles.mute}>Recorded estimate</Text>
+        <Text style={styles.label}>{dollars(item.monthly_income)}</Text></View>}
+      {item.monthly_limit !== null && <View style={tile.metric}><Text style={styles.mute}>Monthly limit</Text>
+        <Text style={styles.label}>{dollars(item.monthly_limit)}</Text></View>}
+      {item.ongoing && <View style={tile.metric}><Text style={styles.mute}>Through</Text><Text style={styles.label}>{item.as_of}</Text></View>}
+    </View>
+    {item.status === 'not_enough_info' && <Text style={styles.text}>
+      {pendingReasons[item.reason] || 'Not enough information to compare.'}
     </Text>}
+    <Text style={styles.mute}>Based on your ledger after recorded work costs and the business share of vehicle costs. {item.ongoing ? 'Not a forecast. ' : ''}Medicaid may count income differently.</Text>
     {item.source_url && item.effective_month && <Text accessibilityRole="link" style={styles.label}
-      onPress={() => void Linking.openURL(item.source_url!)}>Official source · Effective {item.effective_month}</Text>}
+      onPress={() => void Linking.openURL(item.source_url!)}>Official limit · Effective {item.effective_month}</Text>}
   </View>;
 }
+
+const tile = StyleSheet.create({
+  row: { flexDirection: 'row', gap: 9, alignItems: 'stretch' },
+  card: { flex: 1, flexBasis: 0, minWidth: 0, borderRadius: 17, borderWidth: 1, padding: 12, gap: 7 },
+  top: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 4 },
+  period: { fontSize: 14, fontWeight: '800', flexShrink: 1 },
+  toggle: { fontSize: 17, fontWeight: '700', lineHeight: 18 },
+  reading: { alignItems: 'flex-start', gap: 6 },
+  mark: { textAlign: 'center', width: 27, height: 27, lineHeight: 27, borderRadius: 14, overflow: 'hidden', fontSize: 19, fontWeight: '900' },
+  amount: { flexShrink: 1, fontSize: 18, lineHeight: 24, fontWeight: '900', fontVariant: ['tabular-nums'] },
+  detail: { gap: 9, borderWidth: 1, borderRadius: 13, padding: 12 },
+  metrics: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  metric: { flexGrow: 1, minWidth: 92 },
+});
 
 export function MedicaidCard({ asOf, householdId, refreshToken }: {
   asOf: string; householdId?: number; refreshToken?: object;
 }) {
+  const { styles } = useTheme();
+  const [expanded, setExpanded] = useState<string>();
   const [edit, setEdit] = useState(false);
   const [month, setMonth] = useState(asOf.slice(0, 7));
   const [size, setSize] = useState('');
@@ -116,17 +167,22 @@ export function MedicaidCard({ asOf, householdId, refreshToken }: {
       setMessage(error instanceof Error ? error.message : 'Could not check the limit.');
     } finally { setBusy(false); }
   };
+  const detail = automatic.find((item) => item.month === expanded);
   return <Panel>
-    <Heading>Medicaid income check</Heading>
-    <Text style={styles.mute}>Adult Medicaid / expansion only. This compares income with a published limit. It does not determine eligibility.</Text>
-    {saved && <Text style={styles.label}>{states.find(([code]) => code === saved.state)?.[1]} · Household size {saved.size}</Text>}
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+      <Heading>Medicaid income check</Heading>
+      {saved && <Text style={styles.mute}>{states.find(([code]) => code === saved.state)?.[1]} · {saved.size} in household</Text>}
+    </View>
     {loadingEstimate && <Text style={styles.mute} accessibilityLiveRegion="polite">Checking recorded income…</Text>}
     {automaticFailed && <Text accessibilityRole="alert" style={styles.mute}>Could not load the automatic comparison. Refresh the ledger or use a manual estimate.</Text>}
     {!!automatic.length && <>
-      {automatic.map((item) => <PeriodCheck key={item.month} item={item} />)}
-      <Text style={styles.mute}>Estimates use income recorded in the ledger, less recorded work expenses and the calculated business share of vehicle costs. Use gross pay before withholding and record all applicable household income. Your agency may count income differently. This month is a running total, not a forecast.</Text>
+      <View style={tile.row}>{automatic.map((item) => <PeriodTile key={item.month} item={item}
+        expanded={expanded === item.month}
+        onPress={() => setExpanded((old) => old === item.month ? undefined : item.month)} />)}</View>
+      {detail && <PeriodDetail item={detail} />}
     </>}
-    {!saved && !edit && <Text style={styles.text}>Set your state and Medicaid household size once to see estimates when you sign in.</Text>}
+    <Text style={styles.mute}>Income estimate only. Not an eligibility decision.</Text>
+    {!saved && !edit && <Text style={styles.text}>Set your state and household size to see estimates.</Text>}
     {!edit && saved && verifiedStates && !verifiedStates.includes(saved.state) && <Text accessibilityRole="link"
       style={styles.label} onPress={() => void Linking.openURL(stateAgencyDirectory)}>Find your state Medicaid agency</Text>}
     {edit && unsupported && <>
@@ -154,7 +210,7 @@ export function MedicaidCard({ asOf, householdId, refreshToken }: {
         <View style={styles.row}>{matches.map(([code, name]) => <Button key={code} text={name} variant="line"
           onPress={() => {setState(code); setChoosing(false); setResult(undefined); setMessage('');}} />)}</View>
       </>}
-      <Text style={styles.mute}>Save your state and Medicaid household size for the automatic check. If the ledger is incomplete or your agency counts income differently, you can also enter a manual estimate below.</Text>
+      <Text style={styles.mute}>Use gross pay before withholding. Manual estimates are optional.</Text>
       <View style={styles.row}>
         {state && !unsupported && <Field label="Month (YYYY-MM)" value={month} change={(v) => {setMonth(v); setResult(undefined);}} maxLength={7} />}
         <Field label="Medicaid household size" value={size} change={(v) => {setSize(v); setResult(undefined);}} keyboardType="number-pad" maxLength={3} />
@@ -174,7 +230,7 @@ export function MedicaidCard({ asOf, householdId, refreshToken }: {
       </View>
       {message && <Text accessibilityRole="alert" style={styles.text}>{message}</Text>}
       <Button text="Hide setup and manual estimate" variant="line" disabled={busy} onPress={() => {setEdit(false); setChoosing(false);}} />
-    </> : <Button text={saved ? 'Settings or manual estimate' : 'Set up income check'}
+    </> : <Button text={saved ? 'Settings & manual estimate' : 'Set up income check'}
       variant="line" onPress={() => setEdit(true)} />}
   </Panel>;
 }

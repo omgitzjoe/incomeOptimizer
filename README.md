@@ -182,3 +182,5 @@ The original proposal is historical. This is a fresh PostgreSQL schema, not an a
 After saving state and household size, Overview compares the previous full calendar month and the current calendar month to date using recorded household income, net of recorded work costs and the calculated business share of actual vehicle costs. Missing income records, missing vehicle mileage, ambiguous business losses, or unverified schedules do not produce an under-limit result. The report's custom mileage rate and dates do not change the automatic comparisons. A separate manual comparison remains available and is never saved. These are ledger estimates, not eligibility or income forecasts.
 
 If enabled for the protected owner preview, the document test accepts only a built-in fictional PDF, not arbitrary uploads. Add the sample, download it, delete it, then refresh to confirm it is gone. Leave real document uploads off pending a separate review.
+
+Overview keeps both Medicaid periods side by side. Select a tile to see the estimate, limit, cutoff and source. A light/dark control at the bottom remembers this browser’s preference without storing ledger or account data there.

@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { Linking, Platform, Text, View } from 'react-native';
 import { deleteDocument, fetchDocument, listDocuments, addSampleDocument } from './api';
 import type { VerificationDocument } from './api';
-import { Button, Heading, Panel, styles } from './ui';
+import { Button, Heading, Panel, useTheme } from './ui';
 import { stateAgencyDirectory } from './Benefits';
 
 export function VerificationDocuments({ enabled }: { enabled: boolean }) {
+  const { styles } = useTheme();
   const [resources, setResources] = useState(false);
   return <Panel>
     <Heading>Document vault</Heading>
@@ -31,6 +32,7 @@ export function VerificationDocuments({ enabled }: { enabled: boolean }) {
 }
 
 function DocumentFiles() {
+  const { styles } = useTheme();
   const [files, setFiles] = useState<VerificationDocument[]>([]);
   const [limit, setLimit] = useState(0);
   const [next, setNext] = useState<number | null>(null);
