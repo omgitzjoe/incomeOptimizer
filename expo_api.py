@@ -20,7 +20,7 @@ from web_app import (
 )
 
 from monthly_details import get_month
-from medicaid_limits import compare_monthly_income
+from medicaid_limits import STATE_CODES, compare_monthly_income, supported_states
 
 PREVIEW_NOTICE = "owner-preview-2026-12-v1"
 
@@ -197,21 +197,29 @@ def create_api(*, owner_preview=False):
 
     @app.route("/api/v1/benefits/household", methods=["GET", "POST"])
     def benefits_household():
+        verified_states = supported_states()
         if not consent_enabled:
-            return jsonify(enabled=False, household_size=None)
+            return jsonify(enabled=False, household_size=None, state=None, verified_states=verified_states)
         with ledger() as conn:
             if request.method == "POST":
-                raw = body().get("household_size", "").strip()
+                values = body()
+                raw = values.get("household_size", "").strip()
+                state = values.get("state")
                 if not re.fullmatch(r"[0-9]{1,3}", raw) or not int(raw):
                     raise InputError("Enter a household size between 1 and 999.")
+                if state is not None and state not in STATE_CODES:
+                    raise InputError("Choose your state from the list.")
                 conn.execute("""
-                    INSERT INTO income_optimizer.benefits_household_setup (user_id, household_size) VALUES (%s, %s)
-                    ON CONFLICT (user_id) DO UPDATE SET household_size = EXCLUDED.household_size
-                """, (g.user_id, int(raw)))
+                    INSERT INTO income_optimizer.benefits_household_setup AS profile (user_id, household_size, state)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (user_id) DO UPDATE
+                    SET household_size = EXCLUDED.household_size, state = coalesce(EXCLUDED.state, profile.state)
+                """, (g.user_id, int(raw), state))
             row = conn.execute("""
-                SELECT household_size FROM income_optimizer.benefits_household_setup WHERE user_id = %s
+                SELECT household_size, state FROM income_optimizer.benefits_household_setup WHERE user_id = %s
             """, (g.user_id,)).fetchone()
-            return jsonify(enabled=True, household_size=row["household_size"] if row else None)
+            return jsonify(enabled=True, household_size=row["household_size"] if row else None,
+                           state=row["state"] if row else None, verified_states=verified_states)
 
     @app.post("/api/v1/benefits/medicaid")
     def medicaid_comparison():
