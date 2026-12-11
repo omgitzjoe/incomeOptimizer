@@ -383,6 +383,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
   const [expenseTag, setExpenseTag] = useState('');
   const [work, setWork] = useState('');
   const [total, setTotal] = useState('');
+  const [vehicle, setVehicle] = useState('');
   const [householdName, setHouseholdName] = useState('');
   const [personName, setPersonName] = useState('');
   const [renaming, setRenaming] = useState<{ id: number; name: string }>();
@@ -411,7 +412,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
     (actualExpenses == null || Number(mileageExpenses) > Number(actualExpenses));
   const sameEstimate = bothAvailable && Number(actualExpenses) === Number(mileageExpenses);
   const person = people.find((row) => row.person_id === personId) || people[0];
-  const clear = () => { setAmount(''); setNote(''); setExpenseTag(''); setWork(''); setTotal(''); };
+  const clear = () => { setAmount(''); setNote(''); setExpenseTag(''); setWork(''); setTotal(''); setVehicle(''); };
   const tell = (text: string, error = false, toTop = true) => {
     setMessage({ text, error });
     if (toTop) scroll.current?.scrollTo({ y: 0, animated: true });
@@ -458,7 +459,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
     if (!household || !person) return;
     const basic = { person: String(person.person_id), date };
     await add(household.id, kind, kind === 'mileage'
-      ? { ...basic, work_miles: work, total_miles: total }
+      ? { ...basic, work_miles: work, total_miles: total, vehicle }
       : { ...basic, category, note, amount, ...(kind === 'expense' ? { tag: expenseTag } : {}) });
     clear();
     await committed(date < applied.start || date > applied.end
@@ -524,10 +525,10 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
 
   const ledger: LedgerRow[] = filterKind === 'mileage'
     ? (data?.mileage || []).map((row) => ({
-      id: row.person_id + '/' + row.week_ending,
+      id: JSON.stringify([row.person_id, row.week_ending, row.vehicle || '']),
       main: milesText(row.work_miles, row.total_miles, row.business_use_pct) + ' · Work / total miles',
-      sub: row.person + ' · Week ending ' + row.week_ending,
-      remove: { person: String(row.person_id), date: row.week_ending },
+      sub: row.person + ' · Week ending ' + row.week_ending + ' · ' + (row.vehicle || 'Unassigned vehicle'),
+      remove: { person: String(row.person_id), date: row.week_ending, vehicle: row.vehicle || '' },
     }))
     : ((filterKind === 'income' ? data?.income : data?.expenses) || []).map((row) => ({
       id: String(row.id), main: entryLabel(row) + ' · ' + dollars(row.amount),
@@ -740,6 +741,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
             <Field label={kind === 'mileage' ? 'Week ending' : 'Date'} value={date} change={setDate}
               placeholder="YYYY-MM-DD" maxLength={10} />
             {kind === 'mileage' ? <>
+              <Field label="Vehicle (optional)" value={vehicle} change={setVehicle} placeholder="e.g. Corolla" />
               <View style={styles.row}>
               <Field label="Work miles" value={work} change={setWork} keyboardType="decimal-pad" maxLength={15} />
               <Field label="Total miles" value={total} change={setTotal} keyboardType="decimal-pad" maxLength={15} />

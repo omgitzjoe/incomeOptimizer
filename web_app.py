@@ -112,10 +112,10 @@ def dashboard_data(conn, chosen, start, end, method, rate):
     applied_rate = rate if method == "mileage" else None
     rows = report_rows(conn, household, start, end, applied_rate)
     mileage = conn.execute("""
-        SELECT p.id AS person_id, p.name AS person, m.week_ending, m.work_miles, m.total_miles
+        SELECT p.id AS person_id, p.name AS person, m.week_ending, m.vehicle, m.work_miles, m.total_miles
         FROM income_optimizer.mileage_weeks AS m
         JOIN income_optimizer.people AS p ON p.id = m.person_id
-        WHERE p.household_id = %s AND NOT p.archived ORDER BY m.week_ending DESC, p.id LIMIT 25
+        WHERE p.household_id = %s AND NOT p.archived ORDER BY m.week_ending DESC, p.id, m.vehicle LIMIT 25
     """, (household,)).fetchall()
     for row in mileage:
         row["business_use_pct"] = business_use(row["work_miles"], row["total_miles"])
@@ -167,13 +167,27 @@ def expense_tag(form):
     return label(tag, "an expense tag") if tag else None
 
 
+def mileage_vehicle(form, field="vehicle"):
+    value = form.get(field, "").strip()
+    return label(value, "a vehicle label") if value else ""
+
+
+def scope_mileage_change(conn, person, ending, vehicle):
+    if vehicle:
+        # Matches the row selected by UPDATE/DELETE, not a broad permission switch.
+        conn.execute("""
+            SELECT set_config('income.mileage_record',
+                jsonb_build_array(%s::bigint, %s::date, %s::text)::text, true)
+        """, (person, ending, vehicle))
+
+
 def add_record(conn, form, household, kind):
     person = person_in_household(conn, form, household)
     if kind == "mileage":
         conn.execute("""
-            INSERT INTO income_optimizer.mileage_weeks (person_id, week_ending, work_miles, total_miles)
-            VALUES (%s, %s, %s, %s)
-        """, (person, *mileage_fields(form)))
+            INSERT INTO income_optimizer.mileage_weeks (person_id, week_ending, work_miles, total_miles, vehicle)
+            VALUES (%s, %s, %s, %s, %s)
+        """, (person, *mileage_fields(form), mileage_vehicle(form)))
         return
     if kind == "expense":
         tag = expense_tag(form)
@@ -192,13 +206,15 @@ def add_record(conn, form, household, kind):
 
 def update_record(conn, form, household, kind):
     if kind == "mileage":
-        original = (key(form.get("person", "")), day(form.get("original_date", "")))
+        original = (key(form.get("person", "")), day(form.get("original_date", "")),
+                    mileage_vehicle(form, "original_vehicle"))
+        scope_mileage_change(conn, *original)
         result = conn.execute("""
             UPDATE income_optimizer.mileage_weeks AS e
-            SET week_ending=%s, work_miles=%s, total_miles=%s
+            SET week_ending=%s, work_miles=%s, total_miles=%s, vehicle=%s
             FROM income_optimizer.people AS p
-            WHERE p.id=e.person_id AND p.household_id=%s AND NOT p.archived AND e.person_id=%s AND e.week_ending=%s
-        """, (*mileage_fields(form), household, *original))
+            WHERE p.id=e.person_id AND p.household_id=%s AND NOT p.archived AND e.person_id=%s AND e.week_ending=%s AND e.vehicle=%s
+        """, (*mileage_fields(form), mileage_vehicle(form), household, *original))
     elif kind == "expense":
         tag = expense_tag(form)
         fields = entry_fields(form, EXPENSES, tagged=bool(tag))
@@ -226,10 +242,12 @@ def remove_record(conn, form, household, kind):
     if form.get("confirm") != "yes":
         raise InputError("Confirm the removal before deleting a record.")
     if kind == "mileage":
+        identity = (key(form.get("person", "")), day(form.get("date", "")), mileage_vehicle(form))
+        scope_mileage_change(conn, *identity)
         result = conn.execute("""
             DELETE FROM income_optimizer.mileage_weeks AS e USING income_optimizer.people AS p
-            WHERE p.id=e.person_id AND p.household_id=%s AND NOT p.archived AND e.person_id=%s AND e.week_ending=%s
-        """, (household, key(form.get("person", "")), day(form.get("date", ""))))
+            WHERE p.id=e.person_id AND p.household_id=%s AND NOT p.archived AND e.person_id=%s AND e.week_ending=%s AND e.vehicle=%s
+        """, (household, *identity))
     else:
         table = ENTRY_TABLES[kind][0]
         result = conn.execute(sql.SQL("""
@@ -328,7 +346,7 @@ def create_app():
         except InputError as exc:
             flash(str(exc), "error")
         except psycopg.errors.UniqueViolation:
-            flash("A mileage record already exists for that person and week-ending date.", "error")
+            flash("A mileage record already exists for that person, vehicle, and week-ending date.", "error")
         return redirect(url_for("dashboard", household=household, focus=target, _anchor=target, **retained), code=303)
 
     @app.errorhandler(psycopg.Error)

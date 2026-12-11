@@ -143,7 +143,7 @@ def create_api(*, owner_preview=False):
 
     @app.errorhandler(psycopg.errors.UniqueViolation)
     def duplicate(_error):
-        return jsonify(error="That person already has mileage for this week-ending date."), 409
+        return jsonify(error="That person already has mileage for this vehicle and week-ending date."), 409
 
     @app.errorhandler(psycopg.Error)
     def unavailable(_error):

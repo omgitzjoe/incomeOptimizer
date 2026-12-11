@@ -15,6 +15,7 @@
     {% if kind == 'mileage' %}
       <input type="hidden" name="person" value="{{ entry.person_id }}">
       <input type="hidden" name="date" value="{{ entry.week_ending }}">
+      <input type="hidden" name="vehicle" value="{{ entry.vehicle }}">
     {% else %}
       <input type="hidden" name="entry" value="{{ entry.id }}">
     {% endif %}
@@ -147,6 +148,7 @@
         <label>Amount ($)<input type="number" step=".01" name="amount" required></label>
         <label>{{ 'Source' if kind == 'income' else 'Description' }}<input name="note" maxlength="120" required></label>
         {% else %}
+        <label>Vehicle (optional)<input name="vehicle" maxlength="120"></label>
         <label>Work miles<input type="number" step=".01" min="0" name="work_miles" required></label>
         <label>Total miles<input type="number" step=".01" min="0" name="total_miles" required></label>
         {% endif %}
@@ -168,7 +170,7 @@
       <li><div>
         {% if kind == 'mileage' %}
         <strong>{{ entry.work_miles }} work / {{ entry.total_miles }} total miles{% if entry.business_use_pct is not none %} ({{ entry.business_use_pct }}% business){% endif %}</strong>
-        <span>{{ entry.person }} · Week ending {{ entry.week_ending }}</span>
+        <span>{{ entry.person }} · Week ending {{ entry.week_ending }} · {{ entry.vehicle or "Unassigned vehicle" }}</span>
         {% else %}
         <strong>{% if entry.tag %}{{ entry.tag }} · {% endif %}{% if entry.note %}{{ entry.note }} · {% endif %}{{ entry.amount|money }}</strong>
         <span>{{ entry.person }} · {{ choices[entry.kind] }} · {{ entry.entry_date }}</span>

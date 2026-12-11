@@ -12,13 +12,13 @@ const category: Record<string, string> = {
 };
 
 const choices = { income: ['paycheck', 'gig', 'other'], expense: ['vehicle', 'work'] };
-type Draft = { date: string; amount: string; category: string; note: string; tag: string; work: string; total: string };
-const rowKey = (row: MonthlyRecord) => 'week_ending' in row ? row.person_id + ':' + row.week_ending : String(row.id);
+type Draft = { date: string; amount: string; category: string; note: string; tag: string; work: string; total: string; vehicle: string };
+const rowKey = (row: MonthlyRecord) => 'week_ending' in row ? JSON.stringify([row.person_id, row.week_ending, row.vehicle || '']) : String(row.id);
 
 function initialDraft(row: MonthlyRecord): Draft {
   return 'week_ending' in row
-    ? { date: row.week_ending, amount: '', category: '', note: '', tag: '', work: row.work_miles, total: row.total_miles }
-    : { date: row.entry_date, amount: row.amount, category: row.kind, note: row.note, tag: row.tag ?? '', work: '', total: '' };
+    ? { date: row.week_ending, amount: '', category: '', note: '', tag: '', work: row.work_miles, total: row.total_miles, vehicle: row.vehicle || '' }
+    : { date: row.entry_date, amount: row.amount, category: row.kind, note: row.note, tag: row.tag ?? '', work: '', total: '', vehicle: '' };
 }
 
 function AmountBars({ amounts }: { amounts: Totals }) {
@@ -95,9 +95,9 @@ export function MonthSummary({ title, month, totals, household, period, revision
     if (locked || mutating) return;
     const identity: Record<string, string> = 'week_ending' in row ? { person: String(row.person_id) } : { entry: String(row.id) };
     const fields: Record<string, string> = action === 'remove'
-      ? { ...identity, ...('week_ending' in row ? { date: row.week_ending } : {}) }
+      ? { ...identity, ...('week_ending' in row ? { date: row.week_ending, vehicle: row.vehicle || '' } : {}) }
       : 'week_ending' in row && draft
-        ? { ...identity, original_date: row.week_ending, date: draft.date, work_miles: draft.work, total_miles: draft.total }
+        ? { ...identity, original_date: row.week_ending, original_vehicle: row.vehicle || '', vehicle: draft.vehicle, date: draft.date, work_miles: draft.work, total_miles: draft.total }
         : draft ? { ...identity, date: draft.date, category: draft.category, amount: draft.amount, note: draft.note, ...(kind === 'expense' ? { tag: draft.tag } : {}) } : identity;
     setMutating(true);
     setNotice(undefined);
@@ -129,7 +129,7 @@ export function MonthSummary({ title, month, totals, household, period, revision
         return <View style={card.record} key={key}>
           {'week_ending' in row ? <>
             <Text style={styles.label}>{row.work_miles} / {row.total_miles} mi{row.business_use_pct == null ? '' : ' · ' + Number(row.business_use_pct) + '% business'}</Text>
-            <Text style={styles.mute}>Week ending {row.week_ending} · {row.person}</Text>
+            <Text style={styles.mute}>Week ending {row.week_ending} · {row.person} · {row.vehicle || 'Unassigned vehicle'}</Text>
           </> : <>
             <Text style={styles.label}>{entryLabel(row)} · {dollars(row.amount)}</Text>
             <Text style={styles.mute}>{row.entry_date} · {row.person} · {category[row.kind] || row.kind}</Text>
@@ -138,6 +138,7 @@ export function MonthSummary({ title, month, totals, household, period, revision
             <Field label={kind === 'mileage' ? 'Edit week ending' : 'Edit date'} value={draft.date}
               change={(value) => change('date', value)} placeholder="YYYY-MM-DD" maxLength={10} />
             {kind === 'mileage' ? <View style={styles.row}>
+              <Field label="Edit vehicle (optional)" value={draft.vehicle} change={(value) => change('vehicle', value)} />
               <Field label="Edit work miles" value={draft.work} change={(value) => change('work', value)} keyboardType="decimal-pad" />
               <Field label="Edit total miles" value={draft.total} change={(value) => change('total', value)} keyboardType="decimal-pad" />
             </View> : <>
