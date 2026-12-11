@@ -8,6 +8,34 @@ from expo_api import create_api
 
 @unittest.skipUnless(os.getenv("PGDATABASE", "").endswith("_expo_test"), "requires disposable *_expo_test database")
 class ExpoAPI(unittest.TestCase):
+    def test_expense_tags_are_reusable_and_keep_the_original_notes(self):
+        client = create_api().test_client()
+        root = "/api/v1/households/1"
+        tags = root + "/expense-tags"
+        post = lambda category, name: client.post(tags, json={"category": category, "name": name})
+        self.assertEqual(post("paycheck", "Wrong kind").status_code, 400)
+        self.assertEqual(post("vehicle", " ").status_code, 400)
+        self.assertEqual(post("vehicle", "  Fixture gas  ").status_code, 201)
+        self.assertEqual(post("vehicle", "FIXTURE GAS").json, {"name": "Fixture gas"})
+        self.assertEqual(post("work", "Fixture rent").status_code, 201)
+        self.assertNotIn("Fixture gas", client.get(tags + "?category=work").json["sources"])
+        self.assertIn("Fixture gas", client.get(tags + "?category=vehicle").json["sources"])
+        record = dict(person="1", date="2026-01-18", category="vehicle", amount="12.50", tag="Fixture gas")
+        expenses = root + "/records/expense"
+        self.assertEqual(client.post(expenses, json=record).status_code, 201)
+        self.assertEqual(client.post(expenses, json=record | {"tag": ""}).status_code, 400)
+        history = root + "/history/2026-01?kind=expense&end=2026-01-31"
+        found = next(row for row in client.get(history).json["records"] if row["tag"] == "Fixture gas")
+        self.assertEqual(found["note"], "")
+        edited = {**record, "entry": str(found["id"]), "tag": "Fixture repair", "note": "Receipt note"}
+        self.assertEqual(client.post(expenses + "/update", json=edited).status_code, 200)
+        row = next(row for row in client.get(history).json["records"] if row["id"] == found["id"])
+        self.assertEqual((row["tag"], row["note"], row["amount"]), ("Fixture repair", "Receipt note", "12.50"))
+        self.assertEqual(client.post(expenses + "/update", json=edited | {"tag": ""}).status_code, 200)
+        row = next(row for row in client.get(history).json["records"] if row["id"] == found["id"])
+        self.assertIsNone(row["tag"])
+        self.assertEqual(row["note"], "Receipt note")
+
     def test_saved_income_sources_are_reusable_and_category_scoped(self):
         client = create_api().test_client()
         root = "/api/v1/households/1"
@@ -26,6 +54,39 @@ class ExpoAPI(unittest.TestCase):
         row = dict(person="1", date="2026-01-19", amount="2", category="other", note="A one-time gift")
         self.assertEqual(client.post(root + "/records/income", json=row).status_code, 201)
         self.assertNotIn(row["note"], reopened.get(path + "?category=other").json["sources"])
+
+    def test_history_months_require_records_and_keep_zero_totals(self):
+        from datetime import date
+        from unittest.mock import patch
+        from ledger_report import time_summary
+
+        client = create_api().test_client()
+        household = client.post("/api/v1/households", json={"name": "History fixture"}).json["id"]
+        root = f"/api/v1/households/{household}"
+        person = client.post(root + "/people", json={"name": "Active record keeper"}).json["id"]
+        base = {"person": str(person)}
+        for kind, body in (
+            ("income", {"date": "2026-01-04", "category": "paycheck", "amount": "10.00", "note": "Credit"}),
+            ("income", {"date": "2026-01-05", "category": "paycheck", "amount": "-10.00", "note": "Correction"}),
+            ("expense", {"date": "2026-02-05", "category": "work", "amount": "4.00", "note": "Materials"}),
+            ("mileage", {"date": "2026-03-05", "work_miles": "0", "total_miles": "0"}),
+            ("income", {"date": "2026-04-27", "category": "paycheck", "amount": "10.00", "note": "After cutoff"}),
+        ):
+            result = client.post(root + "/records/" + kind, json=base | body)
+            self.assertEqual(result.status_code, 201, result.json)
+
+        def summary(conn, household_id, end, rate):
+            return time_summary(conn, household_id, end, rate, today=date(2026, 4, 15))
+
+        dashboard = f"/api/v1/dashboard?household={household}&start=2026-01-01&end=2026-04-15"
+        with patch("web_app.time_summary", side_effect=summary):
+            report = client.get(dashboard).json
+            self.assertEqual(report["history_months"], ["2026-01", "2026-02", "2026-03"])
+            january = next(row for row in report["monthly"] if row["month"] == "2026-01")
+            self.assertEqual(january["gross"], "0.00")
+            self.assertEqual(report["ongoing_month"], "2026-04")
+            self.assertEqual(client.post(root + f"/people/{person}/archive", json={"confirm": "yes"}).status_code, 200)
+            self.assertEqual(client.get(dashboard).json["history_months"], [])
 
     def test_household_members_can_be_archived_and_restored_without_deleting_records(self):
         from datetime import date, timedelta

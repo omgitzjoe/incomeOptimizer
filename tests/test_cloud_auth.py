@@ -124,13 +124,31 @@ class HouseholdIsolation(unittest.TestCase):
             self.assertEqual(call(source_path + "?category=paycheck", "alice").json["sources"], [source["name"]])
             self.assertEqual(call(source_path + "?category=paycheck", "bob").status_code, 400)
 
-            archive = f"/households/{aid}/people/{pid}/archive"
+            self.assertEqual(alice["self_person_id"], pid)
+            primary = f"/households/{aid}/people/{pid}"
+            self.assertEqual(call(primary + "/archive", "alice", {"confirm":"yes"}).status_code, 400)
+            self.assertEqual(call(primary + "/rename", "bob", {"name":"Not allowed"}).status_code, 400)
+            self.assertEqual(call(primary + "/rename", "alice", {"name":"Alice name"}).status_code, 200)
+            self.assertEqual(dashboard("alice").json["income"][0]["person"], "Alice name")
+            member = call(f"/households/{aid}/people", "alice", {"name":"Test member"}).json["id"]
+            member_path = f"/households/{aid}/people/{member}"
+            self.assertEqual(call(member_path + "/rename", "alice", {"name":"Renamed member"}).status_code, 200)
+            self.assertEqual(call(f"/households/{aid}/records/income", "alice",
+                                  income | {"person":str(member), "note":"Member record"}).status_code, 201)
+            archive = member_path + "/archive"
             self.assertEqual(call(archive, "bob", {"confirm":"yes"}).status_code, 400)
             self.assertEqual(call(archive, "alice", {"confirm":"yes"}).status_code, 200)
-            self.assertEqual(dashboard("alice").json["income"], [])
-            self.assertEqual(dashboard("alice").json["archived_people"][0]["id"], pid)
-            self.assertEqual(call(f"/households/{aid}/people/{pid}/restore", "alice", {}).status_code, 200)
-            self.assertEqual(dashboard("alice").json["income"][0]["id"], entry)
+            self.assertEqual([i["id"] for i in dashboard("alice").json["income"]], [entry])
+            self.assertEqual(dashboard("alice").json["archived_people"], [{"id":member,"name":"Renamed member"}])
+            self.assertEqual(call(member_path + "/restore", "alice", {}).status_code, 200)
+            self.assertTrue(any(i["note"] == "Member record" for i in dashboard("alice").json["income"]))
+
+            tags_path = f"/households/{aid}/expense-tags"
+            tag = {"category": "vehicle", "name": "Private expense tag fixture"}
+            self.assertEqual(call(tags_path, "alice", tag).status_code, 201)
+            self.assertEqual(call(tags_path + "?category=vehicle", "alice").json["sources"], [tag["name"]])
+            self.assertEqual(call(tags_path + "?category=vehicle", "bob").status_code, 400)
+            self.assertEqual(call(tags_path, "bob", tag).status_code, 400)
 
             # Even a household membership row grants no authority to change a private entry.
             with closing(connect()) as admin, admin.transaction():
@@ -140,11 +158,13 @@ class HouseholdIsolation(unittest.TestCase):
                 self.assertEqual(call(source_path + "?category=paycheck", "bob").status_code, 400)
                 self.assertEqual(call(source_path, "bob", source).status_code, 400)
                 self.assertEqual(call(archive, "bob", {"confirm":"yes"}).status_code, 400)
+                self.assertEqual(call(primary + "/rename", "bob", {"name":"Still not allowed"}).status_code, 400)
+                self.assertEqual(call(f"/households/{aid}/people", "bob", {"name":"Unexpected"}).status_code, 400)
                 with closing(connect()) as non_owner, non_owner.transaction():
                     non_owner.execute("SET LOCAL ROLE income_cloud")
                     non_owner.execute("SELECT set_config('income.user_id', %s, true)", (str(USERS["bob"]),))
                     self.assertEqual(non_owner.execute(
-                        "UPDATE income_optimizer.people SET archived=true WHERE id=%s", (pid,)
+                        "UPDATE income_optimizer.people SET archived=true, name='Never saved' WHERE id=%s", (pid,)
                     ).rowcount, 0)
             finally:
                 with closing(connect()) as admin, admin.transaction():

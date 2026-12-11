@@ -25,7 +25,7 @@ This is the shared TypeScript interface in `frontend/`. It uses the same Flask/P
    python expo_api.py
    ```
 
-   In Bash, use `export PGDATABASE=income_optimizer_demo INCOME_EXPO_DEMO=1`. Open **http://127.0.0.1:5051**. The 2026 demo report is selected initially, and a rate of `0.50` demonstrates the optional mileage comparison.
+   In Bash, use `export PGDATABASE=income_optimizer_demo INCOME_EXPO_DEMO=1`. Open **http://127.0.0.1:5051**. The 2026 demo report is selected initially, and the mileage comparison defaults to `0.76`.
 
 ### Account sign-in
 
@@ -54,7 +54,7 @@ Open the local Expo Go development URL on the connected phone. In Bash, set the 
 
 Use a dedicated Supabase project with MFA on its owner account. The app has ordinary user sessions and no app-wide administrator role.
 
-1. On an empty project, apply `db/schema.sql` as the database owner. Create a dedicated `income_cloud` login with a unique generated password, no privileged role memberships and no ownership of application objects. Then apply `db/cloud_auth.sql`, `db/ledger_record_updates.sql`, `db/entry_reminders.sql`, `db/sunday_reminder_check.sql`, `db/household_person_archive.sql`, and `db/income_sources.sql` in that order as the database owner. Skip the demo seed. Keep `income_optimizer` out of Supabase's exposed Data API schemas.
+1. On an empty project, apply `db/schema.sql` as the database owner. Create a dedicated `income_cloud` login with a unique generated password, no privileged role memberships and no ownership of application objects. Then apply `db/cloud_auth.sql`, `db/ledger_record_updates.sql`, `db/entry_reminders.sql`, `db/sunday_reminder_check.sql`, `db/household_person_archive.sql`, `db/profile_member_names.sql`, `db/income_sources.sql`, and `db/expense_tags.sql` in that order as the database owner. Skip the demo seed. Keep `income_optimizer` out of Supabase's exposed Data API schemas.
 2. Enable email confirmation, configure production SMTP, and put `{{ .Token }}` in both the **Confirm sign up** and **Magic link or OTP** templates so first-time and returning users receive a code. Set the email OTP lifetime to 600 seconds and configure Auth rate limits. Match the project’s Email OTP length with `EXPO_PUBLIC_SUPABASE_EMAIL_CODE_LENGTH` at build time (default: 6; for the UrbanHustler project use 8). Disable anonymous Auth. The app verifies sessions against Supabase Auth and creates the user's private household on first sign-in. Household invites are reserved for a later release.
 3. Set the API environment below. Supply the database connection string from your host's secret store, and use the Supabase database CA and a hostname that matches the certificate. Enable SSL enforcement for PostgreSQL in Supabase. The API requires certificate-verified TLS and checks that it is using the restricted role with row-level security active.
 
@@ -119,7 +119,7 @@ Use Paycheck (W-2), Self-employment (including gig work), or Other income. In th
 
 Gross Income is the sum of the three categories. Business Expenses include nonvehicle business costs and **one** vehicle calculation: actual vehicle costs times the business-use percentage, or work miles times a rate you enter (up to four decimals). Net Income subtracts Business Expenses once. Net self-employment starts from self-employment income instead of total household income. When recorded vehicle costs cannot be allocated because mileage is missing or total miles are zero, net is unavailable. The app does not resolve which expenses qualify as deductions.
 
-Monthly reports use the end date (or today, whichever is sooner). Overview shows the previous completed month, the prior three completed months’ average, and the year-to-date monthly average. Year to date includes the month in progress. View History lists the monthly totals and marks the current month as ongoing. The monthly averages are calculated from each month’s results. Each month calculates its own business-use share. In the Expo Overview, actual and mileage-based estimates appear side by side with the larger available estimate first. The comparison defaults to $0.76 per business mile (the IRS business rate for July–December 2026) and can be adjusted separately from the ledger totals. Overview and history totals continue to use recorded expenses. These are ledger averages, not an eligibility calculation.
+Monthly reports use the end date (or today, whichever is sooner). Overview shows the previous completed month, the prior three completed months’ average, and the year-to-date monthly average. Year to date includes the month in progress. View History lists only months with recorded activity and marks the current month as ongoing when it has records. Explicit zero or offsetting entries still appear; this does not change monthly averages. The monthly averages are calculated from each month’s results. Each month calculates its own business-use share. In the Expo Overview, actual and mileage-based estimates appear side by side with the larger available estimate first. The comparison defaults to $0.76 per business mile (the IRS business rate for July–December 2026) and can be adjusted separately from the ledger totals. Overview and history totals continue to use recorded expenses. These are ledger averages, not an eligibility calculation.
 
 For an existing database created before this feature, apply `db/gig_payment_breakdown.sql` once as its owner, after backing it up and before running the updated app. Do not run that upgrade on a fresh database initialized from the updated `db/schema.sql`.
 
@@ -129,7 +129,7 @@ Use PostgreSQL 17 and Python 3.10 or newer. On a local installation, run these a
 
 ```sh
 createdb income_optimizer_demo
-psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/schema.sql -f db/entry_reminders.sql -f db/sunday_reminder_check.sql -f db/household_person_archive.sql -f db/income_sources.sql
+psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/schema.sql -f db/entry_reminders.sql -f db/sunday_reminder_check.sql -f db/household_person_archive.sql -f db/profile_member_names.sql -f db/income_sources.sql -f db/expense_tags.sql
 psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/demo.sql
 python -m pip install -r requirements.txt
 ```
@@ -159,7 +159,7 @@ psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f tests/demo_checks.sql
 
 ## What's in the database
 
-- A **household** groups **people** so a report can combine their records. Removing a person in the Expo app excludes their records from totals, history, and reminders until restored. This does not link or unlink separate logins.
+- A **household** groups **people** so a report can combine their records. Removing a person in the Expo app excludes their records from totals, history, and reminders until restored. You can also rename yourself and other members without changing sign-in, as well as set your state and household size for automatic Medicaid estimates. Removing a ledger member does not unlink separate logins.
 - **Income entries** store paychecks, gig income, and other income in one table. **Expense entries** store vehicle and other work costs in another. Amounts are exact decimals in USD; negative entries represent corrections or refunds.
 - **Mileage weeks** store one work-mile and total-mile summary per person per week-ending date. The database rejects duplicates and impossible totals.
 - **Household report** totals each source before combining them. It avoids counting one paycheck multiple times just because the person has multiple expenses, and it can report past years without changing the SQL.
@@ -181,7 +181,7 @@ the current deadline satisfies it. A source or description match is optional
 and exact (case-insensitive). Each reminder shows the latest missed deadline;
 skip a deadline without deleting the schedule. Reminders are private. Apply `db/sunday_reminder_check.sql` after the reminders
 migration to enable the weekly count. On the hosted owner preview, apply
-`db/schedule_sunday_reminder_check.sql` separately. Apply `db/household_person_archive.sql` after `db/sunday_reminder_check.sql` before running the updated app. In **Overview → Household settings**, confirm removal to hide a member from totals, history and reminders, or use **Restore** to return their saved records. This does not link or unlink separate logins. The job runs at 9 a.m.
+`db/schedule_sunday_reminder_check.sql` separately. Apply `db/household_person_archive.sql` after `db/sunday_reminder_check.sql` before running the updated app. Apply `db/profile_member_names.sql` after the archive migration. In **Profile → Household members**, confirm removal to hide a member from totals, history and reminders, or use **Restore** to return their saved records. This does not link or unlink separate logins. The job runs at 9 a.m.
 Mountain time on Sunday, checks deadlines through Saturday, and stores only an
 aggregate. Nothing is sent directly by PostgreSQL; native phone push is not enabled.
 
@@ -203,8 +203,9 @@ viewport widths. Run the PostgreSQL/API suite separately.
 
 ### Benefits workspace (private preview)
 
-- **View History** expands each month into gross, expense and net bars and the associated income, expense and mileage records. Use **Edit** or **Remove** beside a record, including on later pages. An edit keeps the record attached to the same person. A partial month uses the same cutoff date for amounts and records. The mileage option applies the entered custom rate uniformly; use separate calculations for official rate periods when needed.
-- **Idaho Medicaid income check** compares a confirmed household size and estimated countable monthly income with the [Idaho Adult Medicaid including Expansion table](https://healthandwelfare.idaho.gov/medicaid-program-income-limits). It is not an eligibility or legal decision and does not use ledger totals automatically. Only verified 2026 months are supported; add dated schedules for later years and other programs. The estimate is not stored.
+- **Business expenses** can use optional saved tags in the Expo app. Vehicle and Other business expense have separate lists. Tags label records but do not change the calculations. A description is required only when no tag is entered.
+- **View History** expands each month that has records into gross, expense and net bars and the associated income, expense and mileage records. Use **Edit** or **Remove** beside a record, including on later pages. An edit keeps the record attached to the same person. A partial month uses the same cutoff date for amounts and records. The mileage option applies the entered custom rate uniformly; use separate calculations for official rate periods when needed.
+- **Idaho Medicaid income check** compares recorded or manually entered income and a confirmed household size with the [Idaho Adult Medicaid including Expansion table](https://healthandwelfare.idaho.gov/medicaid-program-income-limits). It is not an eligibility or legal decision. Only verified 2026 months are supported; add dated schedules for later years and other programs. The estimate is not stored.
 - For the owner preview, apply `db/preview_consent.sql` to the intended cloud project once, and apply `db/benefits_household_state.sql`, then enable `INCOME_PREVIEW_CONSENT=1` for the preview only. The API then records explicit acceptance of a versioned preview notice before dashboard or benefits use. It also enables saving the state and Medicaid household size (not the estimate). All states and DC can be chosen. A comparison appears only when there is a verified schedule for the selected state, program, and month. A privacy notice and counsel-reviewed terms should precede any public release.
 - **Documents** links to official forms and state agencies. Store your originals on your device or in private storage you control. The app does not take uploads or send files to agencies.
 

@@ -79,6 +79,23 @@ def time_summary(conn, household, end, rate, today=None):
     for row in records:
         grouped[row.pop("report_key")].append(calculate(row, rate))
 
+    # A logged $0 or offsetting entries still belong in History. Check for records,
+    # not nonzero totals, and use the same active people and date range as History.
+    recorded_months = conn.execute("""
+        WITH active_people AS (
+            SELECT id FROM income_optimizer.people WHERE household_id = %s AND NOT archived
+        ), recorded AS (
+            SELECT i.received_on AS recorded_on FROM income_optimizer.income_entries i
+            JOIN active_people p ON p.id = i.person_id WHERE i.received_on BETWEEN %s AND %s
+            UNION ALL
+            SELECT e.paid_on FROM income_optimizer.expense_entries e
+            JOIN active_people p ON p.id = e.person_id WHERE e.paid_on BETWEEN %s AND %s
+            UNION ALL
+            SELECT m.week_ending FROM income_optimizer.mileage_weeks m
+            JOIN active_people p ON p.id = m.person_id WHERE m.week_ending BETWEEN %s AND %s
+        )
+        SELECT DISTINCT date_trunc('month', recorded_on::timestamp)::date AS month FROM recorded
+    """, (household, initial, as_of, initial, as_of, initial, as_of)).fetchall()
     months = [{"month": name, **totals(grouped[name])} for name in names]
     ytd = months[-as_of.month:]
 
@@ -92,6 +109,7 @@ def time_summary(conn, household, end, rate, today=None):
     partial_month = current["month"] if as_of < shift_month(month, 1) - timedelta(days=1) else None
     return dict(
         as_of=as_of.isoformat(), monthly=months, previous_month=previous,
+        history_months=sorted(row["month"].isoformat()[:7] for row in recorded_months),
         ongoing_month=ongoing_month, partial_month=partial_month,
         trailing_average=average(months[-4:-1]), year_to_date_average=average(ytd),
     )

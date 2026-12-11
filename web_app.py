@@ -90,12 +90,13 @@ def recent_entries(conn, household, kind):
     return conn.execute(
         sql.SQL("""
             SELECT e.id, e.{dated} AS entry_date, e.{note} AS note, e.kind, e.amount,
-                   p.name AS person
+                   p.name AS person{tag_field}
             FROM income_optimizer.{table} AS e
             JOIN income_optimizer.people AS p ON p.id = e.person_id
             WHERE p.household_id = %s AND NOT p.archived
             ORDER BY e.{dated} DESC, e.id DESC LIMIT 25
-        """).format(table=sql.Identifier(table), dated=sql.Identifier(dated), note=sql.Identifier(note)),
+        """).format(table=sql.Identifier(table), dated=sql.Identifier(dated), note=sql.Identifier(note),
+                    tag_field=sql.SQL(", e.tag" if kind == "expense" else "")),
         (household,),
     ).fetchall()
 
@@ -146,7 +147,7 @@ def mileage_fields(form):
     return day(form.get("date", "")), work, total
 
 
-def entry_fields(form, choices):
+def entry_fields(form, choices, *, tagged=False):
     category = form.get("category")
     if category not in choices:
         raise InputError("Choose a valid category.")
@@ -155,7 +156,15 @@ def entry_fields(form, choices):
     amount = decimal_value(form.get("amount", ""), "amount", 10**12, allow_negative=True)
     if not amount:
         raise InputError("Enter a nonzero amount.")
-    return day(form.get("date", "")), category, amount, label(form.get("note", ""), "a source or description")
+    note = form.get("note", "")
+    return day(form.get("date", "")), category, amount, (
+        "" if tagged and not note.strip() else label(note, "a source or description")
+    )
+
+
+def expense_tag(form):
+    tag = form.get("tag", "").strip()
+    return label(tag, "an expense tag") if tag else None
 
 
 def add_record(conn, form, household, kind):
@@ -165,6 +174,13 @@ def add_record(conn, form, household, kind):
             INSERT INTO income_optimizer.mileage_weeks (person_id, week_ending, work_miles, total_miles)
             VALUES (%s, %s, %s, %s)
         """, (person, *mileage_fields(form)))
+        return
+    if kind == "expense":
+        tag = expense_tag(form)
+        conn.execute("""
+            INSERT INTO income_optimizer.expense_entries (person_id, paid_on, kind, amount, description, tag)
+            VALUES (%s, %s, %s, %s, %s, %s)
+        """, (person, *entry_fields(form, EXPENSES, tagged=bool(tag)), tag))
         return
     table, dated, note, choices = ENTRY_TABLES[kind]
     query = sql.SQL("""
@@ -183,6 +199,16 @@ def update_record(conn, form, household, kind):
             FROM income_optimizer.people AS p
             WHERE p.id=e.person_id AND p.household_id=%s AND NOT p.archived AND e.person_id=%s AND e.week_ending=%s
         """, (*mileage_fields(form), household, *original))
+    elif kind == "expense":
+        tag = expense_tag(form)
+        fields = entry_fields(form, EXPENSES, tagged=bool(tag))
+        result = conn.execute("""
+            UPDATE income_optimizer.expense_entries AS e
+            SET paid_on=%s, kind=%s, amount=%s, description=%s,
+                tag=CASE WHEN %s THEN %s WHEN e.kind=%s THEN e.tag ELSE NULL END
+            FROM income_optimizer.people AS p
+            WHERE p.id=e.person_id AND p.household_id=%s AND NOT p.archived AND e.id=%s
+        """, (*fields, "tag" in form, tag, fields[1], household, key(form.get("entry", ""))))
     else:
         table, dated, note, choices = ENTRY_TABLES[kind]
         result = conn.execute(sql.SQL("""
