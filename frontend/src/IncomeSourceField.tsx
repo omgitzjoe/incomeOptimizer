@@ -1,15 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
-import { addIncomeSource, getIncomeSources } from './api';
+import { addExpenseTag, addIncomeSource, getExpenseTags, getIncomeSources } from './api';
 import { Button, Field, useTheme } from './ui';
 
-export function IncomeSourceField({ household, category, value, change, disabled }: {
-  household: number; category: string; value: string; change: (value: string) => void; disabled: boolean;
-}) {
+type LabelProps = { household: number; category: string; value: string; change: (value: string) => void; disabled: boolean };
+export function IncomeSourceField(props: LabelProps) {
+  return <SavedLabelField {...props} expense={false} />;
+}
+export function ExpenseTagField(props: LabelProps) {
+  return <SavedLabelField {...props} expense />;
+}
+function SavedLabelField({ household, category, value, change, disabled, expense }: LabelProps & { expense: boolean }) {
+  const getLabels = expense ? getExpenseTags : getIncomeSources;
+  const saveLabel = expense ? addExpenseTag : addIncomeSource;
+  const term = expense ? 'tag' : 'source';
+  const manualOption = expense ? 'No saved tag (enter manually)' : 'Other (enter manually)';
   const { styles } = useTheme();
   const [sources, setSources] = useState<string[]>([]);
   const [expanded, setExpanded] = useState(false);
-  const [editing, setEditing] = useState(true);
+  const [editing, setEditing] = useState(!expense || !value);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -22,15 +31,15 @@ export function IncomeSourceField({ household, category, value, change, disabled
   useEffect(() => {
     mounted.current = true;
     let active = true;
-    getIncomeSources(household, category).then(({ sources }) => {
+    getLabels(household, category).then(({ sources }) => {
       if (active) setSources(sources);
     }, () => {
-      if (active) setError('Saved sources could not load. You can still enter a source.');
+      if (active) setError(`Saved ${term}s could not load. You can still enter a ${term}.`);
     }).finally(() => {
       if (active) setLoading(false);
     });
     return () => { active = false; mounted.current = false; };
-  }, [household, category]);
+  }, [household, category, getLabels, term]);
 
   const choose = (name: string) => {
     change(name);
@@ -44,35 +53,35 @@ export function IncomeSourceField({ household, category, value, change, disabled
     setSaving(true);
     setError('');
     try {
-      const saved = await addIncomeSource(household, category, name);
+      const saved = await saveLabel(household, category, name);
       if (!mounted.current) return;
       setSources((items) => items.includes(saved.name) ? items : [...items, saved.name].sort((a, b) => a.localeCompare(b)));
       if (latestValue.current === value) choose(saved.name);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save the source.');
+      setError(err instanceof Error ? err.message : `Could not save the ${term}.`);
     } finally {
       setSaving(false);
     }
   };
 
   return <>
-    <Text style={styles.label}>Income source</Text>
+    <Text style={styles.label}>{expense ? 'Expense tag (optional)' : 'Income source'}</Text>
     <View style={styles.row}>
-      <Button text={(manual ? 'Other (enter manually)' : value) + (expanded ? ' ▴' : ' ▾')}
+      <Button text={(manual ? manualOption : value) + (expanded ? ' ▴' : ' ▾')}
         variant="line" expanded={expanded} disabled={disabled || saving} onPress={() => setExpanded(!expanded)} />
     </View>
     {expanded && <View style={styles.panel}>
       {sources.map((name) => <Button key={name} text={name}
         variant="line" disabled={disabled || saving} selected={!manual && name === value}
         onPress={() => choose(name)} />)}
-      <Button text="Other (enter manually)" variant="line" disabled={disabled || saving}
+      <Button text={manualOption} variant="line" disabled={disabled || saving}
         selected={manual} onPress={() => choose('')} />
     </View>}
     {manual && <>
-      <Field label="Source" value={value} maxLength={120} change={change}
-        placeholder="Employer, client, gift, reward…" />
+      <Field label={expense ? 'Tag' : 'Source'} value={value} maxLength={120} change={change}
+        placeholder={expense ? 'Enter a tag' : 'Employer, client, gift, reward…'} />
       <View style={styles.row}>
-        <Button text={saving ? 'Saving source…' : 'Save to source list'} variant="line"
+        <Button text={saving ? `Saving ${term}…` : `Save to ${term} list`} variant="line"
           disabled={disabled || saving || loading || !value.trim()} onPress={() => void save()} />
       </View>
     </>}

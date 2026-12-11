@@ -32,10 +32,11 @@ def get_month(conn, household, month, as_of, kind, offset):
     else:
         table, dated, note, _ = ENTRY_TABLES[kind]
         rows = conn.execute(sql.SQL("""
-            SELECT e.id, e.{dated} AS entry_date, e.{note} AS note, e.kind, e.amount, p.name AS person
+            SELECT e.id, e.{dated} AS entry_date, e.{note} AS note, e.kind, e.amount, p.name AS person{tag_field}
             FROM income_optimizer.{table} e JOIN income_optimizer.people p ON p.id = e.person_id
             WHERE p.household_id = %s AND NOT p.archived AND e.{dated} BETWEEN %s AND %s
             ORDER BY e.{dated} DESC, e.id DESC LIMIT %s OFFSET %s
-        """).format(table=sql.Identifier(table), dated=sql.Identifier(dated), note=sql.Identifier(note)),
+        """).format(table=sql.Identifier(table), dated=sql.Identifier(dated), note=sql.Identifier(note),
+                    tag_field=sql.SQL(", e.tag" if kind == "expense" else "")),
             parameters).fetchall()
     return dict(records=rows[:PAGE_SIZE], next_offset=offset + PAGE_SIZE if len(rows) > PAGE_SIZE else None)

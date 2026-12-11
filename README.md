@@ -54,7 +54,7 @@ Open the local Expo Go development URL on the connected phone. In Bash, set the 
 
 Use a dedicated Supabase project with MFA on its owner account. The app has ordinary user sessions and no app-wide administrator role.
 
-1. On an empty project, apply `db/schema.sql` as the database owner. Create a dedicated `income_cloud` login with a unique generated password, no privileged role memberships and no ownership of application objects. Then apply `db/cloud_auth.sql`, `db/ledger_record_updates.sql`, `db/entry_reminders.sql`, `db/sunday_reminder_check.sql`, `db/household_person_archive.sql`, and `db/income_sources.sql` in that order as the database owner. Skip the demo seed. Keep `income_optimizer` out of Supabase's exposed Data API schemas.
+1. On an empty project, apply `db/schema.sql` as the database owner. Create a dedicated `income_cloud` login with a unique generated password, no privileged role memberships and no ownership of application objects. Then apply `db/cloud_auth.sql`, `db/ledger_record_updates.sql`, `db/entry_reminders.sql`, `db/sunday_reminder_check.sql`, `db/household_person_archive.sql`, `db/income_sources.sql`, and `db/expense_tags.sql` in that order as the database owner. Skip the demo seed. Keep `income_optimizer` out of Supabase's exposed Data API schemas.
 2. Enable email confirmation, configure production SMTP, and put `{{ .Token }}` in both the **Confirm sign up** and **Magic link or OTP** templates so first-time and returning users receive a code. Set the email OTP lifetime to 600 seconds and configure Auth rate limits. Match the project’s Email OTP length with `EXPO_PUBLIC_SUPABASE_EMAIL_CODE_LENGTH` at build time (default: 6; for the UrbanHustler project use 8). Disable anonymous Auth. The app verifies sessions against Supabase Auth and creates the user's private household on first sign-in. Household invites are reserved for a later release.
 3. Set the API environment below. Supply the database connection string from your host's secret store, and use the Supabase database CA and a hostname that matches the certificate. Enable SSL enforcement for PostgreSQL in Supabase. The API requires certificate-verified TLS and checks that it is using the restricted role with row-level security active.
 
@@ -129,7 +129,7 @@ Use PostgreSQL 17 and Python 3.10 or newer. On a local installation, run these a
 
 ```sh
 createdb income_optimizer_demo
-psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/schema.sql -f db/entry_reminders.sql -f db/sunday_reminder_check.sql -f db/household_person_archive.sql -f db/income_sources.sql
+psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/schema.sql -f db/entry_reminders.sql -f db/sunday_reminder_check.sql -f db/household_person_archive.sql -f db/income_sources.sql -f db/expense_tags.sql
 psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/demo.sql
 python -m pip install -r requirements.txt
 ```
@@ -203,6 +203,7 @@ viewport widths. Run the PostgreSQL/API suite separately.
 
 ### Benefits workspace (private preview)
 
+- **Business expenses** can use optional saved tags in the Expo app. Vehicle and Other business expense have separate lists. Tags label records but do not change the calculations. A description is required only when no tag is entered.
 - **View History** expands each month into gross, expense and net bars and the associated income, expense and mileage records. Use **Edit** or **Remove** beside a record, including on later pages. An edit keeps the record attached to the same person. A partial month uses the same cutoff date for amounts and records. The mileage option applies the entered custom rate uniformly; use separate calculations for official rate periods when needed.
 - **Idaho Medicaid income check** compares a confirmed household size and estimated countable monthly income with the [Idaho Adult Medicaid including Expansion table](https://healthandwelfare.idaho.gov/medicaid-program-income-limits). It is not an eligibility or legal decision and does not use ledger totals automatically. Only verified 2026 months are supported; add dated schedules for later years and other programs. The estimate is not stored.
 - For the owner preview, apply `db/preview_consent.sql` to the intended cloud project once, and apply `db/benefits_household_state.sql`, then enable `INCOME_PREVIEW_CONSENT=1` for the preview only. The API then records explicit acceptance of a versioned preview notice before dashboard or benefits use. It also enables saving the state and Medicaid household size (not the estimate). All states and DC can be chosen. A comparison appears only when there is a verified schedule for the selected state, program, and month. A privacy notice and counsel-reviewed terms should precede any public release.

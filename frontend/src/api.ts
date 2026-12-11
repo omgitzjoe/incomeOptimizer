@@ -10,7 +10,7 @@ export type Person = Totals & {
   work_miles: string | null; total_miles: string | null;
   business_use_pct: string | null; vehicle_expenses: string | null; self_employment_net: string | null;
 };
-export type Entry = { id: number; entry_date: string; note: string; kind: string; amount: string; person: string };
+export type Entry = { id: number; entry_date: string; note: string; kind: string; amount: string; person: string; tag?: string | null };
 export type Mileage = { person_id: number; week_ending: string; person: string; work_miles: string; total_miles: string; business_use_pct: string | null };
 export type Dashboard = Partial<Totals> & {
   households: Household[]; selected?: Household; rows?: Person[]; archived_people?: { id: number; name: string }[];
@@ -73,6 +73,11 @@ export const getIncomeSources = (id: number, category: string) =>
   request<{ sources: string[] }>(`/households/${id}/income-sources?` + new URLSearchParams({ category }));
 export const addIncomeSource = (id: number, category: string, name: string) =>
   request<{ name: string }>(`/households/${id}/income-sources`, { category, name });
+export const getExpenseTags = (id: number, category: string) =>
+  request<{ sources: string[] }>(`/households/${id}/expense-tags?` + new URLSearchParams({ category }));
+export const addExpenseTag = (id: number, category: string, name: string) =>
+  request<{ name: string }>(`/households/${id}/expense-tags`, { category, name });
+export const entryLabel = (entry: Entry) => [entry.tag, entry.note].filter(Boolean).join(' · ');
 export const add = (id: number, kind: Kind, data: Record<string, string>) =>
   request<{ saved: boolean }>(`/households/${id}/records/${kind}`, data);
 export const update = (id: number, kind: Kind, data: Record<string, string>) =>

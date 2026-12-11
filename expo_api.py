@@ -10,6 +10,7 @@ from uuid import UUID
 from flask import Flask, g, jsonify, request, send_from_directory
 from flask.json.provider import DefaultJSONProvider
 import psycopg
+from psycopg import sql
 from psycopg.rows import dict_row
 from waitress import serve
 from werkzeug.exceptions import HTTPException
@@ -307,17 +308,20 @@ def create_api(*, owner_preview=False):
             raise InputError("That household was not found.")
         return jsonify(row), 201
 
-    @app.route("/api/v1/households/<household>/income-sources", methods=["GET", "POST"])
-    def income_sources(household):
+    @app.route("/api/v1/households/<household>/income-sources", methods=["GET", "POST"], defaults={"kind": "income"})
+    @app.route("/api/v1/households/<household>/expense-tags", methods=["GET", "POST"], defaults={"kind": "expense"})
+    def saved_labels(household, kind):
         fields = body() if request.method == "POST" else request.args
         category = fields.get("category")
-        if category not in ("paycheck", "gig", "other"):
-            raise InputError("Choose an income category.")
+        if category not in ENTRY_TABLES[kind][3]:
+            raise InputError("Choose an income category." if kind == "income" else "Choose an expense category.")
+        table = "income_sources" if kind == "income" else "expense_tags"
+        identifier = sql.Identifier("income_optimizer", table)
         household_id = key(household)
         with ledger() as conn:
             if cloud and not conn.execute("""
-                SELECT row_security_active(to_regclass('income_optimizer.income_sources')) AS safe
-            """).fetchone()["safe"]:
+                SELECT row_security_active(to_regclass(%s)) AS safe
+            """, ("income_optimizer." + table,)).fetchone()["safe"]:
                 raise AuthUnavailable
             owner_clause = " AND owner_id = nullif(current_setting('income.user_id',true),'')::uuid" if cloud else ""
             if not conn.execute(
@@ -325,23 +329,23 @@ def create_api(*, owner_preview=False):
             ).fetchone():
                 raise InputError("That household was not found.")
             if request.method == "POST":
-                name = label(fields.get("name", ""), "a source name")
-                row = conn.execute("""
-                    INSERT INTO income_optimizer.income_sources (household_id, category, name)
+                name = label(fields.get("name", ""), "a source name" if kind == "income" else "a tag name")
+                row = conn.execute(sql.SQL("""
+                    INSERT INTO {} (household_id, category, name)
                     VALUES (%s, %s, %s)
                     ON CONFLICT (household_id, category, lower(name)) DO NOTHING
                     RETURNING name
-                """, (household_id, category, name)).fetchone()
+                """).format(identifier), (household_id, category, name)).fetchone()
                 if row is not None:
                     return jsonify(row), 201
-                return jsonify(conn.execute("""
-                    SELECT name FROM income_optimizer.income_sources
+                return jsonify(conn.execute(sql.SQL("""
+                    SELECT name FROM {}
                     WHERE household_id = %s AND category = %s AND lower(name) = lower(%s)
-                """, (household_id, category, name)).fetchone())
-            rows = conn.execute("""
-                SELECT name FROM income_optimizer.income_sources
+                """).format(identifier), (household_id, category, name)).fetchone())
+            rows = conn.execute(sql.SQL("""
+                SELECT name FROM {}
                 WHERE household_id = %s AND category = %s ORDER BY lower(name)
-            """, (household_id, category)).fetchall()
+            """).format(identifier), (household_id, category)).fetchall()
             return jsonify(sources=[row["name"] for row in rows])
 
     @app.post("/api/v1/households/<household>/people/<person>/<action>")

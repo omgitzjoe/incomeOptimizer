@@ -3,12 +3,12 @@ import type { ComponentProps, ComponentRef } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
-  acceptPreviewNotice, getPreviewNotice, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, changePerson, remove, update,
+  acceptPreviewNotice, getPreviewNotice, entryLabel, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, changePerson, remove, update,
 } from './api';
 import type { Dashboard, Kind, Period, Person, Totals, VehicleTotal } from './api';
 import { auth, createRecoveryAuth, emailCodeLength, existingAccountsOnly, socialProviders, takeSocialCallback } from './auth';
 import type { SocialProvider } from './auth';
-import { IncomeSourceField } from './IncomeSourceField';
+import { ExpenseTagField, IncomeSourceField } from './IncomeSourceField';
 import { DocumentResources } from './DocumentResources';
 import { MonthSummary } from './MonthSummary';
 import { RemindersPanel } from './RemindersPanel';
@@ -379,6 +379,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
   const [date, setDate] = useState(currentDate);
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
+  const [expenseTag, setExpenseTag] = useState('');
   const [work, setWork] = useState('');
   const [total, setTotal] = useState('');
   const [householdName, setHouseholdName] = useState('');
@@ -407,7 +408,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
     (actualExpenses == null || Number(mileageExpenses) > Number(actualExpenses));
   const sameEstimate = bothAvailable && Number(actualExpenses) === Number(mileageExpenses);
   const person = people.find((row) => row.person_id === personId) || people[0];
-  const clear = () => { setAmount(''); setNote(''); setWork(''); setTotal(''); };
+  const clear = () => { setAmount(''); setNote(''); setExpenseTag(''); setWork(''); setTotal(''); };
   const tell = (text: string, error = false, toTop = true) => {
     setMessage({ text, error });
     if (toTop) scroll.current?.scrollTo({ y: 0, animated: true });
@@ -454,7 +455,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
     const basic = { person: String(person.person_id), date };
     await add(household.id, kind, kind === 'mileage'
       ? { ...basic, work_miles: work, total_miles: total }
-      : { ...basic, category, note, amount });
+      : { ...basic, category, note, amount, ...(kind === 'expense' ? { tag: expenseTag } : {}) });
     clear();
     await committed(date < applied.start || date > applied.end
       ? 'Record saved. Its date is outside the current report period.' : 'Record saved.');
@@ -518,7 +519,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
       remove: { person: String(row.person_id), date: row.week_ending },
     }))
     : ((filterKind === 'income' ? data?.income : data?.expenses) || []).map((row) => ({
-      id: String(row.id), main: row.note + ' · ' + dollars(row.amount),
+      id: String(row.id), main: entryLabel(row) + ' · ' + dollars(row.amount),
       sub: row.person + ' · ' + (labels[row.kind] || row.kind) + ' · ' + row.entry_date,
       remove: { entry: String(row.id) },
     }));
@@ -709,13 +710,17 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
             </> : <>
               <Text style={styles.label}>Category</Text>
               <View style={styles.row}>{categories[kind].map((option) => <Button key={option} text={labels[option]}
-                variant="line" selected={category === option} disabled={busy} onPress={() => { setCategory(option); setNote(''); }} />)}</View>
+                variant="line" selected={category === option} disabled={busy} onPress={() => { setCategory(option); setExpenseTag(''); if (kind === 'income') setNote(''); }} />)}</View>
               <Field label={kind === 'income' ? 'Income amount ($)' : 'Expense amount ($)'}
                 value={amount} change={setAmount} keyboardType="numbers-and-punctuation" maxLength={16} />
               {kind === 'income'
                 ? <IncomeSourceField key={household.id + '/' + category} household={household.id} category={category}
                   value={note} change={setNote} disabled={busy} />
-                : <Field label="Description" value={note} change={setNote} />}
+                : <>
+                  <ExpenseTagField key={household.id + '/' + category} household={household.id} category={category}
+                    value={expenseTag} change={setExpenseTag} disabled={busy} />
+                  <Field label={expenseTag.trim() ? 'Description (optional)' : 'Description'} value={note} change={setNote} />
+                </>}
               {kind === 'income' && category === 'gig' && <Text style={styles.mute}>
                 Enter the amount you want counted. The app does not subtract platform fees.
               </Text>}

@@ -8,6 +8,34 @@ from expo_api import create_api
 
 @unittest.skipUnless(os.getenv("PGDATABASE", "").endswith("_expo_test"), "requires disposable *_expo_test database")
 class ExpoAPI(unittest.TestCase):
+    def test_expense_tags_are_reusable_and_keep_the_original_notes(self):
+        client = create_api().test_client()
+        root = "/api/v1/households/1"
+        tags = root + "/expense-tags"
+        post = lambda category, name: client.post(tags, json={"category": category, "name": name})
+        self.assertEqual(post("paycheck", "Wrong kind").status_code, 400)
+        self.assertEqual(post("vehicle", " ").status_code, 400)
+        self.assertEqual(post("vehicle", "  Fixture gas  ").status_code, 201)
+        self.assertEqual(post("vehicle", "FIXTURE GAS").json, {"name": "Fixture gas"})
+        self.assertEqual(post("work", "Fixture rent").status_code, 201)
+        self.assertNotIn("Fixture gas", client.get(tags + "?category=work").json["sources"])
+        self.assertIn("Fixture gas", client.get(tags + "?category=vehicle").json["sources"])
+        record = dict(person="1", date="2026-01-18", category="vehicle", amount="12.50", tag="Fixture gas")
+        expenses = root + "/records/expense"
+        self.assertEqual(client.post(expenses, json=record).status_code, 201)
+        self.assertEqual(client.post(expenses, json=record | {"tag": ""}).status_code, 400)
+        history = root + "/history/2026-01?kind=expense&end=2026-01-31"
+        found = next(row for row in client.get(history).json["records"] if row["tag"] == "Fixture gas")
+        self.assertEqual(found["note"], "")
+        edited = {**record, "entry": str(found["id"]), "tag": "Fixture repair", "note": "Receipt note"}
+        self.assertEqual(client.post(expenses + "/update", json=edited).status_code, 200)
+        row = next(row for row in client.get(history).json["records"] if row["id"] == found["id"])
+        self.assertEqual((row["tag"], row["note"], row["amount"]), ("Fixture repair", "Receipt note", "12.50"))
+        self.assertEqual(client.post(expenses + "/update", json=edited | {"tag": ""}).status_code, 200)
+        row = next(row for row in client.get(history).json["records"] if row["id"] == found["id"])
+        self.assertIsNone(row["tag"])
+        self.assertEqual(row["note"], "Receipt note")
+
     def test_saved_income_sources_are_reusable_and_category_scoped(self):
         client = create_api().test_client()
         root = "/api/v1/households/1"

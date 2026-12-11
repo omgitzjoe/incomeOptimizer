@@ -132,6 +132,13 @@ class HouseholdIsolation(unittest.TestCase):
             self.assertEqual(call(f"/households/{aid}/people/{pid}/restore", "alice", {}).status_code, 200)
             self.assertEqual(dashboard("alice").json["income"][0]["id"], entry)
 
+            tags_path = f"/households/{aid}/expense-tags"
+            tag = {"category": "vehicle", "name": "Private expense tag fixture"}
+            self.assertEqual(call(tags_path, "alice", tag).status_code, 201)
+            self.assertEqual(call(tags_path + "?category=vehicle", "alice").json["sources"], [tag["name"]])
+            self.assertEqual(call(tags_path + "?category=vehicle", "bob").status_code, 400)
+            self.assertEqual(call(tags_path, "bob", tag).status_code, 400)
+
             # Even a household membership row grants no authority to change a private entry.
             with closing(connect()) as admin, admin.transaction():
                 admin.execute("INSERT INTO income_optimizer.household_members VALUES (%s,%s)", (aid, USERS["bob"]))

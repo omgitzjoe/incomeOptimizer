@@ -170,7 +170,7 @@
         <strong>{{ entry.work_miles }} work / {{ entry.total_miles }} total miles{% if entry.business_use_pct is not none %} ({{ entry.business_use_pct }}% business){% endif %}</strong>
         <span>{{ entry.person }} · Week ending {{ entry.week_ending }}</span>
         {% else %}
-        <strong>{{ entry.note }} · {{ entry.amount|money }}</strong>
+        <strong>{% if entry.tag %}{{ entry.tag }} · {% endif %}{% if entry.note %}{{ entry.note }} · {% endif %}{{ entry.amount|money }}</strong>
         <span>{{ entry.person }} · {{ choices[entry.kind] }} · {{ entry.entry_date }}</span>
         {% endif %}
       </div>{{ removal(kind,entry) }}</li>
