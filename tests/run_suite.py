@@ -24,9 +24,9 @@ def main():
             END $$;
         """)
         for target, test_files in (
-            ("web", ["db/schema.sql", "db/entry_reminders.sql", "db/sunday_reminder_check.sql", "db/household_person_archive.sql"]),
-            ("expo", ["db/schema.sql", "db/demo.sql", "tests/demo_checks.sql", "db/entry_reminders.sql", "db/income_sources.sql", "db/sunday_reminder_check.sql", "db/household_person_archive.sql", "tests/sunday_reminder_checks.sql"]),
-            ("cloud", ["db/schema.sql", "db/cloud_auth.sql", "db/preview_consent.sql", "db/benefits_household_state.sql", "db/ledger_record_updates.sql", "db/entry_reminders.sql", "db/income_sources.sql", "db/sunday_reminder_check.sql", "db/household_person_archive.sql"]),
+            ("web", ["db/schema.sql", "db/entry_reminders.sql", "db/sunday_reminder_check.sql", "db/household_person_archive.sql", "db/profile_member_names.sql", "db/expense_tags.sql"]),
+            ("expo", ["db/schema.sql", "db/demo.sql", "tests/demo_checks.sql", "db/entry_reminders.sql", "db/income_sources.sql", "db/sunday_reminder_check.sql", "db/household_person_archive.sql", "db/profile_member_names.sql", "db/expense_tags.sql", "tests/sunday_reminder_checks.sql"]),
+            ("cloud", ["db/schema.sql", "db/cloud_auth.sql", "db/preview_consent.sql", "db/benefits_household_state.sql", "db/ledger_record_updates.sql", "db/entry_reminders.sql", "db/income_sources.sql", "db/sunday_reminder_check.sql", "db/household_person_archive.sql", "db/profile_member_names.sql", "db/expense_tags.sql"]),
         ):
             database = f"{prefix}_{target}_test"
             admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database)))

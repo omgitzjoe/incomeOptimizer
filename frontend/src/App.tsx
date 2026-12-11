@@ -3,16 +3,17 @@ import type { ComponentProps, ComponentRef } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
-  acceptPreviewNotice, getPreviewNotice, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, changePerson, remove, update,
+  acceptPreviewNotice, getPreviewNotice, entryLabel, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, changePerson, renamePerson, remove, update,
 } from './api';
 import type { Dashboard, Kind, Period, Person, Totals, VehicleTotal } from './api';
 import { auth, createRecoveryAuth, emailCodeLength, existingAccountsOnly, socialProviders, takeSocialCallback } from './auth';
 import type { SocialProvider } from './auth';
-import { IncomeSourceField } from './IncomeSourceField';
+import { ExpenseTagField, IncomeSourceField } from './IncomeSourceField';
 import { DocumentResources } from './DocumentResources';
 import { MonthSummary } from './MonthSummary';
 import { RemindersPanel } from './RemindersPanel';
 import { MedicaidCard, PreviewNoticeText } from './Benefits';
+import { ProfilePreferences } from './ProfilePreferences';
 import { AppearanceSwitch, Button, Field, Heading, Panel, ThemeProvider, palettes, useTheme } from './ui';
 import type { Palette } from './ui';
 
@@ -23,7 +24,7 @@ const labels: Record<string, string> = {
   paycheck: 'Paycheck (W-2)', gig: 'Self-employment', other: 'Other income', work: 'Other business expense', vehicle: 'Vehicle',
 };
 const categories = { income: ['paycheck', 'gig', 'other'], expense: ['vehicle', 'work'] };
-const tabs = ['Overview', 'Log a record', 'Recent records', 'View History', 'Documents'] as const;
+const tabs = ['Overview', 'Log a record', 'Recent records', 'View History', 'Documents', 'Profile'] as const;
 type Tab = typeof tabs[number];
 type Message = { text: string; error: boolean };
 type LedgerRow = { id: string; main: string; sub: string; remove: Record<string, string> };
@@ -379,11 +380,13 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
   const [date, setDate] = useState(currentDate);
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
+  const [expenseTag, setExpenseTag] = useState('');
   const [work, setWork] = useState('');
   const [total, setTotal] = useState('');
   const [householdName, setHouseholdName] = useState('');
   const [personName, setPersonName] = useState('');
-  const [manage, setManage] = useState(false);
+  const [renaming, setRenaming] = useState<{ id: number; name: string }>();
+  const [showRemoved, setShowRemoved] = useState(false);
   const [pendingPerson, setPendingPerson] = useState<number>();
   const [reportTools, setReportTools] = useState(false);
   const [editRate, setEditRate] = useState(false);
@@ -397,6 +400,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
   const lock = useRef(false);
 
   const household = data?.selected;
+  const historyMonths = (data?.monthly ?? []).filter((row) => data?.history_months?.includes(row.month));
   const people = data?.rows || [];
   const comparison = data?.vehicle_comparison;
   const actualExpenses = comparison?.actual.vehicle_expenses;
@@ -407,7 +411,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
     (actualExpenses == null || Number(mileageExpenses) > Number(actualExpenses));
   const sameEstimate = bothAvailable && Number(actualExpenses) === Number(mileageExpenses);
   const person = people.find((row) => row.person_id === personId) || people[0];
-  const clear = () => { setAmount(''); setNote(''); setWork(''); setTotal(''); };
+  const clear = () => { setAmount(''); setNote(''); setExpenseTag(''); setWork(''); setTotal(''); };
   const tell = (text: string, error = false, toTop = true) => {
     setMessage({ text, error });
     if (toTop) scroll.current?.scrollTo({ y: 0, animated: true });
@@ -417,9 +421,10 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
     const result = await getDashboard(period, id);
     setData(result);
     setApplied(period);
+    return result;
   };
 
-  const run = async (action: () => Promise<void>) => {
+  const run = async (action: () => Promise<unknown>) => {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
@@ -445,7 +450,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
 
   useEffect(() => { void run(() => load(initialPeriod)); }, []);
   const selectTab = (next: Tab) => {
-    setTab(next); setConfirm(undefined); setPendingPerson(undefined); setMessage(undefined);
+    setTab(next); setConfirm(undefined); setPendingPerson(undefined); setRenaming(undefined); setShowRemoved(false); setMessage(undefined);
     scroll.current?.scrollTo({ y: 0, animated: false });
   };
 
@@ -454,7 +459,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
     const basic = { person: String(person.person_id), date };
     await add(household.id, kind, kind === 'mileage'
       ? { ...basic, work_miles: work, total_miles: total }
-      : { ...basic, category, note, amount });
+      : { ...basic, category, note, amount, ...(kind === 'expense' ? { tag: expenseTag } : {}) });
     clear();
     await committed(date < applied.start || date > applied.end
       ? 'Record saved. Its date is outside the current report period.' : 'Record saved.');
@@ -467,7 +472,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
     await committed('Record removed.');
   });
 
-  const changeHistoryRecord = async (recordKind: Kind, action: 'update' | 'remove', fields: Record<string, string>) => {
+  const changeHistoryRecord = async (month: string, recordKind: Kind, action: 'update' | 'remove', fields: Record<string, string>) => {
     if (!household || lock.current) throw new Error('Wait for the current request to finish.');
     lock.current = true;
     setBusy(true);
@@ -475,7 +480,8 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
       await (action === 'update' ? update : remove)(household.id, recordKind, fields);
       const notice = action === 'update' ? 'Record updated.' : 'Record removed.';
       try {
-        await load(applied, household.id);
+        const updated = await load(applied, household.id);
+        if (!updated.history_months?.includes(month)) tell(notice, false, false);
         return notice;
       } catch {
         return notice + ' Use Refresh to reload your totals.';
@@ -490,7 +496,6 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
     const result = await newHousehold(householdName);
     setHouseholdName('');
     setPersonId(undefined);
-    setManage(true);
     await committed('Household created. Add a person to get started.', result.id);
   });
 
@@ -500,6 +505,13 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
     setPendingPerson(undefined);
     if (action === 'archive' && personId === id) setPersonId(undefined);
     await committed(action === 'archive' ? 'Member removed. Their records are still saved.' : 'Member restored.');
+  });
+
+  const savePersonName = () => run(async () => {
+    if (!household || !renaming) return;
+    await renamePerson(household.id, renaming.id, renaming.name);
+    setRenaming(undefined);
+    await committed('Name saved.');
   });
 
   const savePerson = () => run(async () => {
@@ -518,7 +530,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
       remove: { person: String(row.person_id), date: row.week_ending },
     }))
     : ((filterKind === 'income' ? data?.income : data?.expenses) || []).map((row) => ({
-      id: String(row.id), main: row.note + ' · ' + dollars(row.amount),
+      id: String(row.id), main: entryLabel(row) + ' · ' + dollars(row.amount),
       sub: row.person + ' · ' + (labels[row.kind] || row.kind) + ' · ' + row.entry_date,
       remove: { entry: String(row.id) },
     }));
@@ -538,7 +550,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
           {tabs.map((item) => <Button key={item} text={item} variant="line" selected={tab === item}
             disabled={busy} onPress={() => selectTab(item)} />)}
         </View>
-        {tab === 'Overview' && <MedicaidCard key={household?.id ?? 'default'} asOf={currentDate()} householdId={household?.id} refreshToken={data} />}
+        {tab === 'Overview' && <MedicaidCard key={household?.id ?? 'default'} asOf={currentDate()} householdId={household?.id} refreshToken={data} openProfile={() => selectTab('Profile')} />}
         {busy && <ActivityIndicator accessibilityLabel="Working" color={color.accent} />}
         {message && <View style={[screen.message, message.error && screen.error]}><Text accessibilityRole="alert"
           style={message.error ? screen.errorText : styles.text}>{message.text}</Text></View>}
@@ -547,47 +559,70 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
           {!signOut && <Text style={styles.mute}>Start the local Flask API, then retry.</Text>}
           <Button text="Retry" onPress={() => void run(() => load(applied))} /></Panel>}
 
-        {data && ((tab === 'Overview' || tab === 'View History' || tab === 'Recent records') || (tab === 'Log a record' && !person)) && <View style={screen.householdTools}>
-          <View style={styles.row}>
-            {(tab === 'Overview' || (tab === 'Log a record' && !person)) && <Button text={manage ? 'Close setup' : 'Household settings'} variant="line"
-              onPress={() => { setManage(!manage); setPendingPerson(undefined); }} disabled={busy} expanded={manage || !household} />}
-            <Button text="Refresh" variant="line" disabled={busy}
-              onPress={() => void run(() => load(applied, household?.id))} />
-          </View>
-          {(tab === 'Overview' || (tab === 'Log a record' && !person)) && (manage || !household) && <Panel>
-            <Heading>Household setup</Heading>
+        {data && (tab === 'Overview' || tab === 'View History' || tab === 'Recent records') && <View style={styles.row}>
+          <Button text="Refresh" variant="line" disabled={busy}
+            onPress={() => void run(() => load(applied, household?.id))} />
+        </View>}
+
+        {data && tab === 'Profile' && <>
+          <ProfilePreferences />
+          <Panel>
+            <Heading>Household members</Heading>
+            {signOut && <Text style={styles.mute}>Names are for your records, not for signing in.</Text>}
             {data.households.length > 1 && <View style={styles.row}>
               {data.households.map((entry) => <Button key={entry.id} text={entry.name} variant="line"
                 selected={household?.id === entry.id} disabled={busy}
-                onPress={() => void run(async () => { await load(applied, entry.id); setPersonId(undefined); clear(); setConfirm(undefined); setPendingPerson(undefined); })} />)}
+                onPress={() => void run(async () => {
+                  await load(applied, entry.id); setPersonId(undefined); clear();
+                  setPendingPerson(undefined); setRenaming(undefined); setShowRemoved(false);
+                })} />)}
             </View>}
-            {!signOut && <>
-              <Field label="New household name" value={householdName} change={setHouseholdName} />
-              <Button text="Create household" disabled={busy || !householdName.trim()} onPress={() => void saveHousehold()} />
-            </>}
-            {household && <>
-              <Field label="New person name" value={personName} change={setPersonName} />
-              <Button text="Add person" disabled={busy || !personName.trim()} onPress={() => void savePerson()} />
-              {people.length > 0 && <Text style={styles.label}>Household members</Text>}
-              {people.map((member) => <View key={member.person_id} style={styles.row}>
-                <Text style={styles.label}>{member.person_name}</Text>
-                {pendingPerson === member.person_id ? <>
-                  <Text style={styles.mute}>Hide this member from totals, history, and reminders? No records will be deleted.</Text>
-                  <Button text="Confirm removal" variant="line" disabled={busy}
-                    onPress={() => void savePersonStatus(member.person_id, 'archive')} />
-                  <Button text="Cancel" variant="line" disabled={busy} onPress={() => setPendingPerson(undefined)} />
-                </> : <Button text={`Remove ${member.person_name}`} variant="line" disabled={busy}
-                  onPress={() => setPendingPerson(member.person_id)} />}
-              </View>)}
-              {!!data.archived_people?.length && <Text style={styles.label}>Removed members</Text>}
-              {data.archived_people?.map((member) => <View key={member.id} style={styles.row}>
+            {people.map((member) => {
+              const self = member.person_id === data.self_person_id;
+              return <View key={member.person_id} style={screen.profileMember}>
+                <Text style={styles.label}>{member.person_name}{self ? ' (you)' : ''}</Text>
+                {renaming?.id === member.person_id ? <>
+                  <Field label={self ? 'Your display name' : 'Member display name'} value={renaming.name}
+                    change={(name) => setRenaming({ id: member.person_id, name })} maxLength={100} />
+                  <View style={styles.row}>
+                    <Button text="Save name" disabled={busy || !renaming.name.trim()}
+                      onPress={() => void savePersonName()} />
+                    <Button text="Cancel" variant="line" disabled={busy} onPress={() => setRenaming(undefined)} />
+                  </View>
+                </> : pendingPerson === member.person_id ? <>
+                  <Text style={styles.mute}>Remove from household totals, history, and reminders? Their saved records won’t be deleted.</Text>
+                  <View style={styles.row}>
+                    <Button text="Confirm removal" variant="danger" disabled={busy}
+                      onPress={() => void savePersonStatus(member.person_id, 'archive')} />
+                    <Button text="Cancel" variant="line" disabled={busy} onPress={() => setPendingPerson(undefined)} />
+                  </View>
+                </> : <View style={styles.row}>
+                  <Button text={self ? 'Edit my name' : `Rename ${member.person_name}`} variant="line" disabled={busy}
+                    onPress={() => { setPendingPerson(undefined); setRenaming({ id: member.person_id, name: member.person_name }); }} />
+                  {!self && <Button text={`Remove ${member.person_name}`} variant="line" disabled={busy}
+                    onPress={() => { setRenaming(undefined); setPendingPerson(member.person_id); }} />}
+                </View>}
+              </View>;
+            })}
+            {household && <View style={styles.row}>
+              <Field label="New member name" value={personName} change={setPersonName} maxLength={100} />
+              <Button text="Add member" disabled={busy || !personName.trim()} onPress={() => void savePerson()} />
+            </View>}
+            {!!data.archived_people?.length && <>
+              <Button text={showRemoved ? 'Hide removed members' : 'Restore a removed member'} variant="line"
+                expanded={showRemoved} onPress={() => setShowRemoved(!showRemoved)} />
+              {showRemoved && data.archived_people.map((member) => <View key={member.id} style={styles.row}>
                 <Text style={styles.label}>{member.name}</Text>
                 <Button text={`Restore ${member.name}`} variant="line" disabled={busy}
                   onPress={() => void savePersonStatus(member.id, 'restore')} />
               </View>)}
             </>}
-          </Panel>}
-        </View>}
+            {!signOut && <>
+              <Field label="New household name" value={householdName} change={setHouseholdName} />
+              <Button text="Create household" disabled={busy || !householdName.trim()} onPress={() => void saveHousehold()} />
+            </>}
+          </Panel>
+        </>}
 
         {household && tab === 'Overview' && <>
           {data?.as_of && <Panel>
@@ -677,10 +712,12 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
 
         {household && tab === 'View History' && <Panel>
           <Heading>Monthly history</Heading>
-          <Text style={styles.mute}>Monthly ledger figures through {data?.as_of}, using recorded expenses.</Text>
-          {[...(data?.monthly || [])].reverse().map((row) => <MonthSummary
+          {historyMonths.length ? <Text style={styles.mute}>Monthly ledger figures through {data?.as_of}, using recorded expenses.</Text>
+            : <Text style={styles.mute}>No records in this period.</Text>}
+          {historyMonths.slice().reverse().map((row) => <MonthSummary
             key={household.id + ':' + row.month + ':' + JSON.stringify(applied)}
-            household={household.id} period={applied} month={row.month} totals={row} revision={data} locked={busy} onChangeRecord={changeHistoryRecord}
+            household={household.id} period={applied} month={row.month} totals={row} revision={data} locked={busy}
+            onChangeRecord={(recordKind, action, fields) => changeHistoryRecord(row.month, recordKind, action, fields)}
             title={monthLabel(row.month) + (row.month === data?.ongoing_month ? ' · Ongoing'
               : row.month === data?.partial_month ? ' · Partial month' : '')} />)}
         </Panel>}
@@ -689,7 +726,10 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
 
         {household && tab === 'Log a record' && <Panel>
           <Heading>Log a record</Heading>
-          {!person ? <Text style={styles.mute}>Add a person under household setup first.</Text> : <>
+          {!person ? <>
+            <Text style={styles.mute}>Add a member in Profile to start logging records.</Text>
+            <Button text="Open Profile" variant="line" onPress={() => selectTab('Profile')} />
+          </> : <>
             <View style={styles.row}>{kinds.map((option) => <Button key={option} text={title[option]}
               variant="line" selected={kind === option} disabled={busy}
               onPress={() => { setKind(option); if (option !== 'mileage') setCategory(categories[option][0]); clear(); }} />)}</View>
@@ -709,13 +749,17 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
             </> : <>
               <Text style={styles.label}>Category</Text>
               <View style={styles.row}>{categories[kind].map((option) => <Button key={option} text={labels[option]}
-                variant="line" selected={category === option} disabled={busy} onPress={() => { setCategory(option); setNote(''); }} />)}</View>
+                variant="line" selected={category === option} disabled={busy} onPress={() => { setCategory(option); setExpenseTag(''); if (kind === 'income') setNote(''); }} />)}</View>
               <Field label={kind === 'income' ? 'Income amount ($)' : 'Expense amount ($)'}
                 value={amount} change={setAmount} keyboardType="numbers-and-punctuation" maxLength={16} />
               {kind === 'income'
                 ? <IncomeSourceField key={household.id + '/' + category} household={household.id} category={category}
                   value={note} change={setNote} disabled={busy} />
-                : <Field label="Description" value={note} change={setNote} />}
+                : <>
+                  <ExpenseTagField key={household.id + '/' + category} household={household.id} category={category}
+                    value={expenseTag} change={setExpenseTag} disabled={busy} />
+                  <Field label={expenseTag.trim() ? 'Description (optional)' : 'Description'} value={note} change={setNote} />
+                </>}
               {kind === 'income' && category === 'gig' && <Text style={styles.mute}>
                 Enter the amount you want counted. The app does not subtract platform fees.
               </Text>}
@@ -766,7 +810,7 @@ const makeScreen = (color: Palette) => StyleSheet.create({
   authSocial: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8,
     borderTopColor: color.border, borderTopWidth: 1, paddingTop: 12 },
   brand: { color: color.dark, fontWeight: '900', letterSpacing: -0.25, fontSize: 21, flexShrink: 1 },
-  householdTools: { gap: 8 },
+  profileMember: { gap: 6, borderBottomWidth: 1, borderColor: color.border, paddingBottom: 10 },
   badge: { color: color.dark, backgroundColor: color.tint, paddingHorizontal: 9, paddingVertical: 5,
     borderRadius: 14, fontWeight: '800', fontSize: 11, letterSpacing: 0.8 },
   stats: { flexDirection: 'row', gap: 10, flexWrap: 'wrap' },

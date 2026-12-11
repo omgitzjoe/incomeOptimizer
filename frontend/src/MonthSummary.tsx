@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { dollars, kinds, monthRecords } from './api';
+import { dollars, entryLabel, kinds, monthRecords } from './api';
 import type { Kind, MonthlyRecord, Period, Totals } from './api';
+import { ExpenseTagField } from './IncomeSourceField';
 import { Button, Field, palettes, useTheme } from './ui';
 import type { Palette } from './ui';
 
@@ -11,13 +12,13 @@ const category: Record<string, string> = {
 };
 
 const choices = { income: ['paycheck', 'gig', 'other'], expense: ['vehicle', 'work'] };
-type Draft = { date: string; amount: string; category: string; note: string; work: string; total: string };
+type Draft = { date: string; amount: string; category: string; note: string; tag: string; work: string; total: string };
 const rowKey = (row: MonthlyRecord) => 'week_ending' in row ? row.person_id + ':' + row.week_ending : String(row.id);
 
 function initialDraft(row: MonthlyRecord): Draft {
   return 'week_ending' in row
-    ? { date: row.week_ending, amount: '', category: '', note: '', work: row.work_miles, total: row.total_miles }
-    : { date: row.entry_date, amount: row.amount, category: row.kind, note: row.note, work: '', total: '' };
+    ? { date: row.week_ending, amount: '', category: '', note: '', tag: '', work: row.work_miles, total: row.total_miles }
+    : { date: row.entry_date, amount: row.amount, category: row.kind, note: row.note, tag: row.tag ?? '', work: '', total: '' };
 }
 
 function AmountBars({ amounts }: { amounts: Totals }) {
@@ -97,7 +98,7 @@ export function MonthSummary({ title, month, totals, household, period, revision
       ? { ...identity, ...('week_ending' in row ? { date: row.week_ending } : {}) }
       : 'week_ending' in row && draft
         ? { ...identity, original_date: row.week_ending, date: draft.date, work_miles: draft.work, total_miles: draft.total }
-        : draft ? { ...identity, date: draft.date, category: draft.category, amount: draft.amount, note: draft.note } : identity;
+        : draft ? { ...identity, date: draft.date, category: draft.category, amount: draft.amount, note: draft.note, ...(kind === 'expense' ? { tag: draft.tag } : {}) } : identity;
     setMutating(true);
     setNotice(undefined);
     try {
@@ -130,7 +131,7 @@ export function MonthSummary({ title, month, totals, household, period, revision
             <Text style={styles.label}>{row.work_miles} / {row.total_miles} mi{row.business_use_pct == null ? '' : ' · ' + Number(row.business_use_pct) + '% business'}</Text>
             <Text style={styles.mute}>Week ending {row.week_ending} · {row.person}</Text>
           </> : <>
-            <Text style={styles.label}>{row.note} · {dollars(row.amount)}</Text>
+            <Text style={styles.label}>{entryLabel(row)} · {dollars(row.amount)}</Text>
             <Text style={styles.mute}>{row.entry_date} · {row.person} · {category[row.kind] || row.kind}</Text>
           </>}
           {draft ? <>
@@ -142,8 +143,13 @@ export function MonthSummary({ title, month, totals, household, period, revision
             </View> : <>
               <View style={styles.row}>{choices[kind].map((choice) => <Button key={choice}
                 text={category[choice]} variant="line" selected={choice === draft.category}
-                disabled={locked || mutating} onPress={() => change('category', choice)} />)}</View>
+                disabled={locked || mutating} onPress={() => {
+                  if (kind === 'expense' && choice !== draft.category) change('tag', '');
+                  change('category', choice);
+                }} />)}</View>
               <Field label="Edit amount ($)" value={draft.amount} change={(value) => change('amount', value)} keyboardType="numbers-and-punctuation" />
+              {kind === 'expense' && <ExpenseTagField key={draft.category} household={household} category={draft.category}
+                value={draft.tag} change={(value) => change('tag', value)} disabled={locked || mutating} />}
               <Field label={kind === 'income' ? 'Edit source' : 'Edit description'} value={draft.note} change={(value) => change('note', value)} />
             </>}
             <View style={styles.row}>

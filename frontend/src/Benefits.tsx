@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
-import { compareMedicaid, dollars, getAutomaticBenefits, readBenefitsHousehold, storeBenefitsHousehold } from './api';
+import { compareMedicaid, dollars, getAutomaticBenefits, readBenefitsHousehold } from './api';
 import type { BenefitsPeriod, MedicaidComparison } from './api';
 import { Button, Field, Heading, Panel, useTheme } from './ui';
 
 export const stateAgencyDirectory = 'https://www.medicaid.gov/about-us/where-can-people-get-help-medicaid-chip';
 
-const states = [
+export const states = [
   ['AL', 'Alabama'], ['AK', 'Alaska'], ['AZ', 'Arizona'], ['AR', 'Arkansas'],
   ['CA', 'California'], ['CO', 'Colorado'], ['CT', 'Connecticut'], ['DE', 'Delaware'],
   ['DC', 'District of Columbia'], ['FL', 'Florida'], ['GA', 'Georgia'], ['HI', 'Hawaii'],
@@ -27,6 +27,28 @@ export function PreviewNoticeText() {
     <Text style={styles.text}>Income Optimizer helps you keep records. It is not affiliated with a benefits agency. It does not determine eligibility or submit documents.</Text>
     <Text style={styles.text}>Use estimates at your own risk. Income limits, eligibility rules, and documentation requirements can change. Verify them with your state agency before relying on an estimate or submitting information.</Text>
     <Text style={styles.text}>Keep your own copies. No online storage is risk-free. Do not upload real documents to this preview. This notice does not waive any rights or duties that the law does not allow us to waive.</Text>
+  </>;
+}
+
+export function StatePicker({ value, onChange, disabled, onOpen, label }: {
+  value: string; onChange: (value: string) => void; disabled?: boolean; onOpen?: (open: boolean) => void; label?: string;
+}) {
+  const { styles } = useTheme();
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const current = states.find(([code]) => code === value)?.[1];
+  const queryText = query.trim().toLowerCase();
+  const matches = queryText ? states.filter(([code, name]) =>
+    code.toLowerCase() === queryText || name.toLowerCase().startsWith(queryText)).slice(0, 8) : [];
+  return <>
+    <Button text={label ?? (current ? 'Change state' : 'Choose your state')} variant="line" disabled={disabled} expanded={open}
+      onPress={() => { setOpen(!open); setQuery(''); onOpen?.(!open); }} />
+    {open && <>
+      <Field label="Search for a state" value={query} change={setQuery} placeholder="State name or postal code" maxLength={24} />
+      {queryText && !matches.length && <Text style={styles.mute}>No matching state.</Text>}
+      <View style={styles.row}>{matches.map(([code, name]) => <Button key={code} text={name} variant="line" disabled={disabled}
+        onPress={() => { onChange(code); setOpen(false); onOpen?.(false); }} />)}</View>
+    </>}
   </>;
 }
 
@@ -104,8 +126,8 @@ const tile = StyleSheet.create({
   metric: { flexGrow: 1, minWidth: 92 },
 });
 
-export function MedicaidCard({ asOf, householdId, refreshToken }: {
-  asOf: string; householdId?: number; refreshToken?: object;
+export function MedicaidCard({ asOf, householdId, refreshToken, openProfile }: {
+  asOf: string; householdId?: number; refreshToken?: object; openProfile: () => void;
 }) {
   const { styles } = useTheme();
   const [expanded, setExpanded] = useState<string>();
@@ -114,15 +136,10 @@ export function MedicaidCard({ asOf, householdId, refreshToken }: {
   const [size, setSize] = useState('');
   const [state, setState] = useState('');
   const [choosing, setChoosing] = useState(false);
-  const [query, setQuery] = useState('');
   const [verifiedStates, setVerifiedStates] = useState<string[]>();
   const stateName = states.find(([code]) => code === state)?.[1];
-  const queryText = query.trim().toLowerCase();
-  const matches = queryText ? states.filter(([code, name]) =>
-    code.toLowerCase() === queryText || name.toLowerCase().startsWith(queryText)).slice(0, 8) : [];
   const unsupported = !!state && !!verifiedStates && !verifiedStates.includes(state);
 
-  const [canSave, setCanSave] = useState(false);
   const [saved, setSaved] = useState<{ state: string; size: number }>();
   const [automatic, setAutomatic] = useState<BenefitsPeriod[]>([]);
   const [automaticFailed, setAutomaticFailed] = useState(false);
@@ -131,7 +148,6 @@ export function MedicaidCard({ asOf, householdId, refreshToken }: {
     let active = true;
     void readBenefitsHousehold().then((profile) => {
       if (!active) return;
-      setCanSave(profile.enabled);
       setVerifiedStates(profile.verified_states);
       if (profile.state) setState((old) => old || profile.state!);
       if (profile.state && profile.household_size !== null) {
@@ -185,7 +201,10 @@ export function MedicaidCard({ asOf, householdId, refreshToken }: {
       {detail && <PeriodDetail item={detail} />}
     </>}
     <Text style={styles.mute}>Income estimate only. Not an eligibility decision.</Text>
-    {!saved && !edit && <Text style={styles.text}>Set your state and household size to see estimates.</Text>}
+    {!saved && !edit && <>
+      <Text style={styles.text}>Set your state and household size in Profile for automatic estimates.</Text>
+      <Button text="Open Profile" variant="line" onPress={openProfile} />
+    </>}
     {!edit && saved && verifiedStates && !verifiedStates.includes(saved.state) && <Text accessibilityRole="link"
       style={styles.label} onPress={() => void Linking.openURL(stateAgencyDirectory)}>Find your state Medicaid agency</Text>}
     {edit && unsupported && <>
@@ -204,15 +223,9 @@ export function MedicaidCard({ asOf, householdId, refreshToken }: {
       </Text>}
     </View>}
     {edit ? <>
-      <Button text={stateName ? 'Change state' : 'Choose your state'} variant="line" disabled={busy} onPress={() => {
-        setChoosing((old) => !old); setQuery('');
-      }} />
-      {choosing && <>
-        <Field label="Search for a state" value={query} change={setQuery} placeholder="State name or postal code" maxLength={24} />
-        {queryText && !matches.length && <Text style={styles.mute}>No matching state.</Text>}
-        <View style={styles.row}>{matches.map(([code, name]) => <Button key={code} text={name} variant="line"
-          onPress={() => {setState(code); setChoosing(false); setManual(undefined); setMessage('');}} />)}</View>
-      </>}
+      <StatePicker value={state} disabled={busy} onOpen={setChoosing}
+        onChange={(code) => { setState(code); setManual(undefined); setMessage(''); }} />
+      <Text style={styles.mute}>These inputs are only for this estimate. To update your saved household, go to Profile.</Text>
       <Text style={styles.mute}>Use gross pay before withholding. Manual estimates are optional.</Text>
       <View style={styles.row}>
         {state && !unsupported && <Field label="Month (YYYY-MM)" value={month} change={(v) => {setMonth(v); setManual(undefined);}} maxLength={7} />}
@@ -221,19 +234,10 @@ export function MedicaidCard({ asOf, householdId, refreshToken }: {
       </View>
       <View style={styles.row}>
         <Button text="Compare manual estimate" disabled={busy || choosing || !state || unsupported || !month.trim() || !size.trim() || !income.trim()} onPress={() => void compare()} />
-        {canSave && <Button text="Save state and household size" variant="line" disabled={busy || choosing || !state || !size.trim()} onPress={() => {
-          setBusy(true); setMessage('');
-          void storeBenefitsHousehold(size.trim(), state).then((profile) => {
-            if (profile.state && profile.household_size !== null) setSaved({ state: profile.state, size: profile.household_size });
-            setMessage('State and household size saved. Your manual income estimate wasn’t stored.');
-          })
-            .catch((error: unknown) => setMessage(error instanceof Error ? error.message : 'Could not save household settings.'))
-            .finally(() => setBusy(false));
-        }} />}
       </View>
       {message && <Text accessibilityRole="alert" style={styles.text}>{message}</Text>}
-      <Button text="Hide setup and manual estimate" variant="line" disabled={busy} onPress={() => {setEdit(false); setChoosing(false);}} />
-    </> : <Button text={saved ? 'Settings & manual estimate' : 'Set up income check'}
+      <Button text="Hide manual estimate" variant="line" disabled={busy} onPress={() => {setEdit(false); setChoosing(false);}} />
+    </> : <Button text="Manual estimate"
       variant="line" onPress={() => setEdit(true)} />}
   </Panel>;
 }
