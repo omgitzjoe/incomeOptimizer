@@ -15,7 +15,8 @@ import { MedicaidCard, PreviewNoticeText } from './Benefits';
 import { AppearanceSwitch, Button, Field, Heading, Panel, ThemeProvider, palettes, useTheme } from './ui';
 import type { Palette } from './ui';
 
-const demoPeriod: Period = { start: '2026-01-01', end: '2026-12-31', vehicle_method: 'actual', rate: '' };
+const federalMileageRate = '0.76';
+const demoPeriod: Period = { start: '2026-01-01', end: '2026-12-31', vehicle_method: 'actual', rate: federalMileageRate };
 const title: Record<Kind, string> = { income: 'Income', expense: 'Business expense', mileage: 'Mileage' };
 const labels: Record<string, string> = {
   paycheck: 'Paycheck (W-2)', gig: 'Self-employment', other: 'Other income', work: 'Other business expense', vehicle: 'Vehicle',
@@ -82,11 +83,11 @@ function VehicleAmounts({ label, amounts }: { label: string; amounts: VehicleTot
   const screen = screens[mode];
   return <View style={screen.person}>
     <Text style={screen.personName}>{label}</Text>
-    {amounts ? <>
+    {amounts?.vehicle_expenses != null ? <>
       <Line label="Vehicle Expenses" value={dollars(amounts.vehicle_expenses)} />
       <Line label="Business Expenses" value={dollars(amounts.business_expenses)} />
       <Line label="Net Income" value={dollars(amounts.net)} />
-    </> : <Text style={styles.mute}>Enter a mileage rate and run the report to compare.</Text>}
+    </> : <Text style={styles.mute}>Not enough records to estimate this method.</Text>}
   </View>;
 }
 
@@ -319,7 +320,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
   const { styles, color, mode } = useTheme();
   const screen = screens[mode];
   const year = currentDate().slice(0, 4);
-  const initialPeriod: Period = signOut ? { start: year + "-01-01", end: currentDate(), vehicle_method: "actual", rate: "" } : demoPeriod;
+  const initialPeriod: Period = signOut ? { start: year + "-01-01", end: currentDate(), vehicle_method: "actual", rate: federalMileageRate } : demoPeriod;
   const [data, setData] = useState<Dashboard>();
   const [draft, setDraft] = useState<Period>(initialPeriod);
   const [applied, setApplied] = useState<Period>(initialPeriod);
@@ -336,6 +337,8 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
   const [personName, setPersonName] = useState('');
   const [manage, setManage] = useState(false);
   const [reportTools, setReportTools] = useState(false);
+  const [editRate, setEditRate] = useState(false);
+  const [rateInput, setRateInput] = useState(federalMileageRate);
   const [byPerson, setByPerson] = useState(false);
   const [filterKind, setFilterKind] = useState<Kind>('income');
   const [confirm, setConfirm] = useState<string>();
@@ -346,6 +349,14 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
 
   const household = data?.selected;
   const people = data?.rows || [];
+  const comparison = data?.vehicle_comparison;
+  const actualExpenses = comparison?.actual.vehicle_expenses;
+  const mileageExpenses = comparison?.mileage?.vehicle_expenses;
+  // A method with insufficient data is not the same as a $0 deduction.
+  const bothAvailable = actualExpenses != null && mileageExpenses != null;
+  const mileageFirst = mileageExpenses != null &&
+    (actualExpenses == null || Number(mileageExpenses) > Number(actualExpenses));
+  const sameEstimate = bothAvailable && Number(actualExpenses) === Number(mileageExpenses);
   const person = people.find((row) => row.person_id === personId) || people[0];
   const clear = () => { setAmount(''); setNote(''); setWork(''); setTotal(''); };
   const tell = (text: string, error = false, toTop = true) => {
@@ -517,7 +528,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
           <RemindersPanel key={household.id} household={household.id} people={people} asOf={currentDate()} revision={data} />
           <Panel>
             <Heading>Selected report</Heading>
-            <Text style={styles.mute}>{applied.start} through {applied.end} · {applied.vehicle_method === 'actual' ? 'Actual vehicle expenses' : 'Business mileage'}</Text>
+            <Text style={styles.mute}>{applied.start} through {applied.end} · Ledger totals use recorded expenses</Text>
           <View style={screen.stats}>
             {[
               ['Gross Income', dollars(data?.gross)],
@@ -528,14 +539,13 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
             </View>)}
           </View>
             <View style={styles.row}>
-              <Button text={reportTools ? 'Hide report settings' : 'Report settings and vehicle comparison'} variant="line"
+              <Button text={reportTools ? 'Hide report dates' : 'Report dates'} variant="line"
                 expanded={reportTools} onPress={() => setReportTools((open) => !open)} />
               <Button text={byPerson ? 'Hide by person' : 'View by person'} variant="line"
                 expanded={byPerson} onPress={() => setByPerson((open) => !open)} />
             </View>
           </Panel>
-          {reportTools && <>
-          <Panel>
+          {reportTools && <Panel>
             <Heading>Report settings</Heading>
             <View style={styles.row}>
               <Field label="Start date" placeholder="YYYY-MM-DD" value={draft.start} maxLength={10}
@@ -543,27 +553,42 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
               <Field label="End date (inclusive)" placeholder="YYYY-MM-DD" value={draft.end} maxLength={10}
                 change={(value) => setDraft({ ...draft, end: value })} />
             </View>
-            <Text style={styles.label}>Vehicle method used for totals</Text>
-            <View style={styles.row}>
-              <Button text="Actual expenses" variant="line" selected={draft.vehicle_method === 'actual'}
-                onPress={() => setDraft({ ...draft, vehicle_method: 'actual' })} />
-              <Button text="Business mileage" variant="line" selected={draft.vehicle_method === 'mileage'}
-                onPress={() => setDraft({ ...draft, vehicle_method: 'mileage' })} />
-            </View>
-            <Field label="Mileage rate for comparison" placeholder="0.725" value={draft.rate} maxLength={8}
-              keyboardType="decimal-pad" change={(value) => setDraft({ ...draft, rate: value })} />
-            <Text style={styles.mute}>This estimate uses one rate for all miles in the report. For a period where the official rate changed, check each rate period separately. Only the selected method counts in net income.</Text>
-            <Button text="Run report" disabled={busy} onPress={() => void run(async () => { await load(draft, household.id); setReportTools(false); })} />
-          </Panel>
-          {data?.vehicle_comparison && <Panel>
-            <Heading>Compare vehicle expenses</Heading>
-            <Text style={styles.mute}>Using {applied.vehicle_method === 'actual' ? 'actual expenses' : 'business mileage'} in the report. Never combine the two methods for the same vehicle.</Text>
-            <View style={screen.cards}>
-              <VehicleAmounts label="Actual expenses" amounts={data.vehicle_comparison.actual} />
-              <VehicleAmounts label="Business mileage" amounts={data.vehicle_comparison.mileage} />
-            </View>
-          </Panel>}
-          </>}
+             <Button text="Run report" disabled={busy} onPress={() => void run(async () => {
+               await load({ ...draft, rate: applied.rate }, household.id); setReportTools(false);
+             })} />
+           </Panel>}
+           {comparison && <Panel>
+             <Heading>Vehicle deduction comparison</Heading>
+             <Text style={styles.text}>{!bothAvailable ? 'Not enough information to compare both methods.'
+               : sameEstimate ? 'Both methods show the same estimated deduction.'
+               : mileageFirst ? 'Standard mileage gives the larger estimated deduction.'
+               : 'Actual work expenses give the larger estimated deduction.'}</Text>
+             <View style={screen.cards}>
+               {(mileageFirst ? ['mileage', 'actual'] as const : ['actual', 'mileage'] as const).map((method) =>
+                 <VehicleAmounts key={method} label={method === 'actual' ? 'Actual work expenses' : 'Standard mileage deduction'}
+                   amounts={comparison[method]} />)}
+             </View>
+             <Text style={styles.mute}>Based on records entered. Use one eligible method per vehicle, not both. This is an estimate, not a benefits or tax determination.</Text>
+             <Text style={styles.mute}>Comparison rate: ${Number(applied.rate)} per business mile. The IRS rate is $0.76 for July–December 2026 and $0.725 for January–June 2026.</Text>
+             {(applied.start < '2026-07-01' || applied.end > '2026-12-31') &&
+               <Text style={styles.mute}>This comparison uses one rate across the selected dates. Use separate date ranges and the rate in effect for each.</Text>}
+             <View style={styles.row}>
+               <Button text={editRate ? 'Cancel rate change' : 'Change mileage rate'} variant="line"
+                 expanded={editRate} disabled={busy} onPress={() => {
+                   setRateInput(applied.rate); setEditRate(!editRate);
+                 }} />
+             </View>
+             {editRate && <>
+               <Field label="Mileage rate for comparison" placeholder="0.76" value={rateInput} maxLength={8}
+                 keyboardType="decimal-pad" change={setRateInput} />
+               <View style={styles.row}>
+                 <Button text="Update comparison" disabled={busy || !rateInput.trim()}
+                   onPress={() => void run(async () => {
+                     await load({ ...applied, rate: rateInput.trim() }, household.id); setEditRate(false);
+                   })} />
+               </View>
+             </>}
+           </Panel>}
           {byPerson && <>
           <Panel>
             <Heading>By person</Heading>
@@ -578,7 +603,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
 
         {household && tab === 'View History' && <Panel>
           <Heading>Monthly history</Heading>
-          <Text style={styles.mute}>Monthly figures through {data?.as_of} for the vehicle method selected in Overview.</Text>
+          <Text style={styles.mute}>Monthly ledger figures through {data?.as_of}, using recorded expenses.</Text>
           {[...(data?.monthly || [])].reverse().map((row) => <MonthSummary
             key={household.id + ':' + row.month + ':' + JSON.stringify(applied)}
             household={household.id} period={applied} month={row.month} totals={row} revision={data} locked={busy} onChangeRecord={changeHistoryRecord}

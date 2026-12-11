@@ -20,13 +20,28 @@ try {
   assert.equal(await head('By person').count(),0);
   await button('View by person').click(); await head('By person').waitFor();
   await button('Hide by person').click();
-  await button('Report settings and vehicle comparison').click();
-  await head('Compare vehicle expenses').waitFor();
-  await button('Business mileage').first().click();
+  await head('Vehicle deduction comparison').waitFor();
+  await see('Actual work expenses');
+  await see('Standard mileage deduction');
+  await page.getByText(/^Comparison rate: \$0\.76 per business mile/).waitFor();
+  await button('Change mileage rate').click();
   await page.getByRole('textbox',{name:'Mileage rate for comparison'}).fill('.725');
   const report = page.waitForResponse(r => r.url().includes('/dashboard?') && r.url().includes('rate=.725') && r.ok());
-  await button('Run report').click(); await report;
-  await button('Report settings and vehicle comparison').waitFor();
+  await button('Update comparison').click();
+  const comparisonReport = await (await report).json();
+  const methods = comparisonReport.vehicle_comparison;
+  const actual = methods.actual.vehicle_expenses;
+  const mileage = methods.mileage.vehicle_expenses;
+  const largerMileage = mileage != null && (actual == null || Number(mileage) > Number(actual));
+  await page.getByText(/^Comparison rate: \$0\.725 per business mile/).waitFor();
+  const order = await page.getByText(/^(Actual work expenses|Standard mileage deduction)$/).allTextContents();
+  assert.deepEqual(order, largerMileage
+    ? ['Standard mileage deduction', 'Actual work expenses']
+    : ['Actual work expenses', 'Standard mileage deduction']);
+  await button('Report dates').click();
+  await button('Run report').click();
+  await button('Report dates').waitFor();
+  await page.getByText(/^Comparison rate: \$0\.725 per business mile/).waitFor();
   await button('Manage reminders').click();
   await page.getByRole('textbox',{name:'Reminder name',exact:true}).fill('Weekly record fixture');
   const yesterday = new Date();
