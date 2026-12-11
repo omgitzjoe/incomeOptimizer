@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import type { PropsWithChildren } from 'react';
-import { Platform, Pressable, StyleSheet, Text, TextInput, View, useColorScheme } from 'react-native';
+import { Modal, Platform, Pressable, StyleSheet, Text, TextInput, View, useColorScheme } from 'react-native';
 import type { KeyboardTypeOptions } from 'react-native';
 
 export const palettes = {
@@ -65,6 +65,27 @@ export function AppearanceSwitch() {
       <Button text="Dark" variant="line" selected={mode === 'dark'} onPress={() => setMode('dark')} />
     </View>
   </View>;
+}
+
+export function ExpenseDuplicatePrompt({ message, busy, cancel, confirm }: {
+  message?: string; busy: boolean; cancel: () => void; confirm: () => void;
+}) {
+  const { styles } = useTheme();
+  return <Modal transparent visible={Boolean(message)} animationType="fade" onRequestClose={cancel}>
+    <View style={StyleSheet.absoluteFill} accessibilityViewIsModal>
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: '#0009' }]} />
+      <View style={{ flex: 1, justifyContent: 'center', padding: 20 }}>
+        <View style={[styles.panel, { width: '100%', maxWidth: 420, alignSelf: 'center' }]}>
+          <Heading>Possible duplicate expense</Heading>
+          <Text accessibilityRole="alert" style={styles.text}>{message} Save anyway only if this is a separate expense.</Text>
+          <View style={styles.row}>
+            <Button text="Review expense" variant="line" disabled={busy} onPress={cancel} />
+            <Button text="Save anyway" disabled={busy} onPress={confirm} />
+          </View>
+        </View>
+      </View>
+    </View>
+  </Modal>;
 }
 
 export function Panel({ children }: PropsWithChildren) {

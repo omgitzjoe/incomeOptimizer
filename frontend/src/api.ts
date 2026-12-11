@@ -11,7 +11,7 @@ export type Person = Totals & {
   business_use_pct: string | null; vehicle_expenses: string | null; self_employment_net: string | null;
 };
 export type Entry = { id: number; entry_date: string; note: string; kind: string; amount: string; person: string; tag?: string | null };
-export type Mileage = { person_id: number; week_ending: string; person: string; work_miles: string; total_miles: string; business_use_pct: string | null };
+export type Mileage = { person_id: number; week_ending: string; vehicle?: string; person: string; work_miles: string; total_miles: string; business_use_pct: string | null };
 export type Dashboard = Partial<Totals> & {
   households: Household[]; selected?: Household; rows?: Person[]; archived_people?: { id: number; name: string }[]; self_person_id?: number | null;
   income?: Entry[]; expenses?: Entry[]; mileage?: Mileage[];
@@ -31,6 +31,8 @@ const base = Platform.OS === 'web' ? '' : (
 if (auth && Platform.OS !== 'web' && !base.startsWith('https://')) {
   throw new Error('Configure the HTTPS API URL for the cloud mobile app.');
 }
+
+export class PossibleDuplicateExpense extends Error {}
 
 async function request<T>(path: string, data?: Record<string, string>): Promise<T> {
   const controller = new AbortController();
@@ -52,6 +54,9 @@ async function request<T>(path: string, data?: Record<string, string>): Promise<
       throw new Error('The server returned an unexpected response.');
     }
     const json = await response.json();
+    if (response.status === 409 && json.code === 'POSSIBLE_DUPLICATE_EXPENSE') {
+      throw new PossibleDuplicateExpense(json.error);
+    }
     if (!response.ok) throw new Error(json.error || 'That request could not be completed.');
     return json as T;
   } finally {
@@ -126,16 +131,3 @@ export type BenefitsPeriod = MedicaidComparison & { as_of: string; ongoing: bool
 export const getAutomaticBenefits = (household: number, asOf: string) =>
   request<{ configured: boolean; periods: BenefitsPeriod[] }>(
     `/households/${household}/benefits/summary?as_of=${encodeURIComponent(asOf)}`);
-
-
-export type EntryReminder = {
-  id: number; person_id: number; person: string; label: string; kind: Kind; cadence: 'weekly' | 'biweekly' | 'monthly';
-  matching_note: string; first_due: string; due: string; open_due: string | null; status: 'due_today' | 'overdue' | 'upcoming';
-};
-export const listReminders = (household: number, asOf: string) =>
-  request<{ enabled: boolean; reminders: EntryReminder[]; sunday_check?: { checked_for: string; missing_count: number } | null }>(`/households/${household}/reminders?as_of=${encodeURIComponent(asOf)}`);
-export const createReminder = (household: number, fields: Record<string, string>) =>
-  request<{ saved: boolean }>(`/households/${household}/reminders`, fields);
-export const actOnReminder = (household: number, id: number, action: 'skip' | 'remove', asOf: string, due?: string) =>
-  request<{ saved: boolean }>(`/households/${household}/reminders/${id}/${action}?as_of=${encodeURIComponent(asOf)}`,
-    action === 'remove' ? { confirm: 'yes' } : { due: due || '' });

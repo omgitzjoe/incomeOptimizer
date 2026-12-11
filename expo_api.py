@@ -18,7 +18,7 @@ from werkzeug.exceptions import HTTPException
 from cloud_auth import AuthUnavailable, verify_user
 from entry_reminders import change_reminder, configured as reminders_configured, create_reminder, list_reminders
 from web_app import (
-    ENTRY_TABLES, InputError, add_record, connection, dashboard_data, day, key, label, remove_record, report_period, update_record,
+    ENTRY_TABLES, InputError, PossibleDuplicateExpense, add_record, connection, dashboard_data, day, key, label, remove_record, report_period, update_record,
 )
 
 from monthly_details import get_month
@@ -141,9 +141,14 @@ def create_api(*, owner_preview=False):
     def bad_input(error):
         return jsonify(error=str(error)), 400
 
+    @app.errorhandler(PossibleDuplicateExpense)
+    def expense_duplicate(_error):
+        return jsonify(code="POSSIBLE_DUPLICATE_EXPENSE",
+                       error="A similar expense is already logged for that date and amount."), 409
+
     @app.errorhandler(psycopg.errors.UniqueViolation)
     def duplicate(_error):
-        return jsonify(error="That person already has mileage for this week-ending date."), 409
+        return jsonify(error="That person already has mileage for this vehicle and week-ending date."), 409
 
     @app.errorhandler(psycopg.Error)
     def unavailable(_error):
@@ -393,20 +398,30 @@ def create_api(*, owner_preview=False):
             raise InputError("That household member was not found.")
         return jsonify(saved=True)
 
+    def expense_write_scope(conn, household, kind):
+        if kind == "expense" and cloud and not conn.execute("""
+            SELECT 1 FROM income_optimizer.households WHERE id=%s AND owner_id=%s
+        """, (household, g.user_id)).fetchone():
+            raise InputError("That household was not found.")
+
     @app.post("/api/v1/households/<household>/records/<kind>")
     def add(household, kind):
         if kind not in (*ENTRY_TABLES, "mileage"):
             return jsonify(error="Unknown record type."), 404
+        household_id = key(household)
         with ledger() as conn:
-            add_record(conn, body(), key(household), kind)
+            expense_write_scope(conn, household_id, kind)
+            add_record(conn, body(), household_id, kind, warn_duplicate=True)
         return jsonify(saved=True), 201
 
     @app.post("/api/v1/households/<household>/records/<kind>/update")
     def update(household, kind):
         if kind not in (*ENTRY_TABLES, "mileage"):
             return jsonify(error="Unknown record type."), 404
+        household_id = key(household)
         with ledger() as conn:
-            update_record(conn, body(), key(household), kind)
+            expense_write_scope(conn, household_id, kind)
+            update_record(conn, body(), household_id, kind, warn_duplicate=True)
         return jsonify(updated=True)
 
     @app.post("/api/v1/households/<household>/records/<kind>/remove")

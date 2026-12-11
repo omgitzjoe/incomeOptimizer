@@ -22,10 +22,10 @@ def get_month(conn, household, month, as_of, kind, offset):
     parameters = (household, first, last, PAGE_SIZE + 1, offset)
     if kind == "mileage":
         rows = conn.execute("""
-            SELECT p.id AS person_id, p.name AS person, m.week_ending, m.work_miles, m.total_miles
+            SELECT p.id AS person_id, p.name AS person, m.week_ending, m.vehicle, m.work_miles, m.total_miles
             FROM income_optimizer.mileage_weeks m JOIN income_optimizer.people p ON p.id = m.person_id
             WHERE p.household_id = %s AND NOT p.archived AND m.week_ending BETWEEN %s AND %s
-            ORDER BY m.week_ending DESC, p.id LIMIT %s OFFSET %s
+            ORDER BY m.week_ending DESC, p.id, m.vehicle LIMIT %s OFFSET %s
         """, parameters).fetchall()
         for row in rows:
             row["business_use_pct"] = business_use(row["work_miles"], row["total_miles"])

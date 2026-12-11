@@ -54,7 +54,7 @@ Open the local Expo Go development URL on the connected phone. In Bash, set the 
 
 Use a dedicated Supabase project with MFA on its owner account. The app has ordinary user sessions and no app-wide administrator role.
 
-1. On an empty project, apply `db/schema.sql` as the database owner. Create a dedicated `income_cloud` login with a unique generated password, no privileged role memberships and no ownership of application objects. Then apply `db/cloud_auth.sql`, `db/ledger_record_updates.sql`, `db/entry_reminders.sql`, `db/sunday_reminder_check.sql`, `db/household_person_archive.sql`, `db/profile_member_names.sql`, `db/income_sources.sql`, and `db/expense_tags.sql` in that order as the database owner. Skip the demo seed. Keep `income_optimizer` out of Supabase's exposed Data API schemas.
+1. On an empty project, apply `db/schema.sql` as the database owner. Create a dedicated `income_cloud` login with a unique generated password, no privileged role memberships and no ownership of application objects. Then apply `db/cloud_auth.sql`, `db/ledger_record_updates.sql`, `db/entry_reminders.sql`, `db/sunday_reminder_check.sql`, `db/household_person_archive.sql`, `db/profile_member_names.sql`, `db/income_sources.sql`, `db/expense_tags.sql`, and `db/mileage_vehicle_labels.sql` in that order as the database owner. Skip the demo seed. Keep `income_optimizer` out of Supabase's exposed Data API schemas.
 2. Enable email confirmation, configure production SMTP, and put `{{ .Token }}` in both the **Confirm sign up** and **Magic link or OTP** templates so first-time and returning users receive a code. Set the email OTP lifetime to 600 seconds and configure Auth rate limits. Match the project’s Email OTP length with `EXPO_PUBLIC_SUPABASE_EMAIL_CODE_LENGTH` at build time (default: 6; for the UrbanHustler project use 8). Disable anonymous Auth. The app verifies sessions against Supabase Auth and creates the user's private household on first sign-in. Household invites are reserved for a later release.
 3. Set the API environment below. Supply the database connection string from your host's secret store, and use the Supabase database CA and a hostname that matches the certificate. Enable SSL enforcement for PostgreSQL in Supabase. The API requires certificate-verified TLS and checks that it is using the restricted role with row-level security active.
 
@@ -129,7 +129,7 @@ Use PostgreSQL 17 and Python 3.10 or newer. On a local installation, run these a
 
 ```sh
 createdb income_optimizer_demo
-psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/schema.sql -f db/entry_reminders.sql -f db/sunday_reminder_check.sql -f db/household_person_archive.sql -f db/profile_member_names.sql -f db/income_sources.sql -f db/expense_tags.sql
+psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/schema.sql -f db/entry_reminders.sql -f db/sunday_reminder_check.sql -f db/household_person_archive.sql -f db/profile_member_names.sql -f db/income_sources.sql -f db/expense_tags.sql -f db/mileage_vehicle_labels.sql
 psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/demo.sql
 python -m pip install -r requirements.txt
 ```
@@ -149,7 +149,7 @@ python python_companion.py households
 python python_companion.py report --household 1 --start 2026-01-01 --end 2026-12-31 --mileage-rate 0.50
 ```
 
-Both dates are inclusive. The mileage rate selects the business-mileage method instead of actual vehicle costs. Use one rate only for a period to which it applies. Weekly mileage is assigned by week-ending date; it is not prorated across months. Costs and mileage are pooled per person, not tracked by separate vehicles. Reports are for recordkeeping, not tax or benefits decisions.
+Both dates are inclusive. The mileage rate selects the business-mileage method instead of actual vehicle costs. Use one rate only for a period to which it applies. Weekly mileage is assigned by week-ending date; it is not prorated across months. Mileage can be labeled per vehicle, with one entry per driver, vehicle and week. Leave the label blank for unassigned mileage. Actual-expense allocation still pools costs and mileage per person, not separately by vehicle. Reports are for recordkeeping, not tax or benefits decisions.
 
 Run the SQL regression checks on the same demo database:
 
@@ -172,18 +172,19 @@ The original proposal is historical. This is a fresh PostgreSQL schema, not an a
 2. Scope all app configuration to **Preview** only. Use the Cloud mode variables above, the owner UUID, `INCOME_VERCEL_PREVIEW=1`, and `INCOME_DATABASE_CA_PEM` containing the Supabase database CA certificate instead of a local CA path. Vercel supplies `VERCEL_URL`; the app derives its allowed hostname from that value. Use the restricted session-pooler PostgreSQL connection and keep its credential in the host’s secret store.
 3. Build with the public Supabase URL/key and code length (eight for the current test project). Deploy without `--prod`. Verify a signed-out request to the preview URL hits Vercel’s sign-in wall before any financial data or app secrets are connected. After connecting the test database, repeat the access check and run the fictional $20 test described above. Production URLs do not serve the app.
 
-### Entry reminders
+### Sunday entry check
 
-Apply `db/entry_reminders.sql` to the disposable local demo to enable reminders
-there. In Overview, choose the person, type of entry, first deadline and
-frequency. A matching entry dated after the previous deadline and on or before
-the current deadline satisfies it. A source or description match is optional
-and exact (case-insensitive). Each reminder shows the latest missed deadline;
-skip a deadline without deleting the schedule. Reminders are private. Apply `db/sunday_reminder_check.sql` after the reminders
-migration to enable the weekly count. On the hosted owner preview, apply
-`db/schedule_sunday_reminder_check.sql` separately. Apply `db/household_person_archive.sql` after `db/sunday_reminder_check.sql` before running the updated app. Apply `db/profile_member_names.sql` after the archive migration. In **Profile → Household members**, confirm removal to hide a member from totals, history and reminders, or use **Restore** to return their saved records. This does not link or unlink separate logins. The job runs at 9 a.m.
-Mountain time on Sunday, checks deadlines through Saturday, and stores only an
-aggregate. Nothing is sent directly by PostgreSQL; native phone push is not enabled.
+The hosted owner preview runs its background check at **9 a.m. Mountain on Sunday**
+against existing expected-entry rules, through Saturday. It stores only an
+aggregate; the Overview no longer has a reminders panel. Nothing is sent
+directly by PostgreSQL; native phone push is not enabled. Without expected-entry
+rules the check has nothing to compare.
+
+Apply `db/entry_reminders.sql`, `db/sunday_reminder_check.sql`, and
+`db/household_person_archive.sql` in order. Install the hosted job separately
+with `db/schedule_sunday_reminder_check.sql`. In **Profile → Household members**,
+removing an active member hides their records from totals, history, and the
+Sunday check; **Restore** brings their saved records back.
 
 ### Browser smoke test (fictional data only)
 
@@ -203,6 +204,7 @@ viewport widths. Run the PostgreSQL/API suite separately.
 
 ### Benefits workspace (private preview)
 
+- **Possible duplicate expenses** warn before a matching record is added or an edit creates a match. Choose **Review expense** to keep the draft without saving, or **Save anyway** for two genuine expenses.
 - **Business expenses** can use optional saved tags in the Expo app. Vehicle and Other business expense have separate lists. Tags label records but do not change the calculations. A description is required only when no tag is entered.
 - **View History** expands each month that has records into gross, expense and net bars and the associated income, expense and mileage records. Use **Edit** or **Remove** beside a record, including on later pages. An edit keeps the record attached to the same person. A partial month uses the same cutoff date for amounts and records. The mileage option applies the entered custom rate uniformly; use separate calculations for official rate periods when needed.
 - **Idaho Medicaid income check** compares recorded or manually entered income and a confirmed household size with the [Idaho Adult Medicaid including Expansion table](https://healthandwelfare.idaho.gov/medicaid-program-income-limits). It is not an eligibility or legal decision. Only verified 2026 months are supported; add dated schedules for later years and other programs. The estimate is not stored.

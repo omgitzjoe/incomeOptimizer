@@ -80,20 +80,8 @@ try {
   await button('Run report').click();
   await button('Report dates').waitFor();
   await page.getByText(/^Comparison rate: \$0\.725 per business mile/).waitFor();
-  await button('Manage reminders').click();
-  await page.getByRole('textbox',{name:'Reminder name',exact:true}).fill('Weekly record fixture');
-  const yesterday = new Date();
-  yesterday.setDate(yesterday.getDate() - 1);
-  await page.getByRole('textbox',{name:'First deadline',exact:true}).fill(
-    [yesterday.getFullYear(), yesterday.getMonth()+1, yesterday.getDate()]
-      .map(n => String(n).padStart(2, '0')).join('-'));
-  await page.getByRole('textbox',{name:'Exact source (optional)',exact:true}).fill('Expected-fixture-source');
-  await button('Add reminder').click(); await see('Reminder added.');
-  await page.getByText(/^Overdue since /).first().waitFor();
-  await button('Skip this deadline').click(); await see('Deadline skipped.');
-  await page.getByText(/^Next due /).first().waitFor();
-  await button('Remove reminder').click();
-  await button('Confirm reminder removal').click(); await see('Reminder removed.');
+  assert.equal(await head('Entry reminders').count(),0);
+  assert.equal(await button('Manage reminders').count(),0);
   await button('Log a record').click();
   await page.getByRole('textbox',{name:'Date',exact:true}).fill('2026-01-19');
   await page.getByRole('textbox',{name:'Income amount ($)',exact:true}).fill('.50');
@@ -150,11 +138,23 @@ try {
   await button('Save business expense').click(); await see('Record saved.');
   await button('No saved tag (enter manually) ▾').click();
   await button('Browser fuel fixture').click(); await button('Browser fuel fixture ▾').waitFor();
+  const amount = page.getByRole('textbox',{name:'Expense amount ($)',exact:true});
+  await amount.fill('12.50');
+  await page.getByRole('textbox',{name:'Description (optional)',exact:true}).fill('Different receipt');
+  await button('Save business expense').click();
+  await head('Possible duplicate expense').waitFor();
+  await button('Review expense').click();
+  assert.equal(await amount.inputValue(), '12.50');
+  await button('Save business expense').click();
+  await head('Possible duplicate expense').waitFor();
+  await button('Save anyway').click();
+  await see('Record saved.');
   await button('View History').click();
   const january = page.getByRole('button',{name:/January 2026.*Show details/i});
   if (await january.count()) await january.click();
   await button('Expenses').click();
   await see('Browser fuel fixture · Test receipt · $12.50');
+  await see('Browser fuel fixture · Different receipt · $12.50');
   await page.getByText('Browser fuel fixture · Test receipt · $12.50',{exact:true}).locator('..').getByRole('button',{name:'Edit',exact:true}).click();
   await page.getByRole('textbox',{name:'Edit description',exact:true}).fill('Edited receipt');
   await button('Save changes').click();
@@ -201,8 +201,29 @@ try {
     await page.setViewportSize({width,height:790});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth), 'overflow at '+width);
   }
+  // Two vehicles are distinct records for the same person and ending date.
+  await button('Log a record').click(); await button('Mileage').click();
+  for (const vehicle of ['Fixture sedan', 'Fixture wagon']) {
+    await page.getByRole('textbox',{name:'Week ending',exact:true}).fill('2026-01-24');
+    await page.getByRole('textbox',{name:'Vehicle (optional)',exact:true}).fill(vehicle);
+    await page.getByRole('textbox',{name:'Work miles',exact:true}).fill('10');
+    await page.getByRole('textbox',{name:'Total miles',exact:true}).fill('20');
+    const savedMileage = page.waitForResponse(r => r.url().endsWith('/records/mileage') && r.status() === 201);
+    await button('Save mileage').click(); await savedMileage; await see('Record saved.');
+  }
+  await button('View History').click();
+  await page.getByRole('button',{name:/January 2026.*Show details/i}).click();
+  await button('Mileage').click();
+  const sedan = page.getByText(/Week ending 2026-01-24 .*Fixture sedan$/).locator('..');
+  const wagon = page.getByText(/Week ending 2026-01-24 .*Fixture wagon$/).locator('..');
+  await sedan.getByRole('button',{name:'Edit',exact:true}).click();
+  await page.getByRole('textbox',{name:'Edit work miles',exact:true}).fill('12');
+  await button('Save changes').click(); await see('Record updated.');
+  await wagon.getByRole('button',{name:'Remove',exact:true}).click();
+  await button('Confirm removal').click(); await wagon.waitFor({state:'detached'});
+  await sedan.waitFor();
   assert.deepEqual(errors,[]);
-  console.log('Browser: overview, report, cents entry, history refresh, deletion, forms, theme persistence, stale Medicaid request, four widths passed');
+  console.log('Browser: overview, duplicate expense review and override, separate mileage vehicles, history edits, forms, theme and Medicaid passed at four widths');
 } finally {
   await browser.close();
 }
