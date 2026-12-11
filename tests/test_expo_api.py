@@ -8,6 +8,58 @@ from expo_api import create_api
 
 @unittest.skipUnless(os.getenv("PGDATABASE", "").endswith("_expo_test"), "requires disposable *_expo_test database")
 class ExpoAPI(unittest.TestCase):
+    def test_saved_income_sources_are_reusable_and_category_scoped(self):
+        client = create_api().test_client()
+        root = "/api/v1/households/1"
+        path = root + "/income-sources"
+        post = lambda name, category="paycheck": client.post(path, json={"name": name, "category": category})
+        self.assertEqual(post("   ").status_code, 400)
+        self.assertEqual(post("Invalid", "expense").status_code, 400)
+        self.assertEqual(post("  Fictional payroll  ").status_code, 201)
+        self.assertEqual(post("FICTIONAL PAYROLL").json, {"name": "Fictional payroll"})
+        self.assertEqual(post("Fictional freelance", "gig").status_code, 201)
+        self.assertEqual(post("Fixture rewards", "other").status_code, 201)
+        reopened = create_api().test_client()
+        for category, source in (("paycheck", "Fictional payroll"), ("gig", "Fictional freelance"), ("other", "Fixture rewards")):
+            self.assertIn(source, reopened.get(path + "?category=" + category).json["sources"])
+        self.assertNotIn("Fictional payroll", reopened.get(path + "?category=gig").json["sources"])
+        row = dict(person="1", date="2026-01-19", amount="2", category="other", note="A one-time gift")
+        self.assertEqual(client.post(root + "/records/income", json=row).status_code, 201)
+        self.assertNotIn(row["note"], reopened.get(path + "?category=other").json["sources"])
+
+    def test_household_members_can_be_archived_and_restored_without_deleting_records(self):
+        from datetime import date, timedelta
+
+        client = create_api().test_client()
+        household = client.post("/api/v1/households", json={"name": "Archive fixture"}).json["id"]
+        root = f"/api/v1/households/{household}"
+        person = client.post(root + "/people", json={"name": "Retain records"}).json["id"]
+        today = date.today()
+        current = today.isoformat()
+        query = f"?household={household}&start={today.replace(day=1)}&end={current}"
+        pay = dict(person=str(person), date=current, category="paycheck", amount="100", note="Preserve")
+        records = root + "/records/income"
+        reminders = root + "/reminders"
+        self.assertEqual(client.post(records, json=pay).status_code, 201)
+        self.assertEqual(client.post(reminders, json=dict(person=str(person), label="Weekly",
+            kind="expense", cadence="weekly", first_due=(today-timedelta(days=1)).isoformat())).status_code, 201)
+        history = root + f"/history/{current[:7]}?kind=income&end={current}"
+        self.assertTrue(client.get(history).json["records"])
+
+        action = root + f"/people/{person}/"
+        self.assertEqual(client.post(action + "archive", json={}).status_code, 400)
+        self.assertEqual(client.post(action + "archive", json={"confirm":"yes"}).status_code, 200)
+        data = client.get("/api/v1/dashboard" + query).json
+        self.assertEqual(data["rows"], [])
+        self.assertEqual(data["income"], [])
+        self.assertEqual(data["archived_people"], [{"id":person,"name":"Retain records"}])
+        self.assertEqual(client.get(history).json["records"], [])
+        self.assertEqual(client.get(reminders).json["reminders"], [])
+        self.assertEqual(client.post(records, json=pay).status_code, 400)
+        self.assertEqual(client.post(action + "restore", json={}).status_code, 200)
+        self.assertEqual(client.get("/api/v1/dashboard" + query).json["income"][0]["note"], "Preserve")
+        self.assertEqual(len(client.get(reminders).json["reminders"]), 1)
+
     def test_expected_entries_reminder_lifecycle(self):
         from datetime import datetime, timedelta, timezone
 

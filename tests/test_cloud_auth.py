@@ -118,11 +118,34 @@ class HouseholdIsolation(unittest.TestCase):
                                   {"confirm":"yes"}).status_code, 400)
 
 
+            source_path = f"/households/{aid}/income-sources"
+            source = {"category": "paycheck", "name": "Private employer fixture"}
+            self.assertEqual(call(source_path, "alice", source).status_code, 201)
+            self.assertEqual(call(source_path + "?category=paycheck", "alice").json["sources"], [source["name"]])
+            self.assertEqual(call(source_path + "?category=paycheck", "bob").status_code, 400)
+
+            archive = f"/households/{aid}/people/{pid}/archive"
+            self.assertEqual(call(archive, "bob", {"confirm":"yes"}).status_code, 400)
+            self.assertEqual(call(archive, "alice", {"confirm":"yes"}).status_code, 200)
+            self.assertEqual(dashboard("alice").json["income"], [])
+            self.assertEqual(dashboard("alice").json["archived_people"][0]["id"], pid)
+            self.assertEqual(call(f"/households/{aid}/people/{pid}/restore", "alice", {}).status_code, 200)
+            self.assertEqual(dashboard("alice").json["income"][0]["id"], entry)
+
             # Even a household membership row grants no authority to change a private entry.
             with closing(connect()) as admin, admin.transaction():
                 admin.execute("INSERT INTO income_optimizer.household_members VALUES (%s,%s)", (aid, USERS["bob"]))
             try:
                 self.assertEqual(call(f"/households/{aid}/records/income/update", "bob", edit).status_code, 400)
+                self.assertEqual(call(source_path + "?category=paycheck", "bob").status_code, 400)
+                self.assertEqual(call(source_path, "bob", source).status_code, 400)
+                self.assertEqual(call(archive, "bob", {"confirm":"yes"}).status_code, 400)
+                with closing(connect()) as non_owner, non_owner.transaction():
+                    non_owner.execute("SET LOCAL ROLE income_cloud")
+                    non_owner.execute("SELECT set_config('income.user_id', %s, true)", (str(USERS["bob"]),))
+                    self.assertEqual(non_owner.execute(
+                        "UPDATE income_optimizer.people SET archived=true WHERE id=%s", (pid,)
+                    ).rowcount, 0)
             finally:
                 with closing(connect()) as admin, admin.transaction():
                     admin.execute("DELETE FROM income_optimizer.household_members WHERE household_id=%s AND user_id=%s",

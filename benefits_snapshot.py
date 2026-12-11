@@ -23,7 +23,7 @@ def snapshot(conn, household, state, size, today=None):
                 SELECT count(*) AS entries
                 FROM income_optimizer.income_entries i
                 JOIN income_optimizer.people p ON p.id = i.person_id
-                WHERE p.household_id = %s AND i.received_on BETWEEN %s AND %s
+                WHERE p.household_id = %s AND NOT p.archived AND i.received_on BETWEEN %s AND %s
             """, (household, start, end)).fetchone()
             if not counts["entries"]:
                 reason = "no_income_records"

@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ComponentRef } from 'react';
-import { ActivityIndicator, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import type { ComponentProps, ComponentRef } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
-  acceptPreviewNotice, getPreviewNotice, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, remove, update,
+  acceptPreviewNotice, getPreviewNotice, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, changePerson, remove, update,
 } from './api';
 import type { Dashboard, Kind, Period, Person, Totals, VehicleTotal } from './api';
 import { auth, createRecoveryAuth, emailCodeLength, existingAccountsOnly, socialProviders, takeSocialCallback } from './auth';
 import type { SocialProvider } from './auth';
+import { IncomeSourceField } from './IncomeSourceField';
 import { DocumentResources } from './DocumentResources';
 import { MonthSummary } from './MonthSummary';
 import { RemindersPanel } from './RemindersPanel';
@@ -15,7 +16,8 @@ import { MedicaidCard, PreviewNoticeText } from './Benefits';
 import { AppearanceSwitch, Button, Field, Heading, Panel, ThemeProvider, palettes, useTheme } from './ui';
 import type { Palette } from './ui';
 
-const demoPeriod: Period = { start: '2026-01-01', end: '2026-12-31', vehicle_method: 'actual', rate: '' };
+const federalMileageRate = '0.76';
+const demoPeriod: Period = { start: '2026-01-01', end: '2026-12-31', vehicle_method: 'actual', rate: federalMileageRate };
 const title: Record<Kind, string> = { income: 'Income', expense: 'Business expense', mileage: 'Mileage' };
 const labels: Record<string, string> = {
   paycheck: 'Paycheck (W-2)', gig: 'Self-employment', other: 'Other income', work: 'Other business expense', vehicle: 'Vehicle',
@@ -49,20 +51,31 @@ function milesText(work: string | null, total: string | null, percent: string | 
   return work + ' / ' + total + (percent == null ? ' (use unknown)' : ' (' + Number(percent) + '% business)');
 }
 
+function hasValue(value?: string | null) {
+  return value != null && value.trim() !== '' && Number.isFinite(Number(value)) && Number(value) !== 0;
+}
+
 function PersonCard({ person }: { person: Person }) {
   const { styles, mode } = useTheme();
   const screen = screens[mode];
+  const amounts = [
+    ['Paychecks (W-2)', person.paycheck_income],
+    ['Self-employment', person.gig_income],
+    ['Other income', person.other_income],
+    ['Vehicle Expenses', person.vehicle_expenses],
+    ['Business Expenses', person.business_expenses],
+    ['Net Income', person.net],
+    ['Net self-employment', person.self_employment_net],
+  ] as const;
+  const visible = amounts.filter(([, value]) => hasValue(value));
+  const showMileage = hasValue(person.work_miles) || hasValue(person.total_miles);
   return <View style={screen.person}>
     <Text style={screen.personName}>{person.person_name}</Text>
-    <Line label="Paychecks (W-2)" value={dollars(person.paycheck_income)} />
-    <Line label="Self-employment" value={dollars(person.gig_income)} />
-    <Line label="Other income" value={dollars(person.other_income)} />
-    <Line label="Work / total miles" value={milesText(person.work_miles, person.total_miles, person.business_use_pct)} />
-    <Line label="Vehicle Expenses" value={dollars(person.vehicle_expenses)} />
-    <Line label="Business Expenses" value={dollars(person.business_expenses)} />
-    <Line label="Net Income" value={dollars(person.net)} />
-    <Line label="Net self-employment" value={dollars(person.self_employment_net)} />
-    {person.vehicle_expenses == null && <Text style={styles.mute}>Add mileage for this period to calculate vehicle expenses.</Text>}
+    {showMileage && <Line label="Work / total miles" value={milesText(person.work_miles, person.total_miles, person.business_use_pct)} />}
+    {visible.map(([label, value]) => <Line key={label} label={label} value={dollars(value)} />)}
+    {!showMileage && !visible.length && <Text style={styles.mute}>No amounts to show for this period.</Text>}
+    {person.vehicle_expenses == null && (hasValue(person.gig_income) || showMileage) &&
+      <Text style={styles.mute}>Add mileage for this period to calculate vehicle expenses.</Text>}
   </View>;
 }
 
@@ -82,11 +95,11 @@ function VehicleAmounts({ label, amounts }: { label: string; amounts: VehicleTot
   const screen = screens[mode];
   return <View style={screen.person}>
     <Text style={screen.personName}>{label}</Text>
-    {amounts ? <>
+    {amounts?.vehicle_expenses != null ? <>
       <Line label="Vehicle Expenses" value={dollars(amounts.vehicle_expenses)} />
       <Line label="Business Expenses" value={dollars(amounts.business_expenses)} />
       <Line label="Net Income" value={dollars(amounts.net)} />
-    </> : <Text style={styles.mute}>Enter a mileage rate and run the report to compare.</Text>}
+    </> : <Text style={styles.mute}>Not enough records to estimate this method.</Text>}
   </View>;
 }
 
@@ -97,6 +110,34 @@ export default function App() {
 type LoginStep = 'login' | 'signup' | 'signup-code' | 'reset' | 'reset-code' | 'new-password';
 const minPasswordLength = 8;
 const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// Three ascending ledger bars, with the current period highlighted.
+function BrandMark() {
+  const { mode } = useTheme();
+  const screen = screens[mode];
+  return <View style={screen.mark} accessible={false}>
+    <View style={[screen.markBar, { height: 8 }]} />
+    <View style={[screen.markBar, { height: 13 }]} />
+    <View style={[screen.markBar, screen.markBarLast, { height: 19 }]} />
+  </View>;
+}
+
+function AuthAction({ label, disabled, onPress }: {
+  label: string; disabled: boolean; onPress: () => void;
+}) {
+  const { mode } = useTheme();
+  const screen = screens[mode];
+  return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled}
+    onPress={onPress} style={({ pressed }) => [screen.authAction, (pressed || disabled) && screen.authActionDim]}>
+    <Text style={screen.authActionText}>{label}</Text>
+  </Pressable>;
+}
+
+function AuthField(props: ComponentProps<typeof Field>) {
+  const { mode } = useTheme();
+  // Field's flex basis is a useful minimum width in rows, not a minimum height.
+  return <View style={screens[mode].authField}><Field {...props} /></View>;
+}
 
 function AccountGate() {
   const { styles, color, mode } = useTheme();
@@ -256,61 +297,69 @@ function AccountGate() {
       })} />
       <Button text="Decline and sign out" disabled={busy} variant="line" onPress={signOut} />
       {error && <Text accessibilityRole="alert" style={screen.errorText}>{error}</Text>}
-    </Panel><AppearanceSwitch /></View></ScrollView>
+    </Panel></View></ScrollView>
   </SafeAreaView>;
   const seconds = Math.max(0, Math.ceil((resendAt - now) / 1000));
   const newPassword = step === 'signup' || step === 'new-password';
   const verifying = step === 'signup-code' || step === 'reset-code';
   const allowNew = password.length >= minPasswordLength && password === confirm;
   return <SafeAreaView style={screen.root}>
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={screen.scroll}>
-      <View style={screen.content}><Panel>
-        <Heading>{userId ? 'Open your household' : ({
-          login: 'Sign in to Income Optimizer', signup: 'Create an account', 'signup-code': 'Verify your email',
-          reset: 'Reset your password', 'reset-code': 'Enter your reset code', 'new-password': 'Choose a new password',
-        })[step]}</Heading>
-        {userId ? <>
-          <Button text="Open my household" disabled={busy} onPress={() => void run(finish)} />
-          <Button text="Sign out" variant="line" disabled={busy} onPress={signOut} />
-        </> : <>
-          {(step === 'login' || step === 'signup' || step === 'reset') &&
-            <Field label="Email address" value={email} change={setEmail} keyboardType="email-address"
-              maxLength={254} autoComplete="email" />}
-          {(step === 'login' || newPassword) && <Field label={newPassword ? 'New password' : 'Password'}
-            value={password} change={setPassword} secure maxLength={newPassword ? 72 : 256}
-            autoComplete={newPassword ? 'new-password' : 'current-password'} />}
-          {newPassword && <>
-            <Field label="Confirm new password" value={confirm} change={setConfirm} secure maxLength={72}
-              autoComplete="new-password" />
-            <Text style={styles.mute}>Use at least {minPasswordLength} characters.</Text>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={screen.authScroll}>
+      <View style={screen.authContent}>
+        <View style={screen.wordmark}><BrandMark /><Text style={screen.brand}>Income Optimizer</Text></View>
+        <Panel>
+          <Heading>{userId ? 'Open your household' : ({
+            login: 'Sign in', signup: 'Create an account', 'signup-code': 'Verify your email',
+            reset: 'Reset your password', 'reset-code': 'Enter your reset code', 'new-password': 'Choose a new password',
+          })[step]}</Heading>
+          {userId ? <>
+            <Button text="Open my household" disabled={busy} onPress={() => void run(finish)} />
+            <AuthAction label="Sign out" disabled={busy} onPress={signOut} />
+          </> : <>
+            {(step === 'login' || step === 'signup' || step === 'reset') &&
+              <AuthField label="Email address" value={email} change={setEmail} keyboardType="email-address"
+                maxLength={254} autoComplete="email" />}
+            {(step === 'login' || newPassword) && <AuthField label={newPassword ? 'New password' : 'Password'}
+              value={password} change={setPassword} secure maxLength={newPassword ? 72 : 256}
+              autoComplete={newPassword ? 'new-password' : 'current-password'} />}
+            {newPassword && <>
+              <AuthField label="Confirm new password" value={confirm} change={setConfirm} secure maxLength={72}
+                autoComplete="new-password" />
+              <Text style={styles.mute}>Use at least {minPasswordLength} characters.</Text>
+            </>}
+            {verifying && <>
+              <Text style={styles.text}>{step === 'reset-code'
+                ? 'If that address has an account, a reset code was sent.'
+                : 'Check your email for a verification code.'}</Text>
+              <AuthField label={`Email code (${emailCodeLength} digits)`} value={code}
+                change={(value) => setCode(value.replace(/\D/g, '').slice(0, emailCodeLength))}
+                maxLength={emailCodeLength} keyboardType="number-pad" autoComplete="one-time-code" />
+              <Button text="Verify code" disabled={busy || code.length !== emailCodeLength} onPress={verify} />
+              <AuthAction label={seconds ? `Resend in ${seconds}s` : 'Resend code'}
+                disabled={busy || seconds > 0} onPress={step === 'reset-code' ? () => reset(target) : resendSignup} />
+            </>}
+            {step === 'signup' && <Button text="Create account" disabled={busy || !validEmail.test(email.trim()) || !allowNew} onPress={signup} />}
+            {step === 'reset' && <Button text="Send reset code" disabled={busy || !validEmail.test(email.trim()) || seconds > 0}
+              onPress={() => reset(email.trim())} />}
+            {step === 'new-password' && <Button text="Save new password" disabled={busy || !allowNew} onPress={savePassword} />}
+            {step === 'login' ? <>
+              <Button text="Sign in" disabled={busy || !validEmail.test(email.trim()) || !password} onPress={login} />
+              <View style={screen.authActions}>
+                <AuthAction label="Forgot password?" disabled={busy} onPress={() => next('reset')} />
+                {!existingAccountsOnly && <AuthAction label="Create an account" disabled={busy} onPress={() => next('signup')} />}
+              </View>
+              {socialProviders.length > 0 && <View style={screen.authSocial}>
+                {socialProviders.map((provider) => <Button key={provider}
+                  text={provider === 'google' ? 'Continue with Google' : 'Continue with GitHub'}
+                  variant="line" disabled={busy} onPress={() => social(provider)} />)}
+              </View>}
+            </> : <AuthAction label="Back to sign in" disabled={busy} onPress={back} />}
           </>}
-          {verifying && <>
-            <Text style={styles.text}>{step === 'reset-code'
-              ? 'If that address has an account, a reset code was sent.'
-              : 'Check your email for a verification code.'}</Text>
-            <Field label={`Email code (${emailCodeLength} digits)`} value={code}
-              change={(value) => setCode(value.replace(/\D/g, '').slice(0, emailCodeLength))}
-              maxLength={emailCodeLength} keyboardType="number-pad" autoComplete="one-time-code" />
-            <Button text="Verify code" disabled={busy || code.length !== emailCodeLength} onPress={verify} />
-            <Button text={seconds ? `Resend in ${seconds}s` : 'Resend code'} variant="line"
-              disabled={busy || seconds > 0} onPress={step === 'reset-code' ? () => reset(target) : resendSignup} />
-          </>}
-          {step === 'signup' && <Button text="Create account" disabled={busy || !validEmail.test(email.trim()) || !allowNew} onPress={signup} />}
-          {step === 'reset' && <Button text="Send reset code" disabled={busy || !validEmail.test(email.trim()) || seconds > 0}
-            onPress={() => reset(email.trim())} />}
-          {step === 'new-password' && <Button text="Save new password" disabled={busy || !allowNew} onPress={savePassword} />}
-          {step === 'login' ? <>
-            <Button text="Sign in" disabled={busy || !validEmail.test(email.trim()) || !password} onPress={login} />
-            <Button text="Forgot password?" variant="line" disabled={busy} onPress={() => next('reset')} />
-            {!existingAccountsOnly && <Button text="Create an account" variant="line" disabled={busy} onPress={() => next('signup')} />}
-            {socialProviders.map((provider) => <Button key={provider} text={provider === 'google' ? 'Continue with Google' : 'Continue with GitHub'}
-              variant="line" disabled={busy} onPress={() => social(provider)} />)}
-          </> : <Button text="Back to sign in" variant="line" disabled={busy} onPress={back} />}
-        </>}
-        {busy && <ActivityIndicator accessibilityLabel="Working" color={color.accent} />}
-        {notice && <Text accessibilityRole="alert" style={styles.text}>{notice}</Text>}
-        {error && <Text accessibilityRole="alert" style={screen.errorText}>{error}</Text>}
-      </Panel><AppearanceSwitch /></View>
+          {busy && <ActivityIndicator accessibilityLabel="Working" color={color.accent} />}
+          {notice && <Text accessibilityRole="alert" style={styles.text}>{notice}</Text>}
+          {error && <Text accessibilityRole="alert" style={screen.errorText}>{error}</Text>}
+        </Panel>
+      </View>
     </ScrollView>
   </SafeAreaView>;
 }
@@ -319,7 +368,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
   const { styles, color, mode } = useTheme();
   const screen = screens[mode];
   const year = currentDate().slice(0, 4);
-  const initialPeriod: Period = signOut ? { start: year + "-01-01", end: currentDate(), vehicle_method: "actual", rate: "" } : demoPeriod;
+  const initialPeriod: Period = signOut ? { start: year + "-01-01", end: currentDate(), vehicle_method: "actual", rate: federalMileageRate } : demoPeriod;
   const [data, setData] = useState<Dashboard>();
   const [draft, setDraft] = useState<Period>(initialPeriod);
   const [applied, setApplied] = useState<Period>(initialPeriod);
@@ -335,7 +384,10 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
   const [householdName, setHouseholdName] = useState('');
   const [personName, setPersonName] = useState('');
   const [manage, setManage] = useState(false);
+  const [pendingPerson, setPendingPerson] = useState<number>();
   const [reportTools, setReportTools] = useState(false);
+  const [editRate, setEditRate] = useState(false);
+  const [rateInput, setRateInput] = useState(federalMileageRate);
   const [byPerson, setByPerson] = useState(false);
   const [filterKind, setFilterKind] = useState<Kind>('income');
   const [confirm, setConfirm] = useState<string>();
@@ -346,6 +398,14 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
 
   const household = data?.selected;
   const people = data?.rows || [];
+  const comparison = data?.vehicle_comparison;
+  const actualExpenses = comparison?.actual.vehicle_expenses;
+  const mileageExpenses = comparison?.mileage?.vehicle_expenses;
+  // A method with insufficient data is not the same as a $0 deduction.
+  const bothAvailable = actualExpenses != null && mileageExpenses != null;
+  const mileageFirst = mileageExpenses != null &&
+    (actualExpenses == null || Number(mileageExpenses) > Number(actualExpenses));
+  const sameEstimate = bothAvailable && Number(actualExpenses) === Number(mileageExpenses);
   const person = people.find((row) => row.person_id === personId) || people[0];
   const clear = () => { setAmount(''); setNote(''); setWork(''); setTotal(''); };
   const tell = (text: string, error = false, toTop = true) => {
@@ -385,7 +445,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
 
   useEffect(() => { void run(() => load(initialPeriod)); }, []);
   const selectTab = (next: Tab) => {
-    setTab(next); setConfirm(undefined); setMessage(undefined);
+    setTab(next); setConfirm(undefined); setPendingPerson(undefined); setMessage(undefined);
     scroll.current?.scrollTo({ y: 0, animated: false });
   };
 
@@ -434,6 +494,14 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
     await committed('Household created. Add a person to get started.', result.id);
   });
 
+  const savePersonStatus = (id: number, action: 'archive' | 'restore') => run(async () => {
+    if (!household) return;
+    await changePerson(household.id, id, action);
+    setPendingPerson(undefined);
+    if (action === 'archive' && personId === id) setPersonId(undefined);
+    await committed(action === 'archive' ? 'Member removed. Their records are still saved.' : 'Member restored.');
+  });
+
   const savePerson = () => run(async () => {
     if (!household) return;
     const result = await newPerson(household.id, personName);
@@ -461,7 +529,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
       <View style={screen.content}>
         <View style={screen.header}>
           <View style={screen.wordmark}>
-            <View style={screen.mark} accessible={false}><Text style={screen.markText}>IO</Text></View>
+            <BrandMark />
             <Text accessibilityRole="header" style={screen.brand}>Income Optimizer</Text>
           </View>
           {signOut ? <Button text="Sign out" variant="line" onPress={signOut} /> : <Text style={screen.badge}>LOCAL DEMO</Text>}
@@ -482,7 +550,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
         {data && ((tab === 'Overview' || tab === 'View History' || tab === 'Recent records') || (tab === 'Log a record' && !person)) && <View style={screen.householdTools}>
           <View style={styles.row}>
             {(tab === 'Overview' || (tab === 'Log a record' && !person)) && <Button text={manage ? 'Close setup' : 'Household settings'} variant="line"
-              onPress={() => setManage(!manage)} disabled={busy} expanded={manage || !household} />}
+              onPress={() => { setManage(!manage); setPendingPerson(undefined); }} disabled={busy} expanded={manage || !household} />}
             <Button text="Refresh" variant="line" disabled={busy}
               onPress={() => void run(() => load(applied, household?.id))} />
           </View>
@@ -491,7 +559,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
             {data.households.length > 1 && <View style={styles.row}>
               {data.households.map((entry) => <Button key={entry.id} text={entry.name} variant="line"
                 selected={household?.id === entry.id} disabled={busy}
-                onPress={() => void run(async () => { await load(applied, entry.id); setPersonId(undefined); clear(); setConfirm(undefined); })} />)}
+                onPress={() => void run(async () => { await load(applied, entry.id); setPersonId(undefined); clear(); setConfirm(undefined); setPendingPerson(undefined); })} />)}
             </View>}
             {!signOut && <>
               <Field label="New household name" value={householdName} change={setHouseholdName} />
@@ -500,6 +568,23 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
             {household && <>
               <Field label="New person name" value={personName} change={setPersonName} />
               <Button text="Add person" disabled={busy || !personName.trim()} onPress={() => void savePerson()} />
+              {people.length > 0 && <Text style={styles.label}>Household members</Text>}
+              {people.map((member) => <View key={member.person_id} style={styles.row}>
+                <Text style={styles.label}>{member.person_name}</Text>
+                {pendingPerson === member.person_id ? <>
+                  <Text style={styles.mute}>Hide this member from totals, history, and reminders? No records will be deleted.</Text>
+                  <Button text="Confirm removal" variant="line" disabled={busy}
+                    onPress={() => void savePersonStatus(member.person_id, 'archive')} />
+                  <Button text="Cancel" variant="line" disabled={busy} onPress={() => setPendingPerson(undefined)} />
+                </> : <Button text={`Remove ${member.person_name}`} variant="line" disabled={busy}
+                  onPress={() => setPendingPerson(member.person_id)} />}
+              </View>)}
+              {!!data.archived_people?.length && <Text style={styles.label}>Removed members</Text>}
+              {data.archived_people?.map((member) => <View key={member.id} style={styles.row}>
+                <Text style={styles.label}>{member.name}</Text>
+                <Button text={`Restore ${member.name}`} variant="line" disabled={busy}
+                  onPress={() => void savePersonStatus(member.id, 'restore')} />
+              </View>)}
             </>}
           </Panel>}
         </View>}
@@ -517,7 +602,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
           <RemindersPanel key={household.id} household={household.id} people={people} asOf={currentDate()} revision={data} />
           <Panel>
             <Heading>Selected report</Heading>
-            <Text style={styles.mute}>{applied.start} through {applied.end} · {applied.vehicle_method === 'actual' ? 'Actual vehicle expenses' : 'Business mileage'}</Text>
+            <Text style={styles.mute}>{applied.start} through {applied.end} · Ledger totals use recorded expenses</Text>
           <View style={screen.stats}>
             {[
               ['Gross Income', dollars(data?.gross)],
@@ -528,14 +613,13 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
             </View>)}
           </View>
             <View style={styles.row}>
-              <Button text={reportTools ? 'Hide report settings' : 'Report settings and vehicle comparison'} variant="line"
+              <Button text={reportTools ? 'Hide report dates' : 'Report dates'} variant="line"
                 expanded={reportTools} onPress={() => setReportTools((open) => !open)} />
               <Button text={byPerson ? 'Hide by person' : 'View by person'} variant="line"
                 expanded={byPerson} onPress={() => setByPerson((open) => !open)} />
             </View>
           </Panel>
-          {reportTools && <>
-          <Panel>
+          {reportTools && <Panel>
             <Heading>Report settings</Heading>
             <View style={styles.row}>
               <Field label="Start date" placeholder="YYYY-MM-DD" value={draft.start} maxLength={10}
@@ -543,27 +627,42 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
               <Field label="End date (inclusive)" placeholder="YYYY-MM-DD" value={draft.end} maxLength={10}
                 change={(value) => setDraft({ ...draft, end: value })} />
             </View>
-            <Text style={styles.label}>Vehicle method used for totals</Text>
-            <View style={styles.row}>
-              <Button text="Actual expenses" variant="line" selected={draft.vehicle_method === 'actual'}
-                onPress={() => setDraft({ ...draft, vehicle_method: 'actual' })} />
-              <Button text="Business mileage" variant="line" selected={draft.vehicle_method === 'mileage'}
-                onPress={() => setDraft({ ...draft, vehicle_method: 'mileage' })} />
-            </View>
-            <Field label="Mileage rate for comparison" placeholder="0.725" value={draft.rate} maxLength={8}
-              keyboardType="decimal-pad" change={(value) => setDraft({ ...draft, rate: value })} />
-            <Text style={styles.mute}>This estimate uses one rate for all miles in the report. For a period where the official rate changed, check each rate period separately. Only the selected method counts in net income.</Text>
-            <Button text="Run report" disabled={busy} onPress={() => void run(async () => { await load(draft, household.id); setReportTools(false); })} />
-          </Panel>
-          {data?.vehicle_comparison && <Panel>
-            <Heading>Compare vehicle expenses</Heading>
-            <Text style={styles.mute}>Using {applied.vehicle_method === 'actual' ? 'actual expenses' : 'business mileage'} in the report. Never combine the two methods for the same vehicle.</Text>
-            <View style={screen.cards}>
-              <VehicleAmounts label="Actual expenses" amounts={data.vehicle_comparison.actual} />
-              <VehicleAmounts label="Business mileage" amounts={data.vehicle_comparison.mileage} />
-            </View>
-          </Panel>}
-          </>}
+             <Button text="Run report" disabled={busy} onPress={() => void run(async () => {
+               await load({ ...draft, rate: applied.rate }, household.id); setReportTools(false);
+             })} />
+           </Panel>}
+           {comparison && <Panel>
+             <Heading>Vehicle deduction comparison</Heading>
+             <Text style={styles.text}>{!bothAvailable ? 'Not enough information to compare both methods.'
+               : sameEstimate ? 'Both methods show the same estimated deduction.'
+               : mileageFirst ? 'Standard mileage gives the larger estimated deduction.'
+               : 'Actual work expenses give the larger estimated deduction.'}</Text>
+             <View style={screen.cards}>
+               {(mileageFirst ? ['mileage', 'actual'] as const : ['actual', 'mileage'] as const).map((method) =>
+                 <VehicleAmounts key={method} label={method === 'actual' ? 'Actual work expenses' : 'Standard mileage deduction'}
+                   amounts={comparison[method]} />)}
+             </View>
+             <Text style={styles.mute}>Based on records entered. Use one eligible method per vehicle, not both. This is an estimate, not a benefits or tax determination.</Text>
+             <Text style={styles.mute}>Comparison rate: ${Number(applied.rate)} per business mile. The IRS rate is $0.76 for July–December 2026 and $0.725 for January–June 2026.</Text>
+             {(applied.start < '2026-07-01' || applied.end > '2026-12-31') &&
+               <Text style={styles.mute}>This comparison uses one rate across the selected dates. Use separate date ranges and the rate in effect for each.</Text>}
+             <View style={styles.row}>
+               <Button text={editRate ? 'Cancel rate change' : 'Change mileage rate'} variant="line"
+                 expanded={editRate} disabled={busy} onPress={() => {
+                   setRateInput(applied.rate); setEditRate(!editRate);
+                 }} />
+             </View>
+             {editRate && <>
+               <Field label="Mileage rate for comparison" placeholder="0.76" value={rateInput} maxLength={8}
+                 keyboardType="decimal-pad" change={setRateInput} />
+               <View style={styles.row}>
+                 <Button text="Update comparison" disabled={busy || !rateInput.trim()}
+                   onPress={() => void run(async () => {
+                     await load({ ...applied, rate: rateInput.trim() }, household.id); setEditRate(false);
+                   })} />
+               </View>
+             </>}
+           </Panel>}
           {byPerson && <>
           <Panel>
             <Heading>By person</Heading>
@@ -578,7 +677,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
 
         {household && tab === 'View History' && <Panel>
           <Heading>Monthly history</Heading>
-          <Text style={styles.mute}>Monthly figures through {data?.as_of} for the vehicle method selected in Overview.</Text>
+          <Text style={styles.mute}>Monthly ledger figures through {data?.as_of}, using recorded expenses.</Text>
           {[...(data?.monthly || [])].reverse().map((row) => <MonthSummary
             key={household.id + ':' + row.month + ':' + JSON.stringify(applied)}
             household={household.id} period={applied} month={row.month} totals={row} revision={data} locked={busy} onChangeRecord={changeHistoryRecord}
@@ -610,10 +709,13 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
             </> : <>
               <Text style={styles.label}>Category</Text>
               <View style={styles.row}>{categories[kind].map((option) => <Button key={option} text={labels[option]}
-                variant="line" selected={category === option} disabled={busy} onPress={() => setCategory(option)} />)}</View>
+                variant="line" selected={category === option} disabled={busy} onPress={() => { setCategory(option); setNote(''); }} />)}</View>
               <Field label={kind === 'income' ? 'Income amount ($)' : 'Expense amount ($)'}
                 value={amount} change={setAmount} keyboardType="numbers-and-punctuation" maxLength={16} />
-              <Field label={kind === 'income' ? 'Source' : 'Description'} value={note} change={setNote} />
+              {kind === 'income'
+                ? <IncomeSourceField key={household.id + '/' + category} household={household.id} category={category}
+                  value={note} change={setNote} disabled={busy} />
+                : <Field label="Description" value={note} change={setNote} />}
               {kind === 'income' && category === 'gig' && <Text style={styles.mute}>
                 Enter the amount you want counted. The app does not subtract platform fees.
               </Text>}
@@ -638,7 +740,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
           </View>)}
         </Panel>}
         <Text style={screen.footer}>{signOut ? 'For recordkeeping, not tax or benefits advice.' : 'Fictional data only · For recordkeeping, not tax or benefits advice.'}</Text>
-        <AppearanceSwitch />
+        {tab === 'Overview' && <AppearanceSwitch />}
       </View>
     </ScrollView>
   </SafeAreaView>;
@@ -650,9 +752,19 @@ const makeScreen = (color: Palette) => StyleSheet.create({
   content: { width: '100%', maxWidth: 1060, paddingHorizontal: 16, paddingVertical: 20, gap: 14 },
   header: { flexWrap: 'wrap', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   wordmark: { flexDirection: 'row', alignItems: 'center', gap: 9, flexShrink: 1 },
-  mark: { backgroundColor: color.accent, alignItems: 'center', justifyContent: 'center',
-    width: 38, height: 38, borderRadius: 13 },
-  markText: { color: color.onAccent, fontWeight: '800', fontSize: 13, letterSpacing: 1.1 },
+  mark: { backgroundColor: color.accent, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center',
+    width: 38, height: 38, borderRadius: 12, gap: 2.5, paddingBottom: 10 },
+  markBar: { width: 4.5, borderRadius: 2, backgroundColor: color.onAccent },
+  markBarLast: { backgroundColor: color.pale },
+  authScroll: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 24 },
+  authContent: { width: '100%', maxWidth: 420, paddingHorizontal: 16, gap: 16 },
+  authField: { flexDirection: 'row' },
+  authActions: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 14, justifyContent: 'center' },
+  authAction: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  authActionDim: { opacity: 0.55 },
+  authActionText: { color: color.dark, fontSize: 14, fontWeight: '700', textDecorationLine: 'underline' },
+  authSocial: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8,
+    borderTopColor: color.border, borderTopWidth: 1, paddingTop: 12 },
   brand: { color: color.dark, fontWeight: '900', letterSpacing: -0.25, fontSize: 21, flexShrink: 1 },
   householdTools: { gap: 8 },
   badge: { color: color.dark, backgroundColor: color.tint, paddingHorizontal: 9, paddingVertical: 5,
