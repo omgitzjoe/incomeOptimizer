@@ -69,6 +69,8 @@ export const newHousehold = (name: string) => request<{ id: number }>('/househol
 export const newPerson = (id: number, name: string) => request<{ id: number }>(`/households/${id}/people`, { name });
 export const add = (id: number, kind: Kind, data: Record<string, string>) =>
   request<{ saved: boolean }>(`/households/${id}/records/${kind}`, data);
+export const update = (id: number, kind: Kind, data: Record<string, string>) =>
+  request<{ updated: boolean }>(`/households/${id}/records/${kind}/update`, data);
 export const remove = (id: number, kind: Kind, data: Record<string, string>) =>
   request<{ removed: boolean }>(`/households/${id}/records/${kind}/remove`, { ...data, confirm: 'yes' });
 

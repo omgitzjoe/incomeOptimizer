@@ -16,7 +16,7 @@ from werkzeug.exceptions import HTTPException
 
 from cloud_auth import AuthUnavailable, verify_user
 from web_app import (
-    ENTRY_TABLES, InputError, add_record, connection, dashboard_data, day, key, label, remove_record, report_period,
+    ENTRY_TABLES, InputError, add_record, connection, dashboard_data, day, key, label, remove_record, report_period, update_record,
 )
 
 from monthly_details import get_month
@@ -306,6 +306,14 @@ def create_api(*, owner_preview=False):
         with ledger() as conn:
             add_record(conn, body(), key(household), kind)
         return jsonify(saved=True), 201
+
+    @app.post("/api/v1/households/<household>/records/<kind>/update")
+    def update(household, kind):
+        if kind not in (*ENTRY_TABLES, "mileage"):
+            return jsonify(error="Unknown record type."), 404
+        with ledger() as conn:
+            update_record(conn, body(), key(household), kind)
+        return jsonify(updated=True)
 
     @app.post("/api/v1/households/<household>/records/<kind>/remove")
     def remove(household, kind):

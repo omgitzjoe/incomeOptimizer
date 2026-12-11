@@ -138,19 +138,15 @@ def person_in_household(conn, form, household):
     return person
 
 
-def add_record(conn, form, household, kind):
-    person = person_in_household(conn, form, household)
-    if kind == "mileage":
-        work = decimal_value(form.get("work_miles", ""), "work miles", 10**10)
-        total = decimal_value(form.get("total_miles", ""), "total miles", 10**10)
-        if work > total:
-            raise InputError("Work miles cannot be greater than total miles.")
-        conn.execute("""
-            INSERT INTO income_optimizer.mileage_weeks (person_id, week_ending, work_miles, total_miles)
-            VALUES (%s, %s, %s, %s)
-        """, (person, day(form.get("date", "")), work, total))
-        return
-    table, dated, note, choices = ENTRY_TABLES[kind]
+def mileage_fields(form):
+    work = decimal_value(form.get("work_miles", ""), "work miles", 10**10)
+    total = decimal_value(form.get("total_miles", ""), "total miles", 10**10)
+    if work > total:
+        raise InputError("Work miles cannot be greater than total miles.")
+    return day(form.get("date", "")), work, total
+
+
+def entry_fields(form, choices):
     category = form.get("category")
     if category not in choices:
         raise InputError("Choose a valid category.")
@@ -159,12 +155,45 @@ def add_record(conn, form, household, kind):
     amount = decimal_value(form.get("amount", ""), "amount", 10**12, allow_negative=True)
     if not amount:
         raise InputError("Enter a nonzero amount.")
+    return day(form.get("date", "")), category, amount, label(form.get("note", ""), "a source or description")
+
+
+def add_record(conn, form, household, kind):
+    person = person_in_household(conn, form, household)
+    if kind == "mileage":
+        conn.execute("""
+            INSERT INTO income_optimizer.mileage_weeks (person_id, week_ending, work_miles, total_miles)
+            VALUES (%s, %s, %s, %s)
+        """, (person, *mileage_fields(form)))
+        return
+    table, dated, note, choices = ENTRY_TABLES[kind]
     query = sql.SQL("""
         INSERT INTO income_optimizer.{table} (person_id, {dated}, kind, amount, {note})
         VALUES (%s, %s, %s, %s, %s)
     """).format(table=sql.Identifier(table), dated=sql.Identifier(dated), note=sql.Identifier(note))
-    conn.execute(query, (person, day(form.get("date", "")), category, amount,
-                         label(form.get("note", ""), "a source or description")))
+    conn.execute(query, (person, *entry_fields(form, choices)))
+
+
+def update_record(conn, form, household, kind):
+    if kind == "mileage":
+        original = (key(form.get("person", "")), day(form.get("original_date", "")))
+        result = conn.execute("""
+            UPDATE income_optimizer.mileage_weeks AS e
+            SET week_ending=%s, work_miles=%s, total_miles=%s
+            FROM income_optimizer.people AS p
+            WHERE p.id=e.person_id AND p.household_id=%s AND e.person_id=%s AND e.week_ending=%s
+        """, (*mileage_fields(form), household, *original))
+    else:
+        table, dated, note, choices = ENTRY_TABLES[kind]
+        result = conn.execute(sql.SQL("""
+            UPDATE income_optimizer.{table} AS e
+            SET {dated}=%s, kind=%s, amount=%s, {note}=%s
+            FROM income_optimizer.people AS p
+            WHERE p.id=e.person_id AND p.household_id=%s AND e.id=%s
+        """).format(table=sql.Identifier(table), dated=sql.Identifier(dated), note=sql.Identifier(note)),
+            (*entry_fields(form, choices), household, key(form.get("entry", ""))))
+    if result.rowcount != 1:
+        raise InputError("That record was not found in this household.")
 
 
 def remove_record(conn, form, household, kind):
