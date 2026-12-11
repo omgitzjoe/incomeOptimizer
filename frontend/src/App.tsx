@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ComponentRef } from 'react';
-import { ActivityIndicator, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
   acceptPreviewNotice, getPreviewNotice, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, remove, update,
@@ -97,6 +97,28 @@ export default function App() {
 type LoginStep = 'login' | 'signup' | 'signup-code' | 'reset' | 'reset-code' | 'new-password';
 const minPasswordLength = 8;
 const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// Three ascending ledger bars, with the current period highlighted.
+function BrandMark() {
+  const { mode } = useTheme();
+  const screen = screens[mode];
+  return <View style={screen.mark} accessible={false}>
+    <View style={[screen.markBar, { height: 8 }]} />
+    <View style={[screen.markBar, { height: 13 }]} />
+    <View style={[screen.markBar, screen.markBarLast, { height: 19 }]} />
+  </View>;
+}
+
+function AuthAction({ label, disabled, onPress }: {
+  label: string; disabled: boolean; onPress: () => void;
+}) {
+  const { mode } = useTheme();
+  const screen = screens[mode];
+  return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled}
+    onPress={onPress} style={({ pressed }) => [screen.authAction, (pressed || disabled) && screen.authActionDim]}>
+    <Text style={screen.authActionText}>{label}</Text>
+  </Pressable>;
+}
 
 function AccountGate() {
   const { styles, color, mode } = useTheme();
@@ -256,61 +278,69 @@ function AccountGate() {
       })} />
       <Button text="Decline and sign out" disabled={busy} variant="line" onPress={signOut} />
       {error && <Text accessibilityRole="alert" style={screen.errorText}>{error}</Text>}
-    </Panel><AppearanceSwitch /></View></ScrollView>
+    </Panel></View></ScrollView>
   </SafeAreaView>;
   const seconds = Math.max(0, Math.ceil((resendAt - now) / 1000));
   const newPassword = step === 'signup' || step === 'new-password';
   const verifying = step === 'signup-code' || step === 'reset-code';
   const allowNew = password.length >= minPasswordLength && password === confirm;
   return <SafeAreaView style={screen.root}>
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={screen.scroll}>
-      <View style={screen.content}><Panel>
-        <Heading>{userId ? 'Open your household' : ({
-          login: 'Sign in to Income Optimizer', signup: 'Create an account', 'signup-code': 'Verify your email',
-          reset: 'Reset your password', 'reset-code': 'Enter your reset code', 'new-password': 'Choose a new password',
-        })[step]}</Heading>
-        {userId ? <>
-          <Button text="Open my household" disabled={busy} onPress={() => void run(finish)} />
-          <Button text="Sign out" variant="line" disabled={busy} onPress={signOut} />
-        </> : <>
-          {(step === 'login' || step === 'signup' || step === 'reset') &&
-            <Field label="Email address" value={email} change={setEmail} keyboardType="email-address"
-              maxLength={254} autoComplete="email" />}
-          {(step === 'login' || newPassword) && <Field label={newPassword ? 'New password' : 'Password'}
-            value={password} change={setPassword} secure maxLength={newPassword ? 72 : 256}
-            autoComplete={newPassword ? 'new-password' : 'current-password'} />}
-          {newPassword && <>
-            <Field label="Confirm new password" value={confirm} change={setConfirm} secure maxLength={72}
-              autoComplete="new-password" />
-            <Text style={styles.mute}>Use at least {minPasswordLength} characters.</Text>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={screen.authScroll}>
+      <View style={screen.authContent}>
+        <View style={screen.wordmark}><BrandMark /><Text style={screen.brand}>Income Optimizer</Text></View>
+        <Panel>
+          <Heading>{userId ? 'Open your household' : ({
+            login: 'Sign in', signup: 'Create an account', 'signup-code': 'Verify your email',
+            reset: 'Reset your password', 'reset-code': 'Enter your reset code', 'new-password': 'Choose a new password',
+          })[step]}</Heading>
+          {userId ? <>
+            <Button text="Open my household" disabled={busy} onPress={() => void run(finish)} />
+            <AuthAction label="Sign out" disabled={busy} onPress={signOut} />
+          </> : <>
+            {(step === 'login' || step === 'signup' || step === 'reset') &&
+              <Field label="Email address" value={email} change={setEmail} keyboardType="email-address"
+                maxLength={254} autoComplete="email" />}
+            {(step === 'login' || newPassword) && <Field label={newPassword ? 'New password' : 'Password'}
+              value={password} change={setPassword} secure maxLength={newPassword ? 72 : 256}
+              autoComplete={newPassword ? 'new-password' : 'current-password'} />}
+            {newPassword && <>
+              <Field label="Confirm new password" value={confirm} change={setConfirm} secure maxLength={72}
+                autoComplete="new-password" />
+              <Text style={styles.mute}>Use at least {minPasswordLength} characters.</Text>
+            </>}
+            {verifying && <>
+              <Text style={styles.text}>{step === 'reset-code'
+                ? 'If that address has an account, a reset code was sent.'
+                : 'Check your email for a verification code.'}</Text>
+              <Field label={`Email code (${emailCodeLength} digits)`} value={code}
+                change={(value) => setCode(value.replace(/\D/g, '').slice(0, emailCodeLength))}
+                maxLength={emailCodeLength} keyboardType="number-pad" autoComplete="one-time-code" />
+              <Button text="Verify code" disabled={busy || code.length !== emailCodeLength} onPress={verify} />
+              <AuthAction label={seconds ? `Resend in ${seconds}s` : 'Resend code'}
+                disabled={busy || seconds > 0} onPress={step === 'reset-code' ? () => reset(target) : resendSignup} />
+            </>}
+            {step === 'signup' && <Button text="Create account" disabled={busy || !validEmail.test(email.trim()) || !allowNew} onPress={signup} />}
+            {step === 'reset' && <Button text="Send reset code" disabled={busy || !validEmail.test(email.trim()) || seconds > 0}
+              onPress={() => reset(email.trim())} />}
+            {step === 'new-password' && <Button text="Save new password" disabled={busy || !allowNew} onPress={savePassword} />}
+            {step === 'login' ? <>
+              <Button text="Sign in" disabled={busy || !validEmail.test(email.trim()) || !password} onPress={login} />
+              <View style={screen.authActions}>
+                <AuthAction label="Forgot password?" disabled={busy} onPress={() => next('reset')} />
+                {!existingAccountsOnly && <AuthAction label="Create an account" disabled={busy} onPress={() => next('signup')} />}
+              </View>
+              {socialProviders.length > 0 && <View style={screen.authSocial}>
+                {socialProviders.map((provider) => <Button key={provider}
+                  text={provider === 'google' ? 'Continue with Google' : 'Continue with GitHub'}
+                  variant="line" disabled={busy} onPress={() => social(provider)} />)}
+              </View>}
+            </> : <AuthAction label="Back to sign in" disabled={busy} onPress={back} />}
           </>}
-          {verifying && <>
-            <Text style={styles.text}>{step === 'reset-code'
-              ? 'If that address has an account, a reset code was sent.'
-              : 'Check your email for a verification code.'}</Text>
-            <Field label={`Email code (${emailCodeLength} digits)`} value={code}
-              change={(value) => setCode(value.replace(/\D/g, '').slice(0, emailCodeLength))}
-              maxLength={emailCodeLength} keyboardType="number-pad" autoComplete="one-time-code" />
-            <Button text="Verify code" disabled={busy || code.length !== emailCodeLength} onPress={verify} />
-            <Button text={seconds ? `Resend in ${seconds}s` : 'Resend code'} variant="line"
-              disabled={busy || seconds > 0} onPress={step === 'reset-code' ? () => reset(target) : resendSignup} />
-          </>}
-          {step === 'signup' && <Button text="Create account" disabled={busy || !validEmail.test(email.trim()) || !allowNew} onPress={signup} />}
-          {step === 'reset' && <Button text="Send reset code" disabled={busy || !validEmail.test(email.trim()) || seconds > 0}
-            onPress={() => reset(email.trim())} />}
-          {step === 'new-password' && <Button text="Save new password" disabled={busy || !allowNew} onPress={savePassword} />}
-          {step === 'login' ? <>
-            <Button text="Sign in" disabled={busy || !validEmail.test(email.trim()) || !password} onPress={login} />
-            <Button text="Forgot password?" variant="line" disabled={busy} onPress={() => next('reset')} />
-            {!existingAccountsOnly && <Button text="Create an account" variant="line" disabled={busy} onPress={() => next('signup')} />}
-            {socialProviders.map((provider) => <Button key={provider} text={provider === 'google' ? 'Continue with Google' : 'Continue with GitHub'}
-              variant="line" disabled={busy} onPress={() => social(provider)} />)}
-          </> : <Button text="Back to sign in" variant="line" disabled={busy} onPress={back} />}
-        </>}
-        {busy && <ActivityIndicator accessibilityLabel="Working" color={color.accent} />}
-        {notice && <Text accessibilityRole="alert" style={styles.text}>{notice}</Text>}
-        {error && <Text accessibilityRole="alert" style={screen.errorText}>{error}</Text>}
-      </Panel><AppearanceSwitch /></View>
+          {busy && <ActivityIndicator accessibilityLabel="Working" color={color.accent} />}
+          {notice && <Text accessibilityRole="alert" style={styles.text}>{notice}</Text>}
+          {error && <Text accessibilityRole="alert" style={screen.errorText}>{error}</Text>}
+        </Panel>
+      </View>
     </ScrollView>
   </SafeAreaView>;
 }
@@ -461,7 +491,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
       <View style={screen.content}>
         <View style={screen.header}>
           <View style={screen.wordmark}>
-            <View style={screen.mark} accessible={false}><Text style={screen.markText}>IO</Text></View>
+            <BrandMark />
             <Text accessibilityRole="header" style={screen.brand}>Income Optimizer</Text>
           </View>
           {signOut ? <Button text="Sign out" variant="line" onPress={signOut} /> : <Text style={screen.badge}>LOCAL DEMO</Text>}
@@ -650,9 +680,18 @@ const makeScreen = (color: Palette) => StyleSheet.create({
   content: { width: '100%', maxWidth: 1060, paddingHorizontal: 16, paddingVertical: 20, gap: 14 },
   header: { flexWrap: 'wrap', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   wordmark: { flexDirection: 'row', alignItems: 'center', gap: 9, flexShrink: 1 },
-  mark: { backgroundColor: color.accent, alignItems: 'center', justifyContent: 'center',
-    width: 38, height: 38, borderRadius: 13 },
-  markText: { color: color.onAccent, fontWeight: '800', fontSize: 13, letterSpacing: 1.1 },
+  mark: { backgroundColor: color.accent, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center',
+    width: 38, height: 38, borderRadius: 12, gap: 2.5, paddingBottom: 10 },
+  markBar: { width: 4.5, borderRadius: 2, backgroundColor: color.onAccent },
+  markBarLast: { backgroundColor: color.pale },
+  authScroll: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 24 },
+  authContent: { width: '100%', maxWidth: 420, paddingHorizontal: 16, gap: 16 },
+  authActions: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 14, justifyContent: 'center' },
+  authAction: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  authActionDim: { opacity: 0.55 },
+  authActionText: { color: color.dark, fontSize: 14, fontWeight: '700', textDecorationLine: 'underline' },
+  authSocial: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8,
+    borderTopColor: color.border, borderTopWidth: 1, paddingTop: 12 },
   brand: { color: color.dark, fontWeight: '900', letterSpacing: -0.25, fontSize: 21, flexShrink: 1 },
   householdTools: { gap: 8 },
   badge: { color: color.dark, backgroundColor: color.tint, paddingHorizontal: 9, paddingVertical: 5,
