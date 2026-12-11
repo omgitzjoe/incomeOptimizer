@@ -278,6 +278,12 @@ def create_api(*, owner_preview=False):
             if data.get("selected") and (not cloud or conn.execute("""
                 SELECT 1 FROM income_optimizer.households WHERE id=%s AND owner_id=%s
             """, (data["selected"]["id"], g.user_id)).fetchone()):
+                if cloud:
+                    primary = conn.execute("""
+                        SELECT id FROM income_optimizer.people
+                        WHERE household_id=%s ORDER BY id LIMIT 1
+                    """, (data["selected"]["id"],)).fetchone()
+                    data["self_person_id"] = primary["id"] if primary else None
                 data["archived_people"] = conn.execute("""
                     SELECT id, name FROM income_optimizer.people
                     WHERE household_id=%s AND archived ORDER BY lower(name), id
@@ -299,6 +305,10 @@ def create_api(*, owner_preview=False):
     def add_person(household):
         name = label(body().get("name", ""), "a name")
         with ledger() as conn:
+            if cloud and not conn.execute("""
+                SELECT 1 FROM income_optimizer.households WHERE id=%s AND owner_id=%s
+            """, (key(household), g.user_id)).fetchone():
+                raise InputError("That household was not found.")
             row = conn.execute("""
                 INSERT INTO income_optimizer.people(household_id, name)
                 SELECT id, %s FROM income_optimizer.households WHERE id = %s RETURNING id
@@ -346,9 +356,10 @@ def create_api(*, owner_preview=False):
 
     @app.post("/api/v1/households/<household>/people/<person>/<action>")
     def change_person(household, person, action):
-        if action not in ("archive", "restore"):
+        if action not in ("archive", "restore", "rename"):
             return jsonify(error="Unknown household member action."), 404
-        if action == "archive" and body().get("confirm") != "yes":
+        values = body()
+        if action == "archive" and values.get("confirm") != "yes":
             raise InputError("Confirm before removing this household member.")
         household_id, person_id = key(household), key(person)
         with ledger() as conn:
@@ -358,10 +369,22 @@ def create_api(*, owner_preview=False):
                 SELECT 1 FROM income_optimizer.households WHERE id=%s AND owner_id=%s
             """, (household_id, g.user_id)).fetchone():
                 raise InputError("That household member was not found.")
-            row = conn.execute("""
-                UPDATE income_optimizer.people SET archived=%s
-                WHERE household_id=%s AND id=%s RETURNING id
-            """, (action == "archive", household_id, person_id)).fetchone()
+            if action == "rename":
+                name = label(values.get("name", ""), "a name")
+                row = conn.execute("""
+                    UPDATE income_optimizer.people SET name=%s
+                    WHERE household_id=%s AND id=%s AND NOT archived RETURNING id
+                """, (name, household_id, person_id)).fetchone()
+            else:
+                row = conn.execute("""
+                    UPDATE income_optimizer.people SET archived=%s
+                    WHERE household_id=%s AND id=%s
+                      AND (%s OR NOT %s OR id <> (
+                          SELECT min(id) FROM income_optimizer.people WHERE household_id=%s
+                      ))
+                    RETURNING id
+                """, (action == "archive", household_id, person_id, action == "restore",
+                      cloud, household_id)).fetchone()
         if row is None:
             raise InputError("That household member was not found.")
         return jsonify(saved=True)

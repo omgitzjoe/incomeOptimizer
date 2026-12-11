@@ -25,13 +25,39 @@ try {
   const courier = page.getByText('Demo Courier', {exact:true}).locator('..');
   await courier.getByText('Paychecks (W-2)',{exact:true}).waitFor();
   await button('Hide by person').click();
-  await button('Household settings').click();
-  await button('Remove Demo Designer').click();
+  assert.equal(await button('Household settings').count(), 0);
+  let profile = { enabled:true, state:'ID', household_size:3, verified_states:['ID'] };
+  await page.route('**/api/v1/benefits/household', async (route) => {
+    if (route.request().method() === 'POST') {
+      const payload = route.request().postDataJSON();
+      profile = { ...profile, state:payload.state, household_size:Number(payload.household_size) };
+    }
+    await route.fulfill({json:profile});
+  });
+  await button('Profile').click();
+  await see('State: Idaho');
+  await button('Change state').click();
+  await page.getByRole('textbox',{name:'Search for a state'}).fill('Oregon');
+  await button('Oregon').click();
+  await page.getByRole('textbox',{name:'Household size',exact:true}).fill('4');
+  await button('Save household settings').click();
+  await see('Household settings saved.');
+  assert.equal(profile.state, 'OR');
+  assert.equal(profile.household_size, 4);
+  await button('Rename Demo Designer').click();
+  await page.getByRole('textbox',{name:'Member display name'}).fill('Renamed Designer');
+  await button('Save name').click();
+  await see('Name saved.');
+  await button('Remove Renamed Designer').click();
   await button('Confirm removal').click();
-  await button('Restore Demo Designer').waitFor();
-  await button('Restore Demo Designer').click();
-  await button('Remove Demo Designer').waitFor();
-  await button('Close setup').click();
+  await see('Member removed. Their records are still saved.');
+  assert.equal(await button('Remove Renamed Designer').count(),0);
+  assert.equal(await button('Restore Renamed Designer').count(),0);
+  await button('Restore a removed member').click();
+  await button('Restore Renamed Designer').click();
+  await button('Remove Renamed Designer').waitFor();
+  await page.unroute('**/api/v1/benefits/household');
+  await button('Overview').click();
   await head('Vehicle deduction comparison').waitFor();
   await see('Actual work expenses');
   await see('Standard mileage deduction');
@@ -132,7 +158,7 @@ try {
   assert.equal(await button('Dark').getAttribute('aria-pressed'),'true');
   await page.reload(); await head('Income summary').waitFor();
   assert.equal(await button('Dark').getAttribute('aria-pressed'),'true');
-  await button('Set up income check').click(); await button('Choose your state').click();
+  await button('Manual estimate').click(); await button('Choose your state').click();
   await page.getByRole('textbox',{name:'Search for a state'}).fill('Id');
   await button('Idaho').click();
   await page.getByRole('textbox',{name:'Month (YYYY-MM)'}).fill('2026-11');

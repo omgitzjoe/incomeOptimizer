@@ -129,7 +129,7 @@ Use PostgreSQL 17 and Python 3.10 or newer. On a local installation, run these a
 
 ```sh
 createdb income_optimizer_demo
-psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/schema.sql -f db/entry_reminders.sql -f db/sunday_reminder_check.sql -f db/household_person_archive.sql -f db/income_sources.sql
+psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/schema.sql -f db/entry_reminders.sql -f db/sunday_reminder_check.sql -f db/household_person_archive.sql -f db/profile_member_names.sql -f db/income_sources.sql
 psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/demo.sql
 python -m pip install -r requirements.txt
 ```
@@ -159,7 +159,7 @@ psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f tests/demo_checks.sql
 
 ## What's in the database
 
-- A **household** groups **people** so a report can combine their records. Removing a person in the Expo app excludes their records from totals, history, and reminders until restored. This does not link or unlink separate logins.
+- A **household** groups **people** so a report can combine their records. Removing a person in the Expo app excludes their records from totals, history, and reminders until restored. You can also rename yourself and other members without changing sign-in, as well as set your state and household size for automatic Medicaid estimates. Removing a ledger member does not unlink separate logins.
 - **Income entries** store paychecks, gig income, and other income in one table. **Expense entries** store vehicle and other work costs in another. Amounts are exact decimals in USD; negative entries represent corrections or refunds.
 - **Mileage weeks** store one work-mile and total-mile summary per person per week-ending date. The database rejects duplicates and impossible totals.
 - **Household report** totals each source before combining them. It avoids counting one paycheck multiple times just because the person has multiple expenses, and it can report past years without changing the SQL.
@@ -181,7 +181,7 @@ the current deadline satisfies it. A source or description match is optional
 and exact (case-insensitive). Each reminder shows the latest missed deadline;
 skip a deadline without deleting the schedule. Reminders are private. Apply `db/sunday_reminder_check.sql` after the reminders
 migration to enable the weekly count. On the hosted owner preview, apply
-`db/schedule_sunday_reminder_check.sql` separately. Apply `db/household_person_archive.sql` after `db/sunday_reminder_check.sql` before running the updated app. In **Overview → Household settings**, confirm removal to hide a member from totals, history and reminders, or use **Restore** to return their saved records. This does not link or unlink separate logins. The job runs at 9 a.m.
+`db/schedule_sunday_reminder_check.sql` separately. Apply `db/household_person_archive.sql` after `db/sunday_reminder_check.sql` before running the updated app. Apply `db/profile_member_names.sql` after the archive migration. In **Profile → Household members**, confirm removal to hide a member from totals, history and reminders, or use **Restore** to return their saved records. This does not link or unlink separate logins. The job runs at 9 a.m.
 Mountain time on Sunday, checks deadlines through Saturday, and stores only an
 aggregate. Nothing is sent directly by PostgreSQL; native phone push is not enabled.
 

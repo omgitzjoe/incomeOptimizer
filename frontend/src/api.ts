@@ -13,7 +13,7 @@ export type Person = Totals & {
 export type Entry = { id: number; entry_date: string; note: string; kind: string; amount: string; person: string };
 export type Mileage = { person_id: number; week_ending: string; person: string; work_miles: string; total_miles: string; business_use_pct: string | null };
 export type Dashboard = Partial<Totals> & {
-  households: Household[]; selected?: Household; rows?: Person[]; archived_people?: { id: number; name: string }[];
+  households: Household[]; selected?: Household; rows?: Person[]; archived_people?: { id: number; name: string }[]; self_person_id?: number | null;
   income?: Entry[]; expenses?: Entry[]; mileage?: Mileage[];
   as_of?: string; monthly?: (Totals & { month: string })[];
   previous_month?: Totals & { month: string }; ongoing_month?: string | null; partial_month?: string | null;
@@ -68,6 +68,8 @@ export const initializeAccount = () => request<{ ready: boolean }>('/account', {
 export const newHousehold = (name: string) => request<{ id: number }>('/households', { name });
 export const changePerson = (household: number, person: number, action: 'archive' | 'restore') =>
   request<{ saved: boolean }>(`/households/${household}/people/${person}/${action}`, { confirm: 'yes' });
+export const renamePerson = (household: number, person: number, name: string) =>
+  request<{ saved: boolean }>(`/households/${household}/people/${person}/rename`, { name });
 export const newPerson = (id: number, name: string) => request<{ id: number }>(`/households/${id}/people`, { name });
 export const getIncomeSources = (id: number, category: string) =>
   request<{ sources: string[] }>(`/households/${id}/income-sources?` + new URLSearchParams({ category }));
@@ -110,7 +112,7 @@ export const getPreviewNotice = () => request<PreviewNotice>('/preview-notice');
 export const acceptPreviewNotice = (version: string) => request<PreviewNotice>('/preview-notice', { version });
 
 
-type BenefitsHousehold = { enabled: boolean; household_size: number | null; state: string | null; verified_states: string[] };
+export type BenefitsHousehold = { enabled: boolean; household_size: number | null; state: string | null; verified_states: string[] };
 export const readBenefitsHousehold = () => request<BenefitsHousehold>('/benefits/household');
 export const storeBenefitsHousehold = (household_size: string, state: string) =>
   request<BenefitsHousehold>('/benefits/household', { household_size, state });
