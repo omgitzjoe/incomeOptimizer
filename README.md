@@ -54,7 +54,7 @@ Open the local Expo Go development URL on the connected phone. In Bash, set the 
 
 Use a dedicated Supabase project with MFA on its owner account. The app has ordinary user sessions and no app-wide administrator role.
 
-1. On an empty project, apply `db/schema.sql` as the database owner. Create a dedicated `income_cloud` login with a unique generated password, no privileged role memberships and no ownership of application objects. Then apply `db/cloud_auth.sql` and `db/ledger_record_updates.sql` as the database owner. Skip the demo seed. Keep `income_optimizer` out of Supabase's exposed Data API schemas.
+1. On an empty project, apply `db/schema.sql` as the database owner. Create a dedicated `income_cloud` login with a unique generated password, no privileged role memberships and no ownership of application objects. Then apply `db/cloud_auth.sql`, `db/ledger_record_updates.sql` and `db/entry_reminders.sql` as the database owner. Skip the demo seed. Keep `income_optimizer` out of Supabase's exposed Data API schemas.
 2. Enable email confirmation, configure production SMTP, and put `{{ .Token }}` in both the **Confirm sign up** and **Magic link or OTP** templates so first-time and returning users receive a code. Set the email OTP lifetime to 600 seconds and configure Auth rate limits. Match the project’s Email OTP length with `EXPO_PUBLIC_SUPABASE_EMAIL_CODE_LENGTH` at build time (default: 6; for the UrbanHustler project use 8). Disable anonymous Auth. The app verifies sessions against Supabase Auth and creates the user's private household on first sign-in. Household invites are reserved for a later release.
 3. Set the API environment below. Supply the database connection string from your host's secret store, and use the Supabase database CA and a hostname that matches the certificate. Enable SSL enforcement for PostgreSQL in Supabase. The API requires certificate-verified TLS and checks that it is using the restricted role with row-level security active.
 
@@ -171,6 +171,16 @@ The original proposal is historical. This is a fresh PostgreSQL schema, not an a
 1. Use a dedicated personal Vercel project. Confirm **Deployment Protection → Vercel Authentication → Standard Protection** before deployment. Do not connect automatic production deployment or promote this preview. Open the unique deployment URL, not a production or branch alias.
 2. Scope all app configuration to **Preview** only. Use the Cloud mode variables above, the owner UUID, `INCOME_VERCEL_PREVIEW=1`, and `INCOME_DATABASE_CA_PEM` containing the Supabase database CA certificate instead of a local CA path. Vercel supplies `VERCEL_URL`; the app derives its allowed hostname from that value. Use the restricted session-pooler PostgreSQL connection and keep its credential in the host’s secret store.
 3. Build with the public Supabase URL/key and code length (eight for the current test project). Deploy without `--prod`. Verify a signed-out request to the preview URL hits Vercel’s sign-in wall before any financial data or app secrets are connected. After connecting the test database, repeat the access check and run the fictional $20 test described above. Production URLs do not serve the app.
+
+### Entry reminders
+
+Apply `db/entry_reminders.sql` to the disposable local demo to enable reminders
+there. In Overview, choose the person, type of entry, first deadline and
+frequency. A matching entry dated after the previous deadline and on or before
+the current deadline satisfies it. A source or description match is optional
+and exact (case-insensitive). Each reminder shows the latest missed deadline;
+skip a deadline without deleting the schedule. Reminders are private, and phone
+delivery is not enabled yet.
 
 ### Browser smoke test (fictional data only)
 

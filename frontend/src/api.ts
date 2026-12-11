@@ -113,3 +113,16 @@ export type BenefitsPeriod = MedicaidComparison & { as_of: string; ongoing: bool
 export const getAutomaticBenefits = (household: number, asOf: string) =>
   request<{ configured: boolean; periods: BenefitsPeriod[] }>(
     `/households/${household}/benefits/summary?as_of=${encodeURIComponent(asOf)}`);
+
+
+export type EntryReminder = {
+  id: number; person_id: number; person: string; label: string; kind: Kind; cadence: 'weekly' | 'biweekly' | 'monthly';
+  matching_note: string; first_due: string; due: string; open_due: string | null; status: 'due_today' | 'overdue' | 'upcoming';
+};
+export const listReminders = (household: number, asOf: string) =>
+  request<{ enabled: boolean; reminders: EntryReminder[] }>(`/households/${household}/reminders?as_of=${encodeURIComponent(asOf)}`);
+export const createReminder = (household: number, fields: Record<string, string>) =>
+  request<{ saved: boolean }>(`/households/${household}/reminders`, fields);
+export const actOnReminder = (household: number, id: number, action: 'skip' | 'remove', asOf: string, due?: string) =>
+  request<{ saved: boolean }>(`/households/${household}/reminders/${id}/${action}?as_of=${encodeURIComponent(asOf)}`,
+    action === 'remove' ? { confirm: 'yes' } : { due: due || '' });

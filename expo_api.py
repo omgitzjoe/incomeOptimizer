@@ -1,7 +1,7 @@
 """Expo ledger API for a local demo or authenticated cloud database."""
 
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime, timezone
 import os
 import re
 from pathlib import Path
@@ -15,6 +15,7 @@ from waitress import serve
 from werkzeug.exceptions import HTTPException
 
 from cloud_auth import AuthUnavailable, verify_user
+from entry_reminders import change_reminder, configured as reminders_configured, create_reminder, list_reminders
 from web_app import (
     ENTRY_TABLES, InputError, add_record, connection, dashboard_data, day, key, label, remove_record, report_period, update_record,
 )
@@ -322,6 +323,34 @@ def create_api(*, owner_preview=False):
         with ledger() as conn:
             remove_record(conn, body(), key(household), kind)
         return jsonify(removed=True)
+
+    def reminder_date():
+        today = datetime.now(timezone.utc).date()
+        as_of = day(request.args.get("as_of", today.isoformat()))
+        if abs((as_of - today).days) > 1:
+            raise InputError("Choose your current local date.")
+        return as_of
+
+    @app.route("/api/v1/households/<household>/reminders", methods=["GET", "POST"])
+    def reminders(household):
+        household_id = key(household)
+        with ledger() as conn:
+            if request.method == "GET":
+                return jsonify(list_reminders(conn, household_id, reminder_date()))
+            if not reminders_configured(conn):
+                return jsonify(error="Reminders aren’t enabled."), 404
+            create_reminder(conn, household_id, body())
+        return jsonify(saved=True), 201
+
+    @app.post("/api/v1/households/<household>/reminders/<reminder>/<action>")
+    def reminder_change(household, reminder, action):
+        if action not in ("skip", "remove"):
+            return jsonify(error="Unknown reminder action."), 404
+        with ledger() as conn:
+            if not reminders_configured(conn):
+                return jsonify(error="Reminders aren’t enabled."), 404
+            change_reminder(conn, key(household), reminder, action, body(), reminder_date())
+        return jsonify(saved=True)
 
     @app.get("/healthz")
     def healthz():

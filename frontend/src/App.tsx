@@ -10,6 +10,7 @@ import { auth, createRecoveryAuth, emailCodeLength, existingAccountsOnly, social
 import type { SocialProvider } from './auth';
 import { DocumentResources } from './DocumentResources';
 import { MonthSummary } from './MonthSummary';
+import { RemindersPanel } from './RemindersPanel';
 import { MedicaidCard, PreviewNoticeText } from './Benefits';
 import { AppearanceSwitch, Button, Field, Heading, Panel, ThemeProvider, palettes, useTheme } from './ui';
 import type { Palette } from './ui';
@@ -513,6 +514,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
               {data.year_to_date_average && <PeriodAmounts label="Year-to-date monthly average" amounts={data.year_to_date_average} />}
             </View>
           </Panel>}
+          <RemindersPanel key={household.id} household={household.id} people={people} asOf={currentDate()} revision={data} />
           <Panel>
             <Heading>Selected report</Heading>
             <Text style={styles.mute}>{applied.start} through {applied.end} · {applied.vehicle_method === 'actual' ? 'Actual vehicle expenses' : 'Business mileage'}</Text>
