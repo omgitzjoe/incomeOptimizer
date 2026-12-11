@@ -8,6 +8,7 @@ import {
 import type { Dashboard, Kind, Period, Person, Totals, VehicleTotal } from './api';
 import { auth, createRecoveryAuth, emailCodeLength, existingAccountsOnly, socialProviders, takeSocialCallback } from './auth';
 import type { SocialProvider } from './auth';
+import { IncomeSourceField } from './IncomeSourceField';
 import { DocumentResources } from './DocumentResources';
 import { MonthSummary } from './MonthSummary';
 import { RemindersPanel } from './RemindersPanel';
@@ -610,10 +611,13 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
             </> : <>
               <Text style={styles.label}>Category</Text>
               <View style={styles.row}>{categories[kind].map((option) => <Button key={option} text={labels[option]}
-                variant="line" selected={category === option} disabled={busy} onPress={() => setCategory(option)} />)}</View>
+                variant="line" selected={category === option} disabled={busy} onPress={() => { setCategory(option); setNote(''); }} />)}</View>
               <Field label={kind === 'income' ? 'Income amount ($)' : 'Expense amount ($)'}
                 value={amount} change={setAmount} keyboardType="numbers-and-punctuation" maxLength={16} />
-              <Field label={kind === 'income' ? 'Source' : 'Description'} value={note} change={setNote} />
+              {kind === 'income'
+                ? <IncomeSourceField key={household.id + '/' + category} household={household.id} category={category}
+                  value={note} change={setNote} disabled={busy} />
+                : <Field label="Description" value={note} change={setNote} />}
               {kind === 'income' && category === 'gig' && <Text style={styles.mute}>
                 Enter the amount you want counted. The app does not subtract platform fees.
               </Text>}

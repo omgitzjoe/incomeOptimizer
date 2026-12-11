@@ -45,8 +45,13 @@ try {
   await page.getByRole('textbox',{name:'Date',exact:true}).fill('2026-01-19');
   await page.getByRole('textbox',{name:'Income amount ($)',exact:true}).fill('.50');
   await page.getByRole('textbox',{name:'Source',exact:true}).fill('Browser cents fixture');
+  await button('Save to source list').click();
+  await button('Browser cents fixture ▾').waitFor();
   await button('Save income').click();
   await see('Record saved.');
+  await button('Other (enter manually) ▾').click();
+  await button('Browser cents fixture').click();
+  await button('Browser cents fixture ▾').waitFor();
   await button('View History').click();
   await page.getByRole('button',{name:/January 2026.*Show details/i}).click();
   await see('Browser cents fixture · $0.50');

@@ -118,11 +118,19 @@ class HouseholdIsolation(unittest.TestCase):
                                   {"confirm":"yes"}).status_code, 400)
 
 
+            source_path = f"/households/{aid}/income-sources"
+            source = {"category": "paycheck", "name": "Private employer fixture"}
+            self.assertEqual(call(source_path, "alice", source).status_code, 201)
+            self.assertEqual(call(source_path + "?category=paycheck", "alice").json["sources"], [source["name"]])
+            self.assertEqual(call(source_path + "?category=paycheck", "bob").status_code, 400)
+
             # Even a household membership row grants no authority to change a private entry.
             with closing(connect()) as admin, admin.transaction():
                 admin.execute("INSERT INTO income_optimizer.household_members VALUES (%s,%s)", (aid, USERS["bob"]))
             try:
                 self.assertEqual(call(f"/households/{aid}/records/income/update", "bob", edit).status_code, 400)
+                self.assertEqual(call(source_path + "?category=paycheck", "bob").status_code, 400)
+                self.assertEqual(call(source_path, "bob", source).status_code, 400)
             finally:
                 with closing(connect()) as admin, admin.transaction():
                     admin.execute("DELETE FROM income_optimizer.household_members WHERE household_id=%s AND user_id=%s",

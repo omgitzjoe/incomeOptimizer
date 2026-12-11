@@ -67,6 +67,10 @@ export function getDashboard(period: Period, household?: number) {
 export const initializeAccount = () => request<{ ready: boolean }>('/account', {});
 export const newHousehold = (name: string) => request<{ id: number }>('/households', { name });
 export const newPerson = (id: number, name: string) => request<{ id: number }>(`/households/${id}/people`, { name });
+export const getIncomeSources = (id: number, category: string) =>
+  request<{ sources: string[] }>(`/households/${id}/income-sources?` + new URLSearchParams({ category }));
+export const addIncomeSource = (id: number, category: string, name: string) =>
+  request<{ name: string }>(`/households/${id}/income-sources`, { category, name });
 export const add = (id: number, kind: Kind, data: Record<string, string>) =>
   request<{ saved: boolean }>(`/households/${id}/records/${kind}`, data);
 export const update = (id: number, kind: Kind, data: Record<string, string>) =>

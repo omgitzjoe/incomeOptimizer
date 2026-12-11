@@ -8,6 +8,25 @@ from expo_api import create_api
 
 @unittest.skipUnless(os.getenv("PGDATABASE", "").endswith("_expo_test"), "requires disposable *_expo_test database")
 class ExpoAPI(unittest.TestCase):
+    def test_saved_income_sources_are_reusable_and_category_scoped(self):
+        client = create_api().test_client()
+        root = "/api/v1/households/1"
+        path = root + "/income-sources"
+        post = lambda name, category="paycheck": client.post(path, json={"name": name, "category": category})
+        self.assertEqual(post("   ").status_code, 400)
+        self.assertEqual(post("Invalid", "expense").status_code, 400)
+        self.assertEqual(post("  Fictional payroll  ").status_code, 201)
+        self.assertEqual(post("FICTIONAL PAYROLL").json, {"name": "Fictional payroll"})
+        self.assertEqual(post("Fictional freelance", "gig").status_code, 201)
+        self.assertEqual(post("Fixture rewards", "other").status_code, 201)
+        reopened = create_api().test_client()
+        for category, source in (("paycheck", "Fictional payroll"), ("gig", "Fictional freelance"), ("other", "Fixture rewards")):
+            self.assertIn(source, reopened.get(path + "?category=" + category).json["sources"])
+        self.assertNotIn("Fictional payroll", reopened.get(path + "?category=gig").json["sources"])
+        row = dict(person="1", date="2026-01-19", amount="2", category="other", note="A one-time gift")
+        self.assertEqual(client.post(root + "/records/income", json=row).status_code, 201)
+        self.assertNotIn(row["note"], reopened.get(path + "?category=other").json["sources"])
+
     def test_expected_entries_reminder_lifecycle(self):
         from datetime import datetime, timedelta, timezone
 
