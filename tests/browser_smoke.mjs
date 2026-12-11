@@ -41,12 +41,37 @@ try {
   assert.equal(external.status(),201);
   await button('Refresh').click();
   await see('Refresh fixture · $2.50');
+  // Put the target past the first page and the global list of 25 recent records.
+  for (let n = 0; n < 26; n++) {
+    const put = await page.request.post(base + '/api/v1/households/1/records/income', {
+      data: { person: '1', date: '2026-01-23', category: 'gig', amount: '2', note: 'Newer fixture ' + n },
+    });
+    assert.equal(put.status(), 201);
+  }
+  await button('Refresh').click();
+  await see('Newer fixture 25 · $2.00');
+  assert.equal(await page.getByText('Browser cents fixture · $0.50',{exact:true}).count(),0);
+  await button('Show more records').click();
+  const old = page.getByText('Browser cents fixture · $0.50',{exact:true}).locator('..');
+  await old.getByRole('button',{name:'Edit',exact:true}).click();
+  await page.getByRole('textbox',{name:'Edit amount ($)',exact:true}).fill('.75');
+  await page.getByRole('textbox',{name:'Edit source',exact:true}).fill('Corrected fixture');
+  await button('Save changes').click();
+  await see('Record updated.');
+  const updated = page.getByText('Corrected fixture · $0.75',{exact:true}).locator('..');
+  await updated.getByRole('button',{name:'Remove',exact:true}).click();
+  const refreshedAfterRemove = page.waitForResponse(r => r.url().includes('/history/2026-01?') && r.url().includes('offset=25') && r.ok());
+  await button('Confirm removal').click();
+  await refreshedAfterRemove;
+  await see('Record removed.');
+  await see('Refresh fixture · $2.50');
+  await updated.waitFor({ state:'detached' });
   await button('Recent records').click();
-  const record = page.getByText('Browser cents fixture · $0.50',{exact:true}).locator('../..');
+  const record = page.getByText('Newer fixture 25 · $2.00',{exact:true}).locator('../..');
   await record.getByRole('button',{name:'Remove',exact:true}).click();
   await record.getByRole('button',{name:'Confirm removal',exact:true}).click();
   await see('Record removed.');
-  assert.equal(await page.getByText('Browser cents fixture · $0.50',{exact:true}).count(),0);
+  assert.equal(await page.getByText('Newer fixture 25 · $2.00',{exact:true}).count(),0);
   await button('Documents').click();
   await head('Forms and documents').waitFor();
   await page.getByRole('link',{name:'Find your state Medicaid agency'}).waitFor();

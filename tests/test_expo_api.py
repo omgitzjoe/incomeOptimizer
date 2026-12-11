@@ -156,6 +156,62 @@ class ExpoAPI(unittest.TestCase):
         self.assertEqual(result["ongoing_month"], "2025-01")
         self.assertEqual(result["monthly"][-1]["gross"], "150.00")
 
+    def test_edit_and_remove_a_record_older_than_recent_records(self):
+        client = create_api().test_client()
+        household = client.post("/api/v1/households", json={"name": "Older edits fixture"}).json["id"]
+        root = f"/api/v1/households/{household}"
+        person = str(client.post(root + "/people", json={"name": "Fixture ledger owner"}).json["id"])
+        income = dict(person=person, date="2026-01-01", category="gig", amount="10", note="Old entry")
+        self.assertEqual(client.post(root + "/records/income", json=income).status_code, 201)
+        for _ in range(26):
+            self.assertEqual(client.post(root + "/records/income", json=income | {
+                "date": "2026-01-02", "note": "Newer entry",
+            }).status_code, 201)
+        report = f"/api/v1/dashboard?start=2026-01-01&end=2026-02-21&household={household}"
+        self.assertNotIn("Old entry", str(client.get(report).json["income"]))
+        path = root + "/history/2026-01?end=2026-02-21&kind=income&offset=25"
+        rows = client.get(path).json["records"]
+        item = next(row for row in rows if row["note"] == "Old entry")
+        payload = dict(entry=str(item["id"]), date="2026-02-02", category="other", amount=".75", note="Moved")
+        update = root + "/records/income/update"
+        self.assertEqual(client.post(update, json=payload | {"amount": "0"}).status_code, 400)
+        self.assertEqual(client.post(update, json=payload).status_code, 200)
+        self.assertNotIn("Old entry", str(client.get(path).json))
+        feb = client.get(root + "/history/2026-02?end=2026-02-21&kind=income").json["records"]
+        self.assertEqual([(r["id"], r["amount"], r["kind"]) for r in feb], [(item["id"], "0.75", "other")])
+        remove = root + "/records/income/remove"
+        self.assertEqual(client.post(remove, json={"entry": payload["entry"]}).status_code, 400)
+        self.assertEqual(client.post(remove, json={"entry": payload["entry"], "confirm": "yes"}).status_code, 200)
+        self.assertEqual(client.get(report).json["gross"], "260.00")
+
+    def test_edit_expenses_and_mileage_atomically(self):
+        client = create_api().test_client()
+        household = client.post("/api/v1/households", json={"name": "Expense edits fixture"}).json["id"]
+        root = f"/api/v1/households/{household}"
+        person = str(client.post(root + "/people", json={"name": "Fixture driver"}).json["id"])
+        expense = dict(person=person, date="2026-01-03", category="work", amount="20", note="Tools")
+        self.assertEqual(client.post(root + "/records/expense", json=expense).status_code, 201)
+        report = f"/api/v1/dashboard?start=2026-01-01&end=2026-02-21&household={household}"
+        entry = str(client.get(report).json["expenses"][0]["id"])
+        self.assertEqual(client.post(root + "/records/expense/update", json=expense | {
+            "entry": entry, "amount": "25.50", "note": "Invoice",
+        }).status_code, 200)
+        mile = dict(person=person, date="2026-01-03", work_miles="10", total_miles="20")
+        for d in ("2026-01-03", "2026-01-10"):
+            self.assertEqual(client.post(root + "/records/mileage", json=mile | {"date": d}).status_code, 201)
+        update = root + "/records/mileage/update"
+        edit = mile | {"original_date": mile["date"], "work_miles": "15"}
+        self.assertEqual(client.post(update, json=edit | {"work_miles": "100"}).status_code, 400)
+        self.assertEqual(client.post(update, json=edit | {"date": "2026-01-10"}).status_code, 409)
+        rows = client.get(report).json["mileage"]
+        self.assertEqual([(row["week_ending"], row["work_miles"]) for row in rows],
+                         [("2026-01-10", "10.00"), ("2026-01-03", "10.00")])
+        self.assertEqual(client.post(update, json=edit | {"date": "2026-01-04"}).status_code, 200)
+        data = client.get(report).json
+        self.assertEqual(data["business_expenses"], "25.50")
+        self.assertEqual([(row["week_ending"], row["business_use_pct"]) for row in data["mileage"]],
+                         [("2026-01-10", "50.00"), ("2026-01-04", "75.00")])
+
     def test_month_details_are_paginated_and_match_partial_month(self):
         client = create_api().test_client()
         household = client.post("/api/v1/households", json={"name": "Synthetic monthly history"}).json["id"]

@@ -104,6 +104,21 @@ class HouseholdIsolation(unittest.TestCase):
             self.assertEqual(response.status_code, 400)
             self.assertEqual(dashboard("alice").json["gross"], "50.00")
             self.assertEqual(dashboard("bob").json["income"], [])
+            edit = income | {"entry": str(entry), "amount": "55.00"}
+            self.assertEqual(call(f"/households/{aid}/records/income/update", "bob", edit).status_code, 400)
+            self.assertEqual(call(f"/households/{aid}/records/income/update", "alice", edit).status_code, 200)
+            self.assertEqual(dashboard("alice").json["gross"], "55.00")
+
+            # Even a household membership row grants no authority to change a private entry.
+            with closing(connect()) as admin, admin.transaction():
+                admin.execute("INSERT INTO income_optimizer.household_members VALUES (%s,%s)", (aid, USERS["bob"]))
+            try:
+                self.assertEqual(call(f"/households/{aid}/records/income/update", "bob", edit).status_code, 400)
+            finally:
+                with closing(connect()) as admin, admin.transaction():
+                    admin.execute("DELETE FROM income_optimizer.household_members WHERE household_id=%s AND user_id=%s",
+                                  (aid, USERS["bob"]))
+
 
         with closing(connect()) as conn, conn.transaction():
             conn.execute("SET LOCAL ROLE income_cloud")

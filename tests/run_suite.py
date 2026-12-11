@@ -26,7 +26,7 @@ def main():
         for target, test_files in (
             ("web", ["db/schema.sql"]),
             ("expo", ["db/schema.sql", "db/demo.sql", "tests/demo_checks.sql"]),
-            ("cloud", ["db/schema.sql", "db/cloud_auth.sql", "db/preview_consent.sql", "db/benefits_household_state.sql"]),
+            ("cloud", ["db/schema.sql", "db/cloud_auth.sql", "db/preview_consent.sql", "db/benefits_household_state.sql", "db/ledger_record_updates.sql"]),
         ):
             database = f"{prefix}_{target}_test"
             admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database)))

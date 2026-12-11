@@ -3,7 +3,7 @@ import type { ComponentRef } from 'react';
 import { ActivityIndicator, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
-  acceptPreviewNotice, getPreviewNotice, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, remove,
+  acceptPreviewNotice, getPreviewNotice, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, remove, update,
 } from './api';
 import type { Dashboard, Kind, Period, Person, Totals, VehicleTotal } from './api';
 import { auth, createRecoveryAuth, emailCodeLength, existingAccountsOnly, socialProviders, takeSocialCallback } from './auth';
@@ -406,6 +406,25 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
     await committed('Record removed.');
   });
 
+  const changeHistoryRecord = async (recordKind: Kind, action: 'update' | 'remove', fields: Record<string, string>) => {
+    if (!household || lock.current) throw new Error('Wait for the current request to finish.');
+    lock.current = true;
+    setBusy(true);
+    try {
+      await (action === 'update' ? update : remove)(household.id, recordKind, fields);
+      const notice = action === 'update' ? 'Record updated.' : 'Record removed.';
+      try {
+        await load(applied, household.id);
+        return notice;
+      } catch {
+        return notice + ' Use Refresh to reload your totals.';
+      }
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  };
+
   const saveHousehold = () => run(async () => {
     const result = await newHousehold(householdName);
     setHouseholdName('');
@@ -560,7 +579,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
           <Text style={styles.mute}>Monthly figures through {data?.as_of} for the vehicle method selected in Overview.</Text>
           {[...(data?.monthly || [])].reverse().map((row) => <MonthSummary
             key={household.id + ':' + row.month + ':' + JSON.stringify(applied)}
-            household={household.id} period={applied} month={row.month} totals={row} revision={data}
+            household={household.id} period={applied} month={row.month} totals={row} revision={data} locked={busy} onChangeRecord={changeHistoryRecord}
             title={monthLabel(row.month) + (row.month === data?.ongoing_month ? ' · Ongoing'
               : row.month === data?.partial_month ? ' · Partial month' : '')} />)}
         </Panel>}
