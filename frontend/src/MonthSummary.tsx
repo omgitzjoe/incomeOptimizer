@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { dollars, entryLabel, kinds, monthRecords } from './api';
+import { dollars, entryLabel, PossibleDuplicateExpense, kinds, monthRecords } from './api';
 import type { Kind, MonthlyRecord, Period, Totals } from './api';
 import { ExpenseTagField } from './IncomeSourceField';
-import { Button, Field, palettes, useTheme } from './ui';
+import { Button, ExpenseDuplicatePrompt, Field, palettes, useTheme } from './ui';
 import type { Palette } from './ui';
 
 const names: Record<Kind, string> = { income: 'Income', expense: 'Expenses', mileage: 'Mileage' };
@@ -12,13 +12,13 @@ const category: Record<string, string> = {
 };
 
 const choices = { income: ['paycheck', 'gig', 'other'], expense: ['vehicle', 'work'] };
-type Draft = { date: string; amount: string; category: string; note: string; tag: string; work: string; total: string };
-const rowKey = (row: MonthlyRecord) => 'week_ending' in row ? row.person_id + ':' + row.week_ending : String(row.id);
+type Draft = { date: string; amount: string; category: string; note: string; tag: string; work: string; total: string; vehicle: string };
+const rowKey = (row: MonthlyRecord) => 'week_ending' in row ? JSON.stringify([row.person_id, row.week_ending, row.vehicle || '']) : String(row.id);
 
 function initialDraft(row: MonthlyRecord): Draft {
   return 'week_ending' in row
-    ? { date: row.week_ending, amount: '', category: '', note: '', tag: '', work: row.work_miles, total: row.total_miles }
-    : { date: row.entry_date, amount: row.amount, category: row.kind, note: row.note, tag: row.tag ?? '', work: '', total: '' };
+    ? { date: row.week_ending, amount: '', category: '', note: '', tag: '', work: row.work_miles, total: row.total_miles, vehicle: row.vehicle || '' }
+    : { date: row.entry_date, amount: row.amount, category: row.kind, note: row.note, tag: row.tag ?? '', work: '', total: '', vehicle: '' };
 }
 
 function AmountBars({ amounts }: { amounts: Totals }) {
@@ -46,6 +46,7 @@ export function MonthSummary({ title, month, totals, household, period, revision
   const [offset, setOffset] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ start: number; through: number }>();
+  const [duplicateExpense, setDuplicateExpense] = useState<{ row: MonthlyRecord; draft: Draft; message: string }>();
   const [editor, setEditor] = useState<{ row: MonthlyRecord; draft: Draft }>();
   const [confirm, setConfirm] = useState<string>();
   const [notice, setNotice] = useState<string>();
@@ -83,7 +84,7 @@ export function MonthSummary({ title, month, totals, household, period, revision
     void load(kind, 0, lastLoadedPage.current);
     return () => { generation.current++; };
   }, [open, kind, revision, household, month, period]);
-  const resetEditor = () => { setEditor(undefined); setConfirm(undefined); setNotice(undefined); };
+  const resetEditor = () => { setDuplicateExpense(undefined); setEditor(undefined); setConfirm(undefined); setNotice(undefined); };
   const resetPage = () => {
     resetEditor();
     lastLoadedPage.current = 0;
@@ -91,24 +92,30 @@ export function MonthSummary({ title, month, totals, household, period, revision
     setOffset(null);
   };
   const toggle = () => { resetPage(); setOpen((old) => !old); };
-  const mutate = async (action: 'update' | 'remove', row: MonthlyRecord, draft?: Draft) => {
+  const mutate = async (action: 'update' | 'remove', row: MonthlyRecord, draft?: Draft, confirmDuplicate = false) => {
     if (locked || mutating) return;
     const identity: Record<string, string> = 'week_ending' in row ? { person: String(row.person_id) } : { entry: String(row.id) };
     const fields: Record<string, string> = action === 'remove'
-      ? { ...identity, ...('week_ending' in row ? { date: row.week_ending } : {}) }
+      ? { ...identity, ...('week_ending' in row ? { date: row.week_ending, vehicle: row.vehicle || '' } : {}) }
       : 'week_ending' in row && draft
-        ? { ...identity, original_date: row.week_ending, date: draft.date, work_miles: draft.work, total_miles: draft.total }
+        ? { ...identity, original_date: row.week_ending, original_vehicle: row.vehicle || '', vehicle: draft.vehicle, date: draft.date, work_miles: draft.work, total_miles: draft.total }
         : draft ? { ...identity, date: draft.date, category: draft.category, amount: draft.amount, note: draft.note, ...(kind === 'expense' ? { tag: draft.tag } : {}) } : identity;
     setMutating(true);
     setNotice(undefined);
     try {
-      const response = await onChangeRecord(kind, action, fields);
+      const response = await onChangeRecord(kind, action, confirmDuplicate ? { ...fields, confirm_duplicate: 'yes' } : fields);
+      setDuplicateExpense(undefined);
       setEditor(undefined);
       setConfirm(undefined);
       setNotice(response);
       if (response.includes('Use Refresh')) void load(kind, 0, lastLoadedPage.current);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : 'Could not change this record.');
+      if (error instanceof PossibleDuplicateExpense && draft) {
+        setDuplicateExpense({ row, draft, message: error.message });
+      } else {
+        setDuplicateExpense(undefined);
+        setNotice(error instanceof Error ? error.message : 'Could not change this record.');
+      }
     } finally { setMutating(false); }
   };
   return <View style={card.root}>
@@ -120,6 +127,9 @@ export function MonthSummary({ title, month, totals, household, period, revision
       <AmountBars amounts={totals} />
       <View style={styles.row}>{kinds.map((type) => <Button key={type} text={names[type]} variant="line"
         selected={type === kind} disabled={locked || mutating} onPress={() => { if (type !== kind) { resetPage(); setKind(type); } }} />)}</View>
+      <ExpenseDuplicatePrompt message={duplicateExpense?.message} busy={mutating || locked}
+        cancel={() => { if (!mutating && !locked) setDuplicateExpense(undefined); }}
+        confirm={() => { if (duplicateExpense) void mutate('update', duplicateExpense.row, duplicateExpense.draft, true); }} />
       {notice && <Text style={styles.text} accessibilityRole="alert">{notice}</Text>}
       {records.map((row) => {
         const key = rowKey(row);
@@ -129,7 +139,7 @@ export function MonthSummary({ title, month, totals, household, period, revision
         return <View style={card.record} key={key}>
           {'week_ending' in row ? <>
             <Text style={styles.label}>{row.work_miles} / {row.total_miles} mi{row.business_use_pct == null ? '' : ' · ' + Number(row.business_use_pct) + '% business'}</Text>
-            <Text style={styles.mute}>Week ending {row.week_ending} · {row.person}</Text>
+            <Text style={styles.mute}>Week ending {row.week_ending} · {row.person} · {row.vehicle || 'Unassigned vehicle'}</Text>
           </> : <>
             <Text style={styles.label}>{entryLabel(row)} · {dollars(row.amount)}</Text>
             <Text style={styles.mute}>{row.entry_date} · {row.person} · {category[row.kind] || row.kind}</Text>
@@ -138,6 +148,7 @@ export function MonthSummary({ title, month, totals, household, period, revision
             <Field label={kind === 'mileage' ? 'Edit week ending' : 'Edit date'} value={draft.date}
               change={(value) => change('date', value)} placeholder="YYYY-MM-DD" maxLength={10} />
             {kind === 'mileage' ? <View style={styles.row}>
+              <Field label="Edit vehicle (optional)" value={draft.vehicle} change={(value) => change('vehicle', value)} />
               <Field label="Edit work miles" value={draft.work} change={(value) => change('work', value)} keyboardType="decimal-pad" />
               <Field label="Edit total miles" value={draft.total} change={(value) => change('total', value)} keyboardType="decimal-pad" />
             </View> : <>

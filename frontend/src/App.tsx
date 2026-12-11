@@ -3,7 +3,7 @@ import type { ComponentProps, ComponentRef } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
-  acceptPreviewNotice, getPreviewNotice, entryLabel, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, changePerson, renamePerson, remove, update,
+  acceptPreviewNotice, getPreviewNotice, entryLabel, PossibleDuplicateExpense, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, changePerson, renamePerson, remove, update,
 } from './api';
 import type { Dashboard, Kind, Period, Person, Totals, VehicleTotal } from './api';
 import { auth, createRecoveryAuth, emailCodeLength, existingAccountsOnly, socialProviders, takeSocialCallback } from './auth';
@@ -11,10 +11,9 @@ import type { SocialProvider } from './auth';
 import { ExpenseTagField, IncomeSourceField } from './IncomeSourceField';
 import { DocumentResources } from './DocumentResources';
 import { MonthSummary } from './MonthSummary';
-import { RemindersPanel } from './RemindersPanel';
 import { MedicaidCard, PreviewNoticeText } from './Benefits';
 import { ProfilePreferences } from './ProfilePreferences';
-import { AppearanceSwitch, Button, Field, Heading, Panel, ThemeProvider, palettes, useTheme } from './ui';
+import { ExpenseDuplicatePrompt, AppearanceSwitch, Button, Field, Heading, Panel, ThemeProvider, palettes, useTheme } from './ui';
 import type { Palette } from './ui';
 
 const federalMileageRate = '0.76';
@@ -383,6 +382,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
   const [expenseTag, setExpenseTag] = useState('');
   const [work, setWork] = useState('');
   const [total, setTotal] = useState('');
+  const [vehicle, setVehicle] = useState('');
   const [householdName, setHouseholdName] = useState('');
   const [personName, setPersonName] = useState('');
   const [renaming, setRenaming] = useState<{ id: number; name: string }>();
@@ -394,6 +394,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
   const [byPerson, setByPerson] = useState(false);
   const [filterKind, setFilterKind] = useState<Kind>('income');
   const [confirm, setConfirm] = useState<string>();
+  const [duplicateExpense, setDuplicateExpense] = useState<{ message: string; fields: Record<string, string> }>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<Message>();
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -411,7 +412,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
     (actualExpenses == null || Number(mileageExpenses) > Number(actualExpenses));
   const sameEstimate = bothAvailable && Number(actualExpenses) === Number(mileageExpenses);
   const person = people.find((row) => row.person_id === personId) || people[0];
-  const clear = () => { setAmount(''); setNote(''); setExpenseTag(''); setWork(''); setTotal(''); };
+  const clear = () => { setAmount(''); setNote(''); setExpenseTag(''); setWork(''); setTotal(''); setVehicle(''); };
   const tell = (text: string, error = false, toTop = true) => {
     setMessage({ text, error });
     if (toTop) scroll.current?.scrollTo({ y: 0, animated: true });
@@ -450,18 +451,29 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
 
   useEffect(() => { void run(() => load(initialPeriod)); }, []);
   const selectTab = (next: Tab) => {
-    setTab(next); setConfirm(undefined); setPendingPerson(undefined); setRenaming(undefined); setShowRemoved(false); setMessage(undefined);
+    setTab(next); setDuplicateExpense(undefined); setConfirm(undefined); setPendingPerson(undefined); setRenaming(undefined); setShowRemoved(false); setMessage(undefined);
     scroll.current?.scrollTo({ y: 0, animated: false });
   };
 
-  const saveRecord = () => run(async () => {
+  const saveRecord = (confirmedFields?: Record<string, string>) => run(async () => {
     if (!household || !person) return;
     const basic = { person: String(person.person_id), date };
-    await add(household.id, kind, kind === 'mileage'
-      ? { ...basic, work_miles: work, total_miles: total }
-      : { ...basic, category, note, amount, ...(kind === 'expense' ? { tag: expenseTag } : {}) });
+    const fields: Record<string, string> = confirmedFields ? { ...confirmedFields, confirm_duplicate: 'yes' }
+      : kind === 'mileage' ? { ...basic, work_miles: work, total_miles: total, vehicle }
+      : { ...basic, category, note, amount, ...(kind === 'expense' ? { tag: expenseTag } : {}) };
+    try {
+      await add(household.id, kind, fields);
+    } catch (error) {
+      if (error instanceof PossibleDuplicateExpense) {
+        setDuplicateExpense({ fields, message: error.message });
+        return;
+      }
+      setDuplicateExpense(undefined);
+      throw error;
+    }
+    setDuplicateExpense(undefined);
     clear();
-    await committed(date < applied.start || date > applied.end
+    await committed(fields.date < applied.start || fields.date > applied.end
       ? 'Record saved. Its date is outside the current report period.' : 'Record saved.');
   });
 
@@ -524,10 +536,10 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
 
   const ledger: LedgerRow[] = filterKind === 'mileage'
     ? (data?.mileage || []).map((row) => ({
-      id: row.person_id + '/' + row.week_ending,
+      id: JSON.stringify([row.person_id, row.week_ending, row.vehicle || '']),
       main: milesText(row.work_miles, row.total_miles, row.business_use_pct) + ' · Work / total miles',
-      sub: row.person + ' · Week ending ' + row.week_ending,
-      remove: { person: String(row.person_id), date: row.week_ending },
+      sub: row.person + ' · Week ending ' + row.week_ending + ' · ' + (row.vehicle || 'Unassigned vehicle'),
+      remove: { person: String(row.person_id), date: row.week_ending, vehicle: row.vehicle || '' },
     }))
     : ((filterKind === 'income' ? data?.income : data?.expenses) || []).map((row) => ({
       id: String(row.id), main: entryLabel(row) + ' · ' + dollars(row.amount),
@@ -634,7 +646,6 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
               {data.year_to_date_average && <PeriodAmounts label="Year-to-date monthly average" amounts={data.year_to_date_average} />}
             </View>
           </Panel>}
-          <RemindersPanel key={household.id} household={household.id} people={people} asOf={currentDate()} revision={data} />
           <Panel>
             <Heading>Selected report</Heading>
             <Text style={styles.mute}>{applied.start} through {applied.end} · Ledger totals use recorded expenses</Text>
@@ -740,6 +751,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
             <Field label={kind === 'mileage' ? 'Week ending' : 'Date'} value={date} change={setDate}
               placeholder="YYYY-MM-DD" maxLength={10} />
             {kind === 'mileage' ? <>
+              <Field label="Vehicle (optional)" value={vehicle} change={setVehicle} placeholder="e.g. Corolla" />
               <View style={styles.row}>
               <Field label="Work miles" value={work} change={setWork} keyboardType="decimal-pad" maxLength={15} />
               <Field label="Total miles" value={total} change={setTotal} keyboardType="decimal-pad" maxLength={15} />
@@ -765,6 +777,9 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
               </Text>}
             </>}
             <Button text={'Save ' + title[kind].toLowerCase()} onPress={() => void saveRecord()} disabled={busy} />
+            <ExpenseDuplicatePrompt message={duplicateExpense?.message} busy={busy}
+              cancel={() => { if (!busy) setDuplicateExpense(undefined); }}
+              confirm={() => { if (duplicateExpense) void saveRecord(duplicateExpense.fields); }} />
           </>}
         </Panel>}
 
