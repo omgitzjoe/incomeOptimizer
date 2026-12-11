@@ -6,7 +6,7 @@ A web and Android ledger with a local browser demo and command-line tool that su
 
 This is the shared TypeScript interface in `frontend/`. It uses the same Flask/PostgreSQL ledger and reports as the original browser app. These steps use the localhost demo and fictional fixtures. See **Cloud mode** for account sign-in.
 
-1. Use **Node 22.13+**, Python and PostgreSQL. Follow **Run the demo** below to create `income_optimizer_demo`, apply `db/schema.sql` and load `db/demo.sql`. Install the Python dependencies. Use the same write-capable local PostgreSQL role described under **Open the browser app**.
+1. Use **Node 22.13+**, Python and PostgreSQL. Follow **Run the demo** below to create `income_optimizer_demo`, apply the migrations and seed in that section. Install the Python dependencies. Use the same write-capable local PostgreSQL role described under **Open the browser app**.
 2. Build the web bundle from the repository root:
 
    ```sh
@@ -92,7 +92,7 @@ GitHub Actions runs these checks on pull requests and pushes to `main`. The data
 
 ## Open the browser app
 
-Initialize a PostgreSQL database with `db/schema.sql` and install the Python dependencies (see **Run the demo** below). For a real personal ledger, use an empty database and **skip** `db/demo.sql`.
+Initialize a PostgreSQL database with the migrations in **Run the demo** and install the Python dependencies (see **Run the demo** below). For a real personal ledger, use an empty database and **skip** `db/demo.sql`.
 
 Use a dedicated PostgreSQL login, such as `income_app`. In the chosen database, a database owner can grant the browser app the permissions below after creating that login and configuring its local authentication. This login is for a trusted local operator, not a separate login per household.
 
@@ -129,7 +129,7 @@ Use PostgreSQL 17 and Python 3.10 or newer. On a local installation, run these a
 
 ```sh
 createdb income_optimizer_demo
-psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/schema.sql
+psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/schema.sql -f db/entry_reminders.sql -f db/sunday_reminder_check.sql -f db/household_person_archive.sql
 psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/demo.sql
 python -m pip install -r requirements.txt
 ```
@@ -181,7 +181,7 @@ the current deadline satisfies it. A source or description match is optional
 and exact (case-insensitive). Each reminder shows the latest missed deadline;
 skip a deadline without deleting the schedule. Reminders are private. Apply `db/sunday_reminder_check.sql` after the reminders
 migration to enable the weekly count. On the hosted owner preview, apply
-`db/schedule_sunday_reminder_check.sql` separately. The job runs at 9 a.m.
+`db/schedule_sunday_reminder_check.sql` separately. Apply `db/household_person_archive.sql` after `db/sunday_reminder_check.sql` before running the updated app. In **Overview → Household settings**, confirm removal to hide a member from totals, history and reminders, or use **Restore** to return their saved records. This does not link or unlink separate logins. The job runs at 9 a.m.
 Mountain time on Sunday, checks deadlines through Saturday, and stores only an
 aggregate. Nothing is sent directly by PostgreSQL; native phone push is not enabled.
 

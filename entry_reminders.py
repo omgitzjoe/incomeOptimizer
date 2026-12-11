@@ -60,7 +60,7 @@ def list_reminders(conn, household, as_of):
     rows = conn.execute("""
         SELECT r.*, p.name AS person FROM income_optimizer.entry_reminders r
         JOIN income_optimizer.people p ON p.id=r.person_id
-        WHERE p.household_id=%s ORDER BY r.id
+        WHERE p.household_id=%s AND NOT p.archived ORDER BY r.id
     """, (household,)).fetchall()
     result = []
     for row in rows:
@@ -118,14 +118,14 @@ def change_reminder(conn, household, reminder, action, form, as_of):
             raise InputError("That deadline has changed. Refresh your reminders.")
         result = conn.execute("""
             UPDATE income_optimizer.entry_reminders r SET skipped_through=%s
-            FROM income_optimizer.people p WHERE p.id=r.person_id AND p.household_id=%s AND r.id=%s
+            FROM income_optimizer.people p WHERE p.id=r.person_id AND p.household_id=%s AND NOT p.archived AND r.id=%s
         """, (selected["open_due"], household, reminder))
     else:
         if form.get("confirm") != "yes":
             raise InputError("Confirm that you want to remove the reminder.")
         result = conn.execute("""
             DELETE FROM income_optimizer.entry_reminders r USING income_optimizer.people p
-            WHERE p.id=r.person_id AND p.household_id=%s AND r.id=%s
+            WHERE p.id=r.person_id AND p.household_id=%s AND NOT p.archived AND r.id=%s
         """, (household, reminder))
     if result.rowcount != 1:
         raise InputError("That reminder was not found in this household.")

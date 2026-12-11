@@ -3,7 +3,7 @@ import type { ComponentRef } from 'react';
 import { ActivityIndicator, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
-  acceptPreviewNotice, getPreviewNotice, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, remove, update,
+  acceptPreviewNotice, getPreviewNotice, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, changePerson, remove, update,
 } from './api';
 import type { Dashboard, Kind, Period, Person, Totals, VehicleTotal } from './api';
 import { auth, createRecoveryAuth, emailCodeLength, existingAccountsOnly, socialProviders, takeSocialCallback } from './auth';
@@ -335,6 +335,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
   const [householdName, setHouseholdName] = useState('');
   const [personName, setPersonName] = useState('');
   const [manage, setManage] = useState(false);
+  const [pendingPerson, setPendingPerson] = useState<number>();
   const [reportTools, setReportTools] = useState(false);
   const [byPerson, setByPerson] = useState(false);
   const [filterKind, setFilterKind] = useState<Kind>('income');
@@ -385,7 +386,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
 
   useEffect(() => { void run(() => load(initialPeriod)); }, []);
   const selectTab = (next: Tab) => {
-    setTab(next); setConfirm(undefined); setMessage(undefined);
+    setTab(next); setConfirm(undefined); setPendingPerson(undefined); setMessage(undefined);
     scroll.current?.scrollTo({ y: 0, animated: false });
   };
 
@@ -432,6 +433,14 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
     setPersonId(undefined);
     setManage(true);
     await committed('Household created. Add a person to get started.', result.id);
+  });
+
+  const savePersonStatus = (id: number, action: 'archive' | 'restore') => run(async () => {
+    if (!household) return;
+    await changePerson(household.id, id, action);
+    setPendingPerson(undefined);
+    if (action === 'archive' && personId === id) setPersonId(undefined);
+    await committed(action === 'archive' ? 'Member removed. Their records are still saved.' : 'Member restored.');
   });
 
   const savePerson = () => run(async () => {
@@ -482,7 +491,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
         {data && ((tab === 'Overview' || tab === 'View History' || tab === 'Recent records') || (tab === 'Log a record' && !person)) && <View style={screen.householdTools}>
           <View style={styles.row}>
             {(tab === 'Overview' || (tab === 'Log a record' && !person)) && <Button text={manage ? 'Close setup' : 'Household settings'} variant="line"
-              onPress={() => setManage(!manage)} disabled={busy} expanded={manage || !household} />}
+              onPress={() => { setManage(!manage); setPendingPerson(undefined); }} disabled={busy} expanded={manage || !household} />}
             <Button text="Refresh" variant="line" disabled={busy}
               onPress={() => void run(() => load(applied, household?.id))} />
           </View>
@@ -491,7 +500,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
             {data.households.length > 1 && <View style={styles.row}>
               {data.households.map((entry) => <Button key={entry.id} text={entry.name} variant="line"
                 selected={household?.id === entry.id} disabled={busy}
-                onPress={() => void run(async () => { await load(applied, entry.id); setPersonId(undefined); clear(); setConfirm(undefined); })} />)}
+                onPress={() => void run(async () => { await load(applied, entry.id); setPersonId(undefined); clear(); setConfirm(undefined); setPendingPerson(undefined); })} />)}
             </View>}
             {!signOut && <>
               <Field label="New household name" value={householdName} change={setHouseholdName} />
@@ -500,6 +509,23 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
             {household && <>
               <Field label="New person name" value={personName} change={setPersonName} />
               <Button text="Add person" disabled={busy || !personName.trim()} onPress={() => void savePerson()} />
+              {people.length > 0 && <Text style={styles.label}>Household members</Text>}
+              {people.map((member) => <View key={member.person_id} style={styles.row}>
+                <Text style={styles.label}>{member.person_name}</Text>
+                {pendingPerson === member.person_id ? <>
+                  <Text style={styles.mute}>Hide this member from totals, history, and reminders? No records will be deleted.</Text>
+                  <Button text="Confirm removal" variant="line" disabled={busy}
+                    onPress={() => void savePersonStatus(member.person_id, 'archive')} />
+                  <Button text="Cancel" variant="line" disabled={busy} onPress={() => setPendingPerson(undefined)} />
+                </> : <Button text={`Remove ${member.person_name}`} variant="line" disabled={busy}
+                  onPress={() => setPendingPerson(member.person_id)} />}
+              </View>)}
+              {!!data.archived_people?.length && <Text style={styles.label}>Removed members</Text>}
+              {data.archived_people?.map((member) => <View key={member.id} style={styles.row}>
+                <Text style={styles.label}>{member.name}</Text>
+                <Button text={`Restore ${member.name}`} variant="line" disabled={busy}
+                  onPress={() => void savePersonStatus(member.id, 'restore')} />
+              </View>)}
             </>}
           </Panel>}
         </View>}

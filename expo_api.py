@@ -275,6 +275,13 @@ def create_api(*, owner_preview=False):
             if not cloud:
                 conn.read_only = True
             data = dashboard_data(conn, chosen, start, end, method, rate)
+            if data.get("selected") and (not cloud or conn.execute("""
+                SELECT 1 FROM income_optimizer.households WHERE id=%s AND owner_id=%s
+            """, (data["selected"]["id"], g.user_id)).fetchone()):
+                data["archived_people"] = conn.execute("""
+                    SELECT id, name FROM income_optimizer.people
+                    WHERE household_id=%s AND archived ORDER BY lower(name), id
+                """, (data["selected"]["id"],)).fetchall()
         return jsonify(data)
 
     @app.post("/api/v1/households")
@@ -299,6 +306,28 @@ def create_api(*, owner_preview=False):
         if row is None:
             raise InputError("That household was not found.")
         return jsonify(row), 201
+
+    @app.post("/api/v1/households/<household>/people/<person>/<action>")
+    def change_person(household, person, action):
+        if action not in ("archive", "restore"):
+            return jsonify(error="Unknown household member action."), 404
+        if action == "archive" and body().get("confirm") != "yes":
+            raise InputError("Confirm before removing this household member.")
+        household_id, person_id = key(household), key(person)
+        with ledger() as conn:
+            # Room membership is not permission to archive someone. This check and
+            # the restrictive SQL policy both require the original household owner.
+            if cloud and not conn.execute("""
+                SELECT 1 FROM income_optimizer.households WHERE id=%s AND owner_id=%s
+            """, (household_id, g.user_id)).fetchone():
+                raise InputError("That household member was not found.")
+            row = conn.execute("""
+                UPDATE income_optimizer.people SET archived=%s
+                WHERE household_id=%s AND id=%s RETURNING id
+            """, (action == "archive", household_id, person_id)).fetchone()
+        if row is None:
+            raise InputError("That household member was not found.")
+        return jsonify(saved=True)
 
     @app.post("/api/v1/households/<household>/records/<kind>")
     def add(household, kind):
