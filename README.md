@@ -172,6 +172,22 @@ The original proposal is historical. This is a fresh PostgreSQL schema, not an a
 2. Scope all app configuration to **Preview** only. Use the Cloud mode variables above, the owner UUID, `INCOME_VERCEL_PREVIEW=1`, and `INCOME_DATABASE_CA_PEM` containing the Supabase database CA certificate instead of a local CA path. Vercel supplies `VERCEL_URL`; the app derives its allowed hostname from that value. Use the restricted session-pooler PostgreSQL connection and keep its credential in the host’s secret store.
 3. Build with the public Supabase URL/key and code length (eight for the current test project). Deploy without `--prod`. Verify a signed-out request to the preview URL hits Vercel’s sign-in wall before any financial data or app secrets are connected. After connecting the test database, repeat the access check and run the fictional $20 test described above. Production URLs do not serve the app.
 
+### Browser smoke test (fictional data only)
+
+Use a freshly seeded disposable demo database. Build the web bundle with no
+cloud authentication variables and start the local Expo API on port 5051.
+The test adds fictional entries; discard that database afterward.
+
+```sh
+npm install --prefix /tmp/income-browser-tools playwright
+/tmp/income-browser-tools/node_modules/.bin/playwright install chromium
+PLAYWRIGHT_MODULE=/tmp/income-browser-tools/node_modules/playwright node tests/browser_smoke.mjs
+```
+
+This checks report controls, cents-only income, history refresh, removal,
+document guidance, appearance persistence, delayed Medicaid responses, and four
+viewport widths. Run the PostgreSQL/API suite separately.
+
 ### Benefits workspace (private preview)
 
 - **View History** expands each month into gross, expense and net bars and the associated income, expense and mileage records. A partial month uses the same cutoff date for amounts and records. The mileage option applies the entered custom rate uniformly; use separate calculations for official rate periods when needed.

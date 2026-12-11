@@ -14,6 +14,27 @@ class ExpoAPI(unittest.TestCase):
         upload = app.test_client().post("/api/v1/documents", json={"sample": "yes"})
         self.assertEqual(upload.status_code, 405)
 
+    def test_accepts_cents_and_fractional_miles_without_a_leading_zero(self):
+        client = create_api().test_client()
+        root = "/api/v1/households/1/records/"
+        basic = {"person": "1", "date": "2026-02-21"}
+        for kind, fields in (
+            ("income", {"category": "gig", "amount": ".50", "note": "Fractional fixture"}),
+            ("expense", {"category": "work", "amount": ".25", "note": "Fractional fixture"}),
+            ("mileage", {"work_miles": ".25", "total_miles": ".5"}),
+        ):
+            with self.subTest(kind=kind):
+                self.assertEqual(client.post(root + kind, json=basic | fields).status_code, 201)
+        data = client.get("/api/v1/dashboard?start=2026-02-21&end=2026-02-21&household=1").json
+        self.assertEqual((data["gross"], data["business_expenses"], data["net"]), ("0.50", "0.25", "0.25"))
+        self.assertEqual(next(row for row in data["mileage"] if row["week_ending"] == basic["date"])["business_use_pct"], "50.00")
+        for kind, payload in (
+            ("income", {"entry": str(next(row for row in data["income"] if row["note"] == "Fractional fixture")["id"])}),
+            ("expense", {"entry": str(next(row for row in data["expenses"] if row["note"] == "Fractional fixture")["id"])}),
+            ("mileage", basic),
+        ):
+            self.assertEqual(client.post(root + kind + "/remove", json=payload | {"confirm": "yes"}).status_code, 200)
+
     def test_dashboard_and_record_changes(self):
         client = create_api().test_client()
         url = "/api/v1/dashboard?start=2026-01-01&end=2026-12-31&vehicle_method=mileage&rate=0.50&household="

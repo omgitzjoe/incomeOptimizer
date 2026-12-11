@@ -334,6 +334,8 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
   const [householdName, setHouseholdName] = useState('');
   const [personName, setPersonName] = useState('');
   const [manage, setManage] = useState(false);
+  const [reportTools, setReportTools] = useState(false);
+  const [byPerson, setByPerson] = useState(false);
   const [filterKind, setFilterKind] = useState<Kind>('income');
   const [confirm, setConfirm] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -457,14 +459,14 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
           {!signOut && <Text style={styles.mute}>Start the local Flask API, then retry.</Text>}
           <Button text="Retry" onPress={() => void run(() => load(applied))} /></Panel>}
 
-        {data && <View style={screen.householdTools}>
+        {data && ((tab === 'Overview' || tab === 'View History' || tab === 'Recent records') || (tab === 'Log a record' && !person)) && <View style={screen.householdTools}>
           <View style={styles.row}>
-            <Button text={manage ? 'Close setup' : 'Household settings'} variant="line"
-              onPress={() => setManage(!manage)} disabled={busy} />
+            {(tab === 'Overview' || (tab === 'Log a record' && !person)) && <Button text={manage ? 'Close setup' : 'Household settings'} variant="line"
+              onPress={() => setManage(!manage)} disabled={busy} expanded={manage || !household} />}
             <Button text="Refresh" variant="line" disabled={busy}
               onPress={() => void run(() => load(applied, household?.id))} />
           </View>
-          {(manage || !household) && <Panel>
+          {(tab === 'Overview' || (tab === 'Log a record' && !person)) && (manage || !household) && <Panel>
             <Heading>Household setup</Heading>
             {data.households.length > 1 && <View style={styles.row}>
               {data.households.map((entry) => <Button key={entry.id} text={entry.name} variant="line"
@@ -483,8 +485,37 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
         </View>}
 
         {household && tab === 'Overview' && <>
+          {data?.as_of && <Panel>
+            <Heading>Income summary</Heading>
+            <Text style={styles.mute}>The previous-month figures use completed months. Year to date includes the current period through {data.as_of}.</Text>
+            <View style={screen.cards}>
+              {data.previous_month && <PeriodAmounts label={'Previous month · '  + monthLabel(data.previous_month.month)} amounts={data.previous_month} />}
+              {data.trailing_average && <PeriodAmounts label="Previous 3 months · monthly average" amounts={data.trailing_average} />}
+              {data.year_to_date_average && <PeriodAmounts label="Year-to-date monthly average" amounts={data.year_to_date_average} />}
+            </View>
+          </Panel>}
           <Panel>
-            <Heading>Report period</Heading>
+            <Heading>Selected report</Heading>
+            <Text style={styles.mute}>{applied.start} through {applied.end} · {applied.vehicle_method === 'actual' ? 'Actual vehicle expenses' : 'Business mileage'}</Text>
+          <View style={screen.stats}>
+            {[
+              ['Gross Income', dollars(data?.gross)],
+              ['Business Expenses', dollars(data?.business_expenses)],
+              ['Net Income', dollars(data?.net)],
+            ].map(([label, value]) => <View key={label} style={screen.stat}>
+              <Text style={styles.mute}>{label}</Text><Text style={screen.statValue}>{value}</Text>
+            </View>)}
+          </View>
+            <View style={styles.row}>
+              <Button text={reportTools ? 'Hide report settings' : 'Report settings and vehicle comparison'} variant="line"
+                expanded={reportTools} onPress={() => setReportTools((open) => !open)} />
+              <Button text={byPerson ? 'Hide by person' : 'View by person'} variant="line"
+                expanded={byPerson} onPress={() => setByPerson((open) => !open)} />
+            </View>
+          </Panel>
+          {reportTools && <>
+          <Panel>
+            <Heading>Report settings</Heading>
             <View style={styles.row}>
               <Field label="Start date" placeholder="YYYY-MM-DD" value={draft.start} maxLength={10}
                 change={(value) => setDraft({ ...draft, start: value })} />
@@ -501,17 +532,8 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
             <Field label="Mileage rate for comparison" placeholder="0.725" value={draft.rate} maxLength={8}
               keyboardType="decimal-pad" change={(value) => setDraft({ ...draft, rate: value })} />
             <Text style={styles.mute}>This estimate uses one rate for all miles in the report. For a period where the official rate changed, check each rate period separately. Only the selected method counts in net income.</Text>
-            <Button text="Run report" disabled={busy} onPress={() => void run(() => load(draft, household.id))} />
+            <Button text="Run report" disabled={busy} onPress={() => void run(async () => { await load(draft, household.id); setReportTools(false); })} />
           </Panel>
-          <View style={screen.stats}>
-            {[
-              ['Gross Income', dollars(data?.gross)],
-              ['Business Expenses', dollars(data?.business_expenses)],
-              ['Net Income', dollars(data?.net)],
-            ].map(([label, value]) => <View key={label} style={screen.stat}>
-              <Text style={styles.mute}>{label}</Text><Text style={screen.statValue}>{value}</Text>
-            </View>)}
-          </View>
           {data?.vehicle_comparison && <Panel>
             <Heading>Compare vehicle expenses</Heading>
             <Text style={styles.mute}>Using {applied.vehicle_method === 'actual' ? 'actual expenses' : 'business mileage'} in the report. Never combine the two methods for the same vehicle.</Text>
@@ -520,6 +542,8 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
               <VehicleAmounts label="Business mileage" amounts={data.vehicle_comparison.mileage} />
             </View>
           </Panel>}
+          </>}
+          {byPerson && <>
           <Panel>
             <Heading>By person</Heading>
             <Text style={styles.mute}>{applied.start} through {applied.end}</Text>
@@ -528,15 +552,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
             <View style={screen.cards}>{people.map((row) => <PersonCard key={row.person_id}
               person={row} />)}</View>
           </Panel>
-          {data?.as_of && <Panel>
-            <Heading>Income summary</Heading>
-            <Text style={styles.mute}>The previous-month figures use completed months. Year to date includes the current period through {data.as_of}.</Text>
-            <View style={screen.cards}>
-              {data.previous_month && <PeriodAmounts label={'Previous month · '  + monthLabel(data.previous_month.month)} amounts={data.previous_month} />}
-              {data.trailing_average && <PeriodAmounts label="Previous 3 months · monthly average" amounts={data.trailing_average} />}
-              {data.year_to_date_average && <PeriodAmounts label="Year-to-date monthly average" amounts={data.year_to_date_average} />}
-            </View>
-          </Panel>}
+          </>}
         </>}
 
         {household && tab === 'View History' && <Panel>
@@ -544,7 +560,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
           <Text style={styles.mute}>Monthly figures through {data?.as_of} for the vehicle method selected in Overview.</Text>
           {[...(data?.monthly || [])].reverse().map((row) => <MonthSummary
             key={household.id + ':' + row.month + ':' + JSON.stringify(applied)}
-            household={household.id} period={applied} month={row.month} totals={row}
+            household={household.id} period={applied} month={row.month} totals={row} revision={data}
             title={monthLabel(row.month) + (row.month === data?.ongoing_month ? ' · Ongoing'
               : row.month === data?.partial_month ? ' · Partial month' : '')} />)}
         </Panel>}
