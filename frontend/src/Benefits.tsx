@@ -154,15 +154,18 @@ export function MedicaidCard({ asOf, householdId, refreshToken }: {
     return () => { active = false; };
   }, [householdId, saved, refreshToken, asOf]);
   const [income, setIncome] = useState('');
-  const [result, setResult] = useState<MedicaidComparison>();
+  const [manual, setManual] = useState<{ key: string; comparison: MedicaidComparison }>();
+  const estimateKey = JSON.stringify([state, month.trim(), size.trim(), income.trim()]);
+  const result = manual?.key === estimateKey ? manual.comparison : undefined;
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const compare = async () => {
     setBusy(true);
     setMessage('');
-    setResult(undefined);
+    setManual(undefined);
     try {
-      setResult(await compareMedicaid(state, month.trim(), size.trim(), income.trim()));
+      const comparison = await compareMedicaid(state, month.trim(), size.trim(), income.trim());
+      setManual({ key: estimateKey, comparison });
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not check the limit.');
     } finally { setBusy(false); }
@@ -208,13 +211,13 @@ export function MedicaidCard({ asOf, householdId, refreshToken }: {
         <Field label="Search for a state" value={query} change={setQuery} placeholder="State name or postal code" maxLength={24} />
         {queryText && !matches.length && <Text style={styles.mute}>No matching state.</Text>}
         <View style={styles.row}>{matches.map(([code, name]) => <Button key={code} text={name} variant="line"
-          onPress={() => {setState(code); setChoosing(false); setResult(undefined); setMessage('');}} />)}</View>
+          onPress={() => {setState(code); setChoosing(false); setManual(undefined); setMessage('');}} />)}</View>
       </>}
       <Text style={styles.mute}>Use gross pay before withholding. Manual estimates are optional.</Text>
       <View style={styles.row}>
-        {state && !unsupported && <Field label="Month (YYYY-MM)" value={month} change={(v) => {setMonth(v); setResult(undefined);}} maxLength={7} />}
-        <Field label="Medicaid household size" value={size} change={(v) => {setSize(v); setResult(undefined);}} keyboardType="number-pad" maxLength={3} />
-        {state && !unsupported && <Field label="Countable monthly income ($)" value={income} change={(v) => {setIncome(v); setResult(undefined);}} keyboardType="decimal-pad" maxLength={16} />}
+        {state && !unsupported && <Field label="Month (YYYY-MM)" value={month} change={(v) => {setMonth(v); setManual(undefined);}} maxLength={7} />}
+        <Field label="Medicaid household size" value={size} change={(v) => {setSize(v); setManual(undefined);}} keyboardType="number-pad" maxLength={3} />
+        {state && !unsupported && <Field label="Countable monthly income ($)" value={income} change={(v) => {setIncome(v); setManual(undefined);}} keyboardType="decimal-pad" maxLength={16} />}
       </View>
       <View style={styles.row}>
         <Button text="Compare manual estimate" disabled={busy || choosing || !state || unsupported || !month.trim() || !size.trim() || !income.trim()} onPress={() => void compare()} />

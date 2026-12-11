@@ -1,0 +1,84 @@
+import { createRequire } from 'node:module';
+import assert from 'node:assert/strict';
+const base = 'http://localhost:5051';
+const require = createRequire(import.meta.url);
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true,
+  args: ['--no-sandbox'] });
+try {
+  const page = await browser.newPage({ viewport: { width: 360, height: 790 }});
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  const button = (name) => page.getByRole('button', {name, exact:true});
+  const head = (name) => page.getByRole('heading', {name, exact:true});
+  const see = (text) => page.getByText(text, {exact:true}).first().waitFor();
+  await page.goto(base);
+  await see('LOCAL DEMO'); // Never write fixtures to an authenticated preview.
+  await head('Income summary').waitFor();
+  const headings = await page.getByRole('heading').allTextContents();
+  assert.ok(headings.indexOf('Income summary') < headings.indexOf('Selected report'));
+  assert.equal(await head('By person').count(),0);
+  await button('View by person').click(); await head('By person').waitFor();
+  await button('Hide by person').click();
+  await button('Report settings and vehicle comparison').click();
+  await head('Compare vehicle expenses').waitFor();
+  await button('Business mileage').first().click();
+  await page.getByRole('textbox',{name:'Mileage rate for comparison'}).fill('.725');
+  const report = page.waitForResponse(r => r.url().includes('/dashboard?') && r.url().includes('rate=.725') && r.ok());
+  await button('Run report').click(); await report;
+  await button('Report settings and vehicle comparison').waitFor();
+  await button('Log a record').click();
+  await page.getByRole('textbox',{name:'Date',exact:true}).fill('2026-01-19');
+  await page.getByRole('textbox',{name:'Income amount ($)',exact:true}).fill('.50');
+  await page.getByRole('textbox',{name:'Source',exact:true}).fill('Browser cents fixture');
+  await button('Save income').click();
+  await see('Record saved.');
+  await button('View History').click();
+  await page.getByRole('button',{name:/January 2026.*Show details/i}).click();
+  await see('Browser cents fixture · $0.50');
+  assert.equal(await page.getByRole('button',{name:/January 2026.*Hide details/i}).count(),1);
+  const external = await page.request.post(base+'/api/v1/households/1/records/income',{data:{person:'1',date:'2026-01-19',category:'gig',amount:'2.50',note:'Refresh fixture'}});
+  assert.equal(external.status(),201);
+  await button('Refresh').click();
+  await see('Refresh fixture · $2.50');
+  await button('Recent records').click();
+  const record = page.getByText('Browser cents fixture · $0.50',{exact:true}).locator('../..');
+  await record.getByRole('button',{name:'Remove',exact:true}).click();
+  await record.getByRole('button',{name:'Confirm removal',exact:true}).click();
+  await see('Record removed.');
+  assert.equal(await page.getByText('Browser cents fixture · $0.50',{exact:true}).count(),0);
+  await button('Documents').click();
+  await head('Forms and documents').waitFor();
+  await page.getByRole('link',{name:'Find your state Medicaid agency'}).waitFor();
+  assert.equal(await button('Refresh').count(),0);
+  assert.equal(await button('Add sample PDF').count(),0);
+  await button('Dark').click(); assert.equal(await button('Dark').getAttribute('aria-pressed'),'true');
+  await page.reload(); await head('Income summary').waitFor();
+  assert.equal(await button('Dark').getAttribute('aria-pressed'),'true');
+  await button('Set up income check').click(); await button('Choose your state').click();
+  await page.getByRole('textbox',{name:'Search for a state'}).fill('Id');
+  await button('Idaho').click();
+  await page.getByRole('textbox',{name:'Month (YYYY-MM)'}).fill('2026-11');
+  await page.getByRole('textbox',{name:'Medicaid household size'}).fill('1');
+  const income = page.getByRole('textbox',{name:'Countable monthly income ($)'});
+  await income.fill('1500');
+  let unblock; let routed;
+  const waiting = new Promise(resolve => {routed=resolve});
+  const hold = new Promise(resolve => {unblock=resolve});
+  await page.route('**/api/v1/benefits/medicaid',async route=>{routed(); await hold; await route.continue();});
+  await button('Compare manual estimate').click(); await waiting;
+  await income.fill('2000'); unblock();
+  await page.waitForResponse(r=>r.url().endsWith('/benefits/medicaid'));
+  await page.waitForTimeout(200);
+  assert.equal(await page.getByText('Manual estimate · Idaho',{exact:true}).count(),0);
+  await button('Compare manual estimate').click();
+  await see('Manual estimate · Idaho'); await see('$164.00 over per month');
+  for(const width of [320,360,768,1280]){
+    await page.setViewportSize({width,height:790});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth), 'overflow at '+width);
+  }
+  assert.deepEqual(errors,[]);
+  console.log('Browser: overview, report, cents entry, history refresh, deletion, forms, theme persistence, stale Medicaid request, four widths passed');
+} finally {
+  await browser.close();
+}

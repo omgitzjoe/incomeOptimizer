@@ -23,8 +23,8 @@ function AmountBars({ amounts }: { amounts: Totals }) {
   </View>)}</View>;
 }
 
-export function MonthSummary({ title, month, totals, household, period }: {
-  title: string; month: string; totals: Totals; household: number; period: Period;
+export function MonthSummary({ title, month, totals, household, period, revision }: {
+  title: string; month: string; totals: Totals; household: number; period: Period; revision?: object;
 }) {
   const { styles, mode } = useTheme();
   const card = cards[mode];
@@ -51,17 +51,14 @@ export function MonthSummary({ title, month, totals, household, period }: {
     }
   };
   useEffect(() => () => { generation.current++; }, []);
-  const select = (type: Kind) => {
-    setKind(type);
+  useEffect(() => {
+    if (!open) return;
     setRecords([]);
     setOffset(null);
-    void load(type, 0);
-  };
-  const toggle = () => {
-    if (open) { generation.current++; setOpen(false); setBusy(false); return; }
-    setOpen(true);
-    select(kind);
-  };
+    void load(kind, 0);
+    return () => { generation.current++; };
+  }, [open, kind, revision, household, month, period]);
+  const toggle = () => setOpen((old) => !old);
   return <View style={card.root}>
     <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} aria-expanded={open} onPress={toggle} style={card.head}>
       <Text style={styles.label}>{title}</Text><Text style={styles.label}>{open ? 'Hide details' : 'Show details'}</Text>
@@ -69,7 +66,7 @@ export function MonthSummary({ title, month, totals, household, period }: {
     <Text style={styles.mute}>Gross {dollars(totals.gross)} · Expenses {dollars(totals.business_expenses)} · Net {dollars(totals.net)}</Text>
     {open && <>
       <AmountBars amounts={totals} />
-      <View style={styles.row}>{kinds.map((type) => <Button key={type} text={names[type]} variant="line" selected={type === kind} onPress={() => select(type)} />)}</View>
+      <View style={styles.row}>{kinds.map((type) => <Button key={type} text={names[type]} variant="line" selected={type === kind} onPress={() => setKind(type)} />)}</View>
       {records.map((row) => 'week_ending' in row
         ? <View style={card.record} key={row.person_id + ':' + row.week_ending}>
           <Text style={styles.label}>{row.work_miles} / {row.total_miles} mi{row.business_use_pct == null ? '' : ' · ' + Number(row.business_use_pct) + '% business'}</Text>

@@ -48,7 +48,7 @@ def label(value, name):
 
 
 def decimal_value(value, name, limit, allow_negative=False, scale=2):
-    if not re.fullmatch(rf"-?[0-9]{{1,12}}(\.[0-9]{{1,{scale}}})?", value):
+    if not re.fullmatch(rf"-?(?:[0-9]{{1,12}}(?:\.[0-9]{{1,{scale}}})?|\.[0-9]{{1,{scale}}})", value):
         raise InputError(f"Enter {name} with up to {scale} decimal places.")
     try:
         number = Decimal(value)
@@ -79,8 +79,7 @@ def report_period(args):
     rate = None
     raw_rate = args.get("rate", "").strip()
     if raw_rate or method == "mileage":
-        rate = decimal_value("0" + raw_rate if raw_rate.startswith(".") else raw_rate,
-                             "mileage rate", 1000, scale=4)
+        rate = decimal_value(raw_rate, "mileage rate", 1000, scale=4)
         if rate <= 0:
             raise InputError("Enter a mileage rate greater than zero.")
     return start, end, method, rate
