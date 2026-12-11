@@ -32,6 +32,8 @@ if (auth && Platform.OS !== 'web' && !base.startsWith('https://')) {
   throw new Error('Configure the HTTPS API URL for the cloud mobile app.');
 }
 
+export class PossibleDuplicateExpense extends Error {}
+
 async function request<T>(path: string, data?: Record<string, string>): Promise<T> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
@@ -52,6 +54,9 @@ async function request<T>(path: string, data?: Record<string, string>): Promise<
       throw new Error('The server returned an unexpected response.');
     }
     const json = await response.json();
+    if (response.status === 409 && json.code === 'POSSIBLE_DUPLICATE_EXPENSE') {
+      throw new PossibleDuplicateExpense(json.error);
+    }
     if (!response.ok) throw new Error(json.error || 'That request could not be completed.');
     return json as T;
   } finally {

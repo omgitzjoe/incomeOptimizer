@@ -3,7 +3,7 @@ import type { ComponentProps, ComponentRef } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
-  acceptPreviewNotice, getPreviewNotice, entryLabel, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, changePerson, renamePerson, remove, update,
+  acceptPreviewNotice, getPreviewNotice, entryLabel, PossibleDuplicateExpense, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, changePerson, renamePerson, remove, update,
 } from './api';
 import type { Dashboard, Kind, Period, Person, Totals, VehicleTotal } from './api';
 import { auth, createRecoveryAuth, emailCodeLength, existingAccountsOnly, socialProviders, takeSocialCallback } from './auth';
@@ -14,7 +14,7 @@ import { MonthSummary } from './MonthSummary';
 import { RemindersPanel } from './RemindersPanel';
 import { MedicaidCard, PreviewNoticeText } from './Benefits';
 import { ProfilePreferences } from './ProfilePreferences';
-import { AppearanceSwitch, Button, Field, Heading, Panel, ThemeProvider, palettes, useTheme } from './ui';
+import { ExpenseDuplicatePrompt, AppearanceSwitch, Button, Field, Heading, Panel, ThemeProvider, palettes, useTheme } from './ui';
 import type { Palette } from './ui';
 
 const federalMileageRate = '0.76';
@@ -394,6 +394,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
   const [byPerson, setByPerson] = useState(false);
   const [filterKind, setFilterKind] = useState<Kind>('income');
   const [confirm, setConfirm] = useState<string>();
+  const [duplicateExpense, setDuplicateExpense] = useState<{ message: string; fields: Record<string, string> }>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<Message>();
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -450,18 +451,29 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
 
   useEffect(() => { void run(() => load(initialPeriod)); }, []);
   const selectTab = (next: Tab) => {
-    setTab(next); setConfirm(undefined); setPendingPerson(undefined); setRenaming(undefined); setShowRemoved(false); setMessage(undefined);
+    setTab(next); setDuplicateExpense(undefined); setConfirm(undefined); setPendingPerson(undefined); setRenaming(undefined); setShowRemoved(false); setMessage(undefined);
     scroll.current?.scrollTo({ y: 0, animated: false });
   };
 
-  const saveRecord = () => run(async () => {
+  const saveRecord = (confirmedFields?: Record<string, string>) => run(async () => {
     if (!household || !person) return;
     const basic = { person: String(person.person_id), date };
-    await add(household.id, kind, kind === 'mileage'
-      ? { ...basic, work_miles: work, total_miles: total }
-      : { ...basic, category, note, amount, ...(kind === 'expense' ? { tag: expenseTag } : {}) });
+    const fields: Record<string, string> = confirmedFields ? { ...confirmedFields, confirm_duplicate: 'yes' }
+      : kind === 'mileage' ? { ...basic, work_miles: work, total_miles: total }
+      : { ...basic, category, note, amount, ...(kind === 'expense' ? { tag: expenseTag } : {}) };
+    try {
+      await add(household.id, kind, fields);
+    } catch (error) {
+      if (error instanceof PossibleDuplicateExpense) {
+        setDuplicateExpense({ fields, message: error.message });
+        return;
+      }
+      setDuplicateExpense(undefined);
+      throw error;
+    }
+    setDuplicateExpense(undefined);
     clear();
-    await committed(date < applied.start || date > applied.end
+    await committed(fields.date < applied.start || fields.date > applied.end
       ? 'Record saved. Its date is outside the current report period.' : 'Record saved.');
   });
 
@@ -765,6 +777,9 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
               </Text>}
             </>}
             <Button text={'Save ' + title[kind].toLowerCase()} onPress={() => void saveRecord()} disabled={busy} />
+            <ExpenseDuplicatePrompt message={duplicateExpense?.message} busy={busy}
+              cancel={() => { if (!busy) setDuplicateExpense(undefined); }}
+              confirm={() => { if (duplicateExpense) void saveRecord(duplicateExpense.fields); }} />
           </>}
         </Panel>}
 

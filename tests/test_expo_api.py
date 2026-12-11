@@ -8,6 +8,53 @@ from expo_api import create_api
 
 @unittest.skipUnless(os.getenv("PGDATABASE", "").endswith("_expo_test"), "requires disposable *_expo_test database")
 class ExpoAPI(unittest.TestCase):
+    def test_possible_duplicate_expenses_are_confirmable_and_scoped(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        client = create_api().test_client()
+        household = client.post("/api/v1/households", json={"name": "Duplicate expense fixture"}).json["id"]
+        root = f"/api/v1/households/{household}"
+        expense = root + "/records/expense"
+        p1 = str(client.post(root + "/people", json={"name": "One"}).json["id"])
+        p2 = str(client.post(root + "/people", json={"name": "Two"}).json["id"])
+        base = dict(person=p1, date="2026-02-12", category="vehicle", amount="11.49", tag="Gas", note="First receipt")
+        duplicate = base | {"person": p2, "tag": "  fUeL ", "amount": "11.49", "note": "Second receipt"}
+        self.assertEqual(client.post(expense, json=base).status_code, 201)
+        for item in (duplicate, base, duplicate | {"tag": "", "note": "  gasoline  "}):
+            warning = client.post(expense, json=item)
+            self.assertEqual(warning.status_code, 409)
+            self.assertEqual(warning.json["code"], "POSSIBLE_DUPLICATE_EXPENSE")
+        recent = lambda: client.get(f"/api/v1/dashboard?household={household}").json["expenses"]
+        self.assertEqual(len(recent()), 1)
+        self.assertEqual(client.post(expense, json=duplicate | {"confirm_duplicate": "yes"}).status_code, 201)
+        self.assertEqual(len(recent()), 2)
+        for changes in ({"tag": "Repairs"}, {"category": "work"}, {"date": "2026-02-13"}, {"amount": "7.00"}):
+            self.assertEqual(client.post(expense, json=duplicate | changes).status_code, 201)
+        separate = next(row for row in recent() if row["amount"] == "7.00")
+        edit = duplicate | {"entry": str(separate["id"])}
+        warning = client.post(expense + "/update", json=edit)
+        self.assertEqual(warning.json["code"], "POSSIBLE_DUPLICATE_EXPENSE")
+        self.assertEqual(next(r for r in recent() if r["id"] == separate["id"])["amount"], "7.00")
+        self.assertEqual(client.post(expense + "/update", json=edit | {"confirm_duplicate": "yes"}).status_code, 200)
+        self.assertEqual(client.post(expense + "/update", json=edit | {"note": "Corrected receipt"}).status_code, 200)
+
+        isolated = base | {"date": "2026-02-19", "tag": "", "note": "Test toll   plaza"}
+        self.assertEqual(client.post(expense, json=isolated).status_code, 201)
+        self.assertEqual(client.post(expense, json=isolated | {"person": p2, "note": "test toll plaza"}).status_code, 409)
+        self.assertEqual(client.post(root + f"/people/{p1}/archive", json={"confirm": "yes"}).status_code, 200)
+        self.assertEqual(client.post(expense, json=isolated | {"person": p2}).status_code, 201)
+
+        # The same expense in another household never triggers this warning.
+        self.assertEqual(client.post("/api/v1/households/1/records/expense",
+            json=isolated | {"person": "1"}).status_code, 201)
+
+        # Two first writes racing through separate database sessions cannot both
+        # commit unless someone explicitly confirms the duplicate.
+        racing = isolated | {"person": p2, "date": "2026-02-21"}
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = sorted(pool.map(lambda _: create_api().test_client().post(expense, json=racing).status_code, range(2)))
+        self.assertEqual(results, [201, 409])
+
     def test_expense_tags_are_reusable_and_keep_the_original_notes(self):
         client = create_api().test_client()
         root = "/api/v1/households/1"

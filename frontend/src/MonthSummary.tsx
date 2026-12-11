@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { dollars, entryLabel, kinds, monthRecords } from './api';
+import { dollars, entryLabel, PossibleDuplicateExpense, kinds, monthRecords } from './api';
 import type { Kind, MonthlyRecord, Period, Totals } from './api';
 import { ExpenseTagField } from './IncomeSourceField';
-import { Button, Field, palettes, useTheme } from './ui';
+import { Button, ExpenseDuplicatePrompt, Field, palettes, useTheme } from './ui';
 import type { Palette } from './ui';
 
 const names: Record<Kind, string> = { income: 'Income', expense: 'Expenses', mileage: 'Mileage' };
@@ -46,6 +46,7 @@ export function MonthSummary({ title, month, totals, household, period, revision
   const [offset, setOffset] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ start: number; through: number }>();
+  const [duplicateExpense, setDuplicateExpense] = useState<{ row: MonthlyRecord; draft: Draft; message: string }>();
   const [editor, setEditor] = useState<{ row: MonthlyRecord; draft: Draft }>();
   const [confirm, setConfirm] = useState<string>();
   const [notice, setNotice] = useState<string>();
@@ -83,7 +84,7 @@ export function MonthSummary({ title, month, totals, household, period, revision
     void load(kind, 0, lastLoadedPage.current);
     return () => { generation.current++; };
   }, [open, kind, revision, household, month, period]);
-  const resetEditor = () => { setEditor(undefined); setConfirm(undefined); setNotice(undefined); };
+  const resetEditor = () => { setDuplicateExpense(undefined); setEditor(undefined); setConfirm(undefined); setNotice(undefined); };
   const resetPage = () => {
     resetEditor();
     lastLoadedPage.current = 0;
@@ -91,7 +92,7 @@ export function MonthSummary({ title, month, totals, household, period, revision
     setOffset(null);
   };
   const toggle = () => { resetPage(); setOpen((old) => !old); };
-  const mutate = async (action: 'update' | 'remove', row: MonthlyRecord, draft?: Draft) => {
+  const mutate = async (action: 'update' | 'remove', row: MonthlyRecord, draft?: Draft, confirmDuplicate = false) => {
     if (locked || mutating) return;
     const identity: Record<string, string> = 'week_ending' in row ? { person: String(row.person_id) } : { entry: String(row.id) };
     const fields: Record<string, string> = action === 'remove'
@@ -102,13 +103,19 @@ export function MonthSummary({ title, month, totals, household, period, revision
     setMutating(true);
     setNotice(undefined);
     try {
-      const response = await onChangeRecord(kind, action, fields);
+      const response = await onChangeRecord(kind, action, confirmDuplicate ? { ...fields, confirm_duplicate: 'yes' } : fields);
+      setDuplicateExpense(undefined);
       setEditor(undefined);
       setConfirm(undefined);
       setNotice(response);
       if (response.includes('Use Refresh')) void load(kind, 0, lastLoadedPage.current);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : 'Could not change this record.');
+      if (error instanceof PossibleDuplicateExpense && draft) {
+        setDuplicateExpense({ row, draft, message: error.message });
+      } else {
+        setDuplicateExpense(undefined);
+        setNotice(error instanceof Error ? error.message : 'Could not change this record.');
+      }
     } finally { setMutating(false); }
   };
   return <View style={card.root}>
@@ -120,6 +127,9 @@ export function MonthSummary({ title, month, totals, household, period, revision
       <AmountBars amounts={totals} />
       <View style={styles.row}>{kinds.map((type) => <Button key={type} text={names[type]} variant="line"
         selected={type === kind} disabled={locked || mutating} onPress={() => { if (type !== kind) { resetPage(); setKind(type); } }} />)}</View>
+      <ExpenseDuplicatePrompt message={duplicateExpense?.message} busy={mutating || locked}
+        cancel={() => { if (!mutating && !locked) setDuplicateExpense(undefined); }}
+        confirm={() => { if (duplicateExpense) void mutate('update', duplicateExpense.row, duplicateExpense.draft, true); }} />
       {notice && <Text style={styles.text} accessibilityRole="alert">{notice}</Text>}
       {records.map((row) => {
         const key = rowKey(row);

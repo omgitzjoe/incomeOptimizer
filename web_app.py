@@ -27,6 +27,10 @@ class InputError(ValueError):
     pass
 
 
+class PossibleDuplicateExpense(Exception):
+    pass
+
+
 def day(value):
     try:
         return date.fromisoformat(value)
@@ -167,7 +171,48 @@ def expense_tag(form):
     return label(tag, "an expense tag") if tag else None
 
 
-def add_record(conn, form, household, kind):
+def expense_labels_match(category, tag, note, candidate_tag, candidate_note):
+    def normalized(value):
+        result = " ".join((value or "").split()).casefold()
+        if category == "vehicle" and result in ("gas", "gasoline", "fuel"):
+            return "fuel"
+        return result
+
+    tag, note = normalized(tag), normalized(note)
+    other_tag, other_note = normalized(candidate_tag), normalized(candidate_note)
+    if tag and other_tag:
+        return tag == other_tag
+    # Older untagged rows can match the same description, or an exact tag
+    # label recorded as their description. No substring/fuzzy matches.
+    return bool({tag, note}.intersection({other_tag, other_note}) - {""})
+
+
+def lock_expense_writes(conn, household):
+    # Separate lock/read statements let READ COMMITTED see a competing write
+    # that finished while we waited. The lock lasts through the insert/commit.
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                 (f"income_optimizer:expense:{household}",))
+
+
+def check_duplicate_expense(conn, form, household, fields, tag, original=None):
+    if form.get("confirm_duplicate") == "yes":
+        return
+    paid_on, category, amount, note = fields
+    if original and (paid_on, category, amount) == (original["paid_on"], original["kind"], original["amount"]):
+        if expense_labels_match(category, tag, note, original["tag"], original["description"]):
+            return  # An edit that leaves the duplicate criteria unchanged.
+    candidates = conn.execute("""
+        SELECT e.tag, e.description
+        FROM income_optimizer.expense_entries e
+        JOIN income_optimizer.people p ON p.id=e.person_id
+        WHERE p.household_id=%s AND NOT p.archived
+          AND e.paid_on=%s AND e.kind=%s AND e.amount=%s AND e.id<>%s
+    """, (household, paid_on, category, amount, original["id"] if original else 0))
+    if any(expense_labels_match(category, tag, note, row["tag"], row["description"]) for row in candidates):
+        raise PossibleDuplicateExpense
+
+
+def add_record(conn, form, household, kind, *, warn_duplicate=False):
     person = person_in_household(conn, form, household)
     if kind == "mileage":
         conn.execute("""
@@ -177,10 +222,14 @@ def add_record(conn, form, household, kind):
         return
     if kind == "expense":
         tag = expense_tag(form)
+        fields = entry_fields(form, EXPENSES, tagged=bool(tag))
+        lock_expense_writes(conn, household)
+        if warn_duplicate:
+            check_duplicate_expense(conn, form, household, fields, tag)
         conn.execute("""
             INSERT INTO income_optimizer.expense_entries (person_id, paid_on, kind, amount, description, tag)
             VALUES (%s, %s, %s, %s, %s, %s)
-        """, (person, *entry_fields(form, EXPENSES, tagged=bool(tag)), tag))
+        """, (person, *fields, tag))
         return
     table, dated, note, choices = ENTRY_TABLES[kind]
     query = sql.SQL("""
@@ -190,7 +239,7 @@ def add_record(conn, form, household, kind):
     conn.execute(query, (person, *entry_fields(form, choices)))
 
 
-def update_record(conn, form, household, kind):
+def update_record(conn, form, household, kind, *, warn_duplicate=False):
     if kind == "mileage":
         original = (key(form.get("person", "")), day(form.get("original_date", "")))
         result = conn.execute("""
@@ -201,14 +250,28 @@ def update_record(conn, form, household, kind):
         """, (*mileage_fields(form), household, *original))
     elif kind == "expense":
         tag = expense_tag(form)
+        entry = key(form.get("entry", ""))
+        lock_expense_writes(conn, household)
+        original = conn.execute("""
+            SELECT e.id, e.paid_on, e.kind, e.amount, e.description, e.tag
+            FROM income_optimizer.expense_entries e
+            JOIN income_optimizer.people p ON p.id=e.person_id
+            WHERE p.household_id=%s AND NOT p.archived AND e.id=%s
+        """, (household, entry)).fetchone()
+        if not original:
+            raise InputError("That record was not found in this household.")
+        if "tag" not in form and form.get("category") == original["kind"]:
+            tag = original["tag"]
         fields = entry_fields(form, EXPENSES, tagged=bool(tag))
+        if warn_duplicate:
+            check_duplicate_expense(conn, form, household, fields, tag, original)
         result = conn.execute("""
             UPDATE income_optimizer.expense_entries AS e
             SET paid_on=%s, kind=%s, amount=%s, description=%s,
-                tag=CASE WHEN %s THEN %s WHEN e.kind=%s THEN e.tag ELSE NULL END
+                tag=%s
             FROM income_optimizer.people AS p
             WHERE p.id=e.person_id AND p.household_id=%s AND NOT p.archived AND e.id=%s
-        """, (*fields, "tag" in form, tag, fields[1], household, key(form.get("entry", ""))))
+        """, (*fields, tag, household, entry))
     else:
         table, dated, note, choices = ENTRY_TABLES[kind]
         result = conn.execute(sql.SQL("""
