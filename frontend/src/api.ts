@@ -120,7 +120,7 @@ export type EntryReminder = {
   matching_note: string; first_due: string; due: string; open_due: string | null; status: 'due_today' | 'overdue' | 'upcoming';
 };
 export const listReminders = (household: number, asOf: string) =>
-  request<{ enabled: boolean; reminders: EntryReminder[] }>(`/households/${household}/reminders?as_of=${encodeURIComponent(asOf)}`);
+  request<{ enabled: boolean; reminders: EntryReminder[]; sunday_check?: { checked_for: string; missing_count: number } | null }>(`/households/${household}/reminders?as_of=${encodeURIComponent(asOf)}`);
 export const createReminder = (household: number, fields: Record<string, string>) =>
   request<{ saved: boolean }>(`/households/${household}/reminders`, fields);
 export const actOnReminder = (household: number, id: number, action: 'skip' | 'remove', asOf: string, due?: string) =>

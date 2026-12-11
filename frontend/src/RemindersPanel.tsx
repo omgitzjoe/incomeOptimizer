@@ -13,6 +13,7 @@ export function RemindersPanel({ household, people, asOf, revision }: {
   const { styles } = useTheme();
   const [enabled, setEnabled] = useState(false);
   const [items, setItems] = useState<EntryReminder[]>([]);
+  const [sundayCheck, setSundayCheck] = useState<{ checked_for: string; missing_count: number } | null>(null);
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<Kind>('income');
   const [person, setPerson] = useState<number>();
@@ -32,6 +33,7 @@ export function RemindersPanel({ household, people, asOf, revision }: {
     if (request !== generation.current) return;
     setEnabled(result.enabled);
     setItems(result.reminders);
+    setSundayCheck(result.sunday_check ?? null);
   };
   useEffect(() => {
     void refresh().catch(() => {});
@@ -55,6 +57,9 @@ export function RemindersPanel({ household, people, asOf, revision }: {
   const shown = open ? items : items.filter((item) => item.status !== 'upcoming');
   return <Panel>
     <Heading>Entry reminders</Heading>
+    {sundayCheck && items.some((item) => item.status === 'overdue') && <Text style={styles.text} accessibilityLiveRegion="polite">
+      Sunday check: {sundayCheck.missing_count} expected {sundayCheck.missing_count === 1 ? 'entry was' : 'entries were'} missing on {sundayCheck.checked_for}.
+    </Text>}
     {!shown.length && <Text style={styles.mute}>{!items.length ? 'Set up a reminder for an entry you expect.' : 'No overdue entries based on your reminders.'}</Text>}
     {shown.map((item) => <View key={item.id} style={{ gap: 4 }}>
       <Text style={styles.label}>{item.label}</Text>
