@@ -27,6 +27,20 @@ try {
   const report = page.waitForResponse(r => r.url().includes('/dashboard?') && r.url().includes('rate=.725') && r.ok());
   await button('Run report').click(); await report;
   await button('Report settings and vehicle comparison').waitFor();
+  await button('Manage reminders').click();
+  await page.getByRole('textbox',{name:'Reminder name',exact:true}).fill('Weekly record fixture');
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  await page.getByRole('textbox',{name:'First deadline',exact:true}).fill(
+    [yesterday.getFullYear(), yesterday.getMonth()+1, yesterday.getDate()]
+      .map(n => String(n).padStart(2, '0')).join('-'));
+  await page.getByRole('textbox',{name:'Exact source (optional)',exact:true}).fill('Expected-fixture-source');
+  await button('Add reminder').click(); await see('Reminder added.');
+  await page.getByText(/^Overdue since /).first().waitFor();
+  await button('Skip this deadline').click(); await see('Deadline skipped.');
+  await page.getByText(/^Next due /).first().waitFor();
+  await button('Remove reminder').click();
+  await button('Confirm reminder removal').click(); await see('Reminder removed.');
   await button('Log a record').click();
   await page.getByRole('textbox',{name:'Date',exact:true}).fill('2026-01-19');
   await page.getByRole('textbox',{name:'Income amount ($)',exact:true}).fill('.50');

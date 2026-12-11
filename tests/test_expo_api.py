@@ -8,6 +8,50 @@ from expo_api import create_api
 
 @unittest.skipUnless(os.getenv("PGDATABASE", "").endswith("_expo_test"), "requires disposable *_expo_test database")
 class ExpoAPI(unittest.TestCase):
+    def test_expected_entries_reminder_lifecycle(self):
+        from datetime import datetime, timedelta, timezone
+
+        today = datetime.now(timezone.utc).date()
+        due = (today - timedelta(days=1)).isoformat()
+        client = create_api().test_client()
+        household = client.post("/api/v1/households", json={"name": "Reminders fixture"}).json["id"]
+        root = f"/api/v1/households/{household}"
+        person = str(client.post(root + "/people", json={"name": "Fixture owner"}).json["id"])
+        payload = dict(person=person, label="Weekly paycheck", matching_note="Known employer",
+                       kind="income", cadence="weekly", first_due=due)
+        self.assertEqual(client.post(root + "/reminders", json=payload | {"person":"5"}).status_code, 400)
+        self.assertEqual(client.post(root + "/reminders", json=payload | {"cadence":"invalid"}).status_code, 400)
+        self.assertEqual(client.post(root + "/reminders", json=payload).status_code, 201)
+        rows = lambda: client.get(root + "/reminders").json["reminders"]
+        self.assertEqual([(r["status"],r["due"]) for r in rows()], [("overdue",due)])
+        pay = dict(person=person, date=due, category="paycheck", amount="100", note="Another employer")
+        self.assertEqual(client.post(root + "/records/income", json=pay).status_code, 201)
+        self.assertEqual(rows()[0]["status"], "overdue")
+        reminder = rows()[0]["id"]
+        self.assertEqual(client.post(f"/api/v1/households/2/reminders/{reminder}/skip", json={"due":due}).status_code, 400)
+        self.assertEqual(client.post(f"{root}/reminders/{reminder}/skip", json={"due":today.isoformat()}).status_code, 400)
+        self.assertEqual(client.post(f"{root}/reminders/{reminder}/skip", json={"due":due}).status_code, 200)
+        self.assertEqual(rows()[0]["status"], "upcoming")
+        self.assertEqual(client.post(root + "/reminders", json=payload | {"label":"Matched reminder"}).status_code, 201)
+        self.assertEqual(rows()[0]["status"], "overdue")
+        self.assertEqual(client.post(root + "/records/income", json=pay | {"note":"known EMPLOYER"}).status_code, 201)
+        self.assertTrue(all(r["status"] == "upcoming" for r in rows()))
+        self.assertEqual(client.post(f"{root}/reminders/{reminder}/remove", json={"confirm":"yes"}).status_code, 200)
+        self.assertEqual(len(rows()), 1)
+
+    def test_reminder_deadlines_keep_original_monthly_anchor(self):
+        from datetime import date
+        from entry_reminders import deadline_window
+
+        due = date(2024, 1, 31)
+        self.assertEqual(deadline_window(due, "monthly", date(2024, 1, 30)), (None, None, due))
+        self.assertEqual(deadline_window(due, "monthly", date(2024, 3, 30)),
+                         (date(2024, 2, 29), date(2024, 2, 1), date(2024, 3, 31)))
+        self.assertEqual(deadline_window(due, "monthly", date(2024, 3, 31)),
+                         (date(2024, 3, 31), date(2024, 3, 1), date(2024, 4, 30)))
+        self.assertEqual(deadline_window(due, "biweekly", date(2024, 2, 16)),
+                         (date(2024, 2, 14), date(2024, 2, 1), date(2024, 2, 28)))
+
     def test_document_upload_routes_are_removed(self):
         app = create_api()
         self.assertFalse(any(rule.rule.startswith("/api/v1/documents") for rule in app.url_map.iter_rules()))
