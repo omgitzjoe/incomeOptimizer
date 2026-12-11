@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ComponentRef } from 'react';
+import type { ComponentProps, ComponentRef } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -118,6 +118,12 @@ function AuthAction({ label, disabled, onPress }: {
     onPress={onPress} style={({ pressed }) => [screen.authAction, (pressed || disabled) && screen.authActionDim]}>
     <Text style={screen.authActionText}>{label}</Text>
   </Pressable>;
+}
+
+function AuthField(props: ComponentProps<typeof Field>) {
+  const { mode } = useTheme();
+  // Field's flex basis is a useful minimum width in rows, not a minimum height.
+  return <View style={screens[mode].authField}><Field {...props} /></View>;
 }
 
 function AccountGate() {
@@ -298,13 +304,13 @@ function AccountGate() {
             <AuthAction label="Sign out" disabled={busy} onPress={signOut} />
           </> : <>
             {(step === 'login' || step === 'signup' || step === 'reset') &&
-              <Field label="Email address" value={email} change={setEmail} keyboardType="email-address"
+              <AuthField label="Email address" value={email} change={setEmail} keyboardType="email-address"
                 maxLength={254} autoComplete="email" />}
-            {(step === 'login' || newPassword) && <Field label={newPassword ? 'New password' : 'Password'}
+            {(step === 'login' || newPassword) && <AuthField label={newPassword ? 'New password' : 'Password'}
               value={password} change={setPassword} secure maxLength={newPassword ? 72 : 256}
               autoComplete={newPassword ? 'new-password' : 'current-password'} />}
             {newPassword && <>
-              <Field label="Confirm new password" value={confirm} change={setConfirm} secure maxLength={72}
+              <AuthField label="Confirm new password" value={confirm} change={setConfirm} secure maxLength={72}
                 autoComplete="new-password" />
               <Text style={styles.mute}>Use at least {minPasswordLength} characters.</Text>
             </>}
@@ -312,7 +318,7 @@ function AccountGate() {
               <Text style={styles.text}>{step === 'reset-code'
                 ? 'If that address has an account, a reset code was sent.'
                 : 'Check your email for a verification code.'}</Text>
-              <Field label={`Email code (${emailCodeLength} digits)`} value={code}
+              <AuthField label={`Email code (${emailCodeLength} digits)`} value={code}
                 change={(value) => setCode(value.replace(/\D/g, '').slice(0, emailCodeLength))}
                 maxLength={emailCodeLength} keyboardType="number-pad" autoComplete="one-time-code" />
               <Button text="Verify code" disabled={busy || code.length !== emailCodeLength} onPress={verify} />
@@ -686,6 +692,7 @@ const makeScreen = (color: Palette) => StyleSheet.create({
   markBarLast: { backgroundColor: color.pale },
   authScroll: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 24 },
   authContent: { width: '100%', maxWidth: 420, paddingHorizontal: 16, gap: 16 },
+  authField: { flexDirection: 'row' },
   authActions: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 14, justifyContent: 'center' },
   authAction: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
   authActionDim: { opacity: 0.55 },
