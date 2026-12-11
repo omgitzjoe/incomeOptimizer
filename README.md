@@ -179,8 +179,11 @@ there. In Overview, choose the person, type of entry, first deadline and
 frequency. A matching entry dated after the previous deadline and on or before
 the current deadline satisfies it. A source or description match is optional
 and exact (case-insensitive). Each reminder shows the latest missed deadline;
-skip a deadline without deleting the schedule. Reminders are private, and phone
-delivery is not enabled yet.
+skip a deadline without deleting the schedule. Reminders are private. Apply `db/sunday_reminder_check.sql` after the reminders
+migration to enable the weekly count. On the hosted owner preview, apply
+`db/schedule_sunday_reminder_check.sql` separately. The job runs at 9 a.m.
+Mountain time on Sunday, checks deadlines through Saturday, and stores only an
+aggregate. Nothing is sent directly by PostgreSQL; native phone push is not enabled.
 
 ### Browser smoke test (fictional data only)
 

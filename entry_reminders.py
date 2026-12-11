@@ -71,7 +71,15 @@ def list_reminders(conn, household, as_of):
                 status, next_due = ("overdue" if due < as_of else "due_today"), due
         result.append(dict(row, status=status, due=next_due, open_due=due if status != "upcoming" else None))
     result.sort(key=lambda row: (row["status"] == "upcoming", row["due"], row["id"]))
-    return dict(enabled=True, reminders=result)
+    sunday_check = None
+    if result and conn.execute("""
+        SELECT to_regclass('income_optimizer.reminder_sunday_checks') IS NOT NULL AS present
+    """).fetchone()["present"]:
+        sunday_check = conn.execute("""
+            SELECT checked_for, missing_count FROM income_optimizer.reminder_sunday_checks
+            WHERE household_id=%s AND checked_for BETWEEN %s AND %s AND missing_count>0
+        """, (household, as_of - timedelta(days=6), as_of)).fetchone()
+    return dict(enabled=True, reminders=result, sunday_check=sunday_check)
 
 
 def create_reminder(conn, household, form):
