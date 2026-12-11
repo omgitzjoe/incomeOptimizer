@@ -24,7 +24,7 @@ def get_month(conn, household, month, as_of, kind, offset):
         rows = conn.execute("""
             SELECT p.id AS person_id, p.name AS person, m.week_ending, m.work_miles, m.total_miles
             FROM income_optimizer.mileage_weeks m JOIN income_optimizer.people p ON p.id = m.person_id
-            WHERE p.household_id = %s AND m.week_ending BETWEEN %s AND %s
+            WHERE p.household_id = %s AND NOT p.archived AND m.week_ending BETWEEN %s AND %s
             ORDER BY m.week_ending DESC, p.id LIMIT %s OFFSET %s
         """, parameters).fetchall()
         for row in rows:
@@ -34,7 +34,7 @@ def get_month(conn, household, month, as_of, kind, offset):
         rows = conn.execute(sql.SQL("""
             SELECT e.id, e.{dated} AS entry_date, e.{note} AS note, e.kind, e.amount, p.name AS person
             FROM income_optimizer.{table} e JOIN income_optimizer.people p ON p.id = e.person_id
-            WHERE p.household_id = %s AND e.{dated} BETWEEN %s AND %s
+            WHERE p.household_id = %s AND NOT p.archived AND e.{dated} BETWEEN %s AND %s
             ORDER BY e.{dated} DESC, e.id DESC LIMIT %s OFFSET %s
         """).format(table=sql.Identifier(table), dated=sql.Identifier(dated), note=sql.Identifier(note)),
             parameters).fetchall()

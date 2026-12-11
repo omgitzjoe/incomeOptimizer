@@ -13,7 +13,7 @@ export type Person = Totals & {
 export type Entry = { id: number; entry_date: string; note: string; kind: string; amount: string; person: string };
 export type Mileage = { person_id: number; week_ending: string; person: string; work_miles: string; total_miles: string; business_use_pct: string | null };
 export type Dashboard = Partial<Totals> & {
-  households: Household[]; selected?: Household; rows?: Person[];
+  households: Household[]; selected?: Household; rows?: Person[]; archived_people?: { id: number; name: string }[];
   income?: Entry[]; expenses?: Entry[]; mileage?: Mileage[];
   as_of?: string; monthly?: (Totals & { month: string })[];
   previous_month?: Totals & { month: string }; ongoing_month?: string | null; partial_month?: string | null;
@@ -66,7 +66,13 @@ export function getDashboard(period: Period, household?: number) {
 }
 export const initializeAccount = () => request<{ ready: boolean }>('/account', {});
 export const newHousehold = (name: string) => request<{ id: number }>('/households', { name });
+export const changePerson = (household: number, person: number, action: 'archive' | 'restore') =>
+  request<{ saved: boolean }>(`/households/${household}/people/${person}/${action}`, { confirm: 'yes' });
 export const newPerson = (id: number, name: string) => request<{ id: number }>(`/households/${id}/people`, { name });
+export const getIncomeSources = (id: number, category: string) =>
+  request<{ sources: string[] }>(`/households/${id}/income-sources?` + new URLSearchParams({ category }));
+export const addIncomeSource = (id: number, category: string, name: string) =>
+  request<{ name: string }>(`/households/${id}/income-sources`, { category, name });
 export const add = (id: number, kind: Kind, data: Record<string, string>) =>
   request<{ saved: boolean }>(`/households/${id}/records/${kind}`, data);
 export const update = (id: number, kind: Kind, data: Record<string, string>) =>

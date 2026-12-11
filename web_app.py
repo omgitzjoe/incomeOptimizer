@@ -93,7 +93,7 @@ def recent_entries(conn, household, kind):
                    p.name AS person
             FROM income_optimizer.{table} AS e
             JOIN income_optimizer.people AS p ON p.id = e.person_id
-            WHERE p.household_id = %s
+            WHERE p.household_id = %s AND NOT p.archived
             ORDER BY e.{dated} DESC, e.id DESC LIMIT 25
         """).format(table=sql.Identifier(table), dated=sql.Identifier(dated), note=sql.Identifier(note)),
         (household,),
@@ -114,7 +114,7 @@ def dashboard_data(conn, chosen, start, end, method, rate):
         SELECT p.id AS person_id, p.name AS person, m.week_ending, m.work_miles, m.total_miles
         FROM income_optimizer.mileage_weeks AS m
         JOIN income_optimizer.people AS p ON p.id = m.person_id
-        WHERE p.household_id = %s ORDER BY m.week_ending DESC, p.id LIMIT 25
+        WHERE p.household_id = %s AND NOT p.archived ORDER BY m.week_ending DESC, p.id LIMIT 25
     """, (household,)).fetchall()
     for row in mileage:
         row["business_use_pct"] = business_use(row["work_miles"], row["total_miles"])
@@ -130,7 +130,7 @@ def dashboard_data(conn, chosen, start, end, method, rate):
 def person_in_household(conn, form, household):
     person = key(form.get("person", ""))
     row = conn.execute(
-        "SELECT 1 FROM income_optimizer.people WHERE id = %s AND household_id = %s",
+        "SELECT 1 FROM income_optimizer.people WHERE id = %s AND household_id = %s AND NOT archived",
         (person, household),
     ).fetchone()
     if not row:
@@ -181,7 +181,7 @@ def update_record(conn, form, household, kind):
             UPDATE income_optimizer.mileage_weeks AS e
             SET week_ending=%s, work_miles=%s, total_miles=%s
             FROM income_optimizer.people AS p
-            WHERE p.id=e.person_id AND p.household_id=%s AND e.person_id=%s AND e.week_ending=%s
+            WHERE p.id=e.person_id AND p.household_id=%s AND NOT p.archived AND e.person_id=%s AND e.week_ending=%s
         """, (*mileage_fields(form), household, *original))
     else:
         table, dated, note, choices = ENTRY_TABLES[kind]
@@ -189,7 +189,7 @@ def update_record(conn, form, household, kind):
             UPDATE income_optimizer.{table} AS e
             SET {dated}=%s, kind=%s, amount=%s, {note}=%s
             FROM income_optimizer.people AS p
-            WHERE p.id=e.person_id AND p.household_id=%s AND e.id=%s
+            WHERE p.id=e.person_id AND p.household_id=%s AND NOT p.archived AND e.id=%s
         """).format(table=sql.Identifier(table), dated=sql.Identifier(dated), note=sql.Identifier(note)),
             (*entry_fields(form, choices), household, key(form.get("entry", ""))))
     if result.rowcount != 1:
@@ -202,13 +202,13 @@ def remove_record(conn, form, household, kind):
     if kind == "mileage":
         result = conn.execute("""
             DELETE FROM income_optimizer.mileage_weeks AS e USING income_optimizer.people AS p
-            WHERE p.id=e.person_id AND p.household_id=%s AND e.person_id=%s AND e.week_ending=%s
+            WHERE p.id=e.person_id AND p.household_id=%s AND NOT p.archived AND e.person_id=%s AND e.week_ending=%s
         """, (household, key(form.get("person", "")), day(form.get("date", ""))))
     else:
         table = ENTRY_TABLES[kind][0]
         result = conn.execute(sql.SQL("""
             DELETE FROM income_optimizer.{table} AS e USING income_optimizer.people AS p
-            WHERE p.id=e.person_id AND p.household_id=%s AND e.id=%s
+            WHERE p.id=e.person_id AND p.household_id=%s AND NOT p.archived AND e.id=%s
         """).format(table=sql.Identifier(table)), (household, key(form.get("entry", ""))))
     if result.rowcount != 1:
         raise InputError("That record was not found in this household.")
