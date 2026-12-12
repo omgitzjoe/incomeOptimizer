@@ -54,7 +54,7 @@ Open the local Expo Go development URL on the connected phone. In Bash, set the 
 
 Use a dedicated Supabase project with MFA on its owner account. The app has ordinary user sessions and no app-wide administrator role.
 
-1. On an empty project, apply `db/schema.sql` as the database owner. Create a dedicated `income_cloud` login with a unique generated password, no privileged role memberships and no ownership of application objects. Then apply `db/cloud_auth.sql`, `db/ledger_record_updates.sql`, `db/entry_reminders.sql`, `db/sunday_reminder_check.sql`, `db/household_person_archive.sql`, `db/profile_member_names.sql`, `db/income_sources.sql`, `db/expense_tags.sql`, and `db/mileage_vehicle_labels.sql` in that order as the database owner. Skip the demo seed. Keep `income_optimizer` out of Supabase's exposed Data API schemas.
+1. On an empty project, apply `db/schema.sql` as the database owner. Create a dedicated `income_cloud` login with a unique generated password, no privileged role memberships and no ownership of application objects. Then apply `db/cloud_auth.sql`, `db/ledger_record_updates.sql`, `db/entry_reminders.sql`, `db/sunday_reminder_check.sql`, `db/household_person_archive.sql`, `db/profile_member_names.sql`, `db/income_sources.sql`, `db/expense_tags.sql`, `db/mileage_vehicle_labels.sql`, and `db/weekly_mileage_totals.sql` in that order as the database owner. Skip the demo seed. Keep `income_optimizer` out of Supabase's exposed Data API schemas.
 2. Enable email confirmation, configure production SMTP, and put `{{ .Token }}` in both the **Confirm sign up** and **Magic link or OTP** templates so first-time and returning users receive a code. Set the email OTP lifetime to 600 seconds and configure Auth rate limits. Match the project’s Email OTP length with `EXPO_PUBLIC_SUPABASE_EMAIL_CODE_LENGTH` at build time (default: 6; for the UrbanHustler project use 8). Disable anonymous Auth. The app verifies sessions against Supabase Auth and creates the user's private household on first sign-in. Household invites are reserved for a later release.
 3. Set the API environment below. Supply the database connection string from your host's secret store, and use the Supabase database CA and a hostname that matches the certificate. Enable SSL enforcement for PostgreSQL in Supabase. The API requires certificate-verified TLS and checks that it is using the restricted role with row-level security active.
 
@@ -129,7 +129,7 @@ Use PostgreSQL 17 and Python 3.10 or newer. On a local installation, run these a
 
 ```sh
 createdb income_optimizer_demo
-psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/schema.sql -f db/entry_reminders.sql -f db/sunday_reminder_check.sql -f db/household_person_archive.sql -f db/profile_member_names.sql -f db/income_sources.sql -f db/expense_tags.sql -f db/mileage_vehicle_labels.sql
+psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/schema.sql -f db/entry_reminders.sql -f db/sunday_reminder_check.sql -f db/household_person_archive.sql -f db/profile_member_names.sql -f db/income_sources.sql -f db/expense_tags.sql -f db/mileage_vehicle_labels.sql -f db/weekly_mileage_totals.sql
 psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/demo.sql
 python -m pip install -r requirements.txt
 ```
@@ -149,7 +149,7 @@ python python_companion.py households
 python python_companion.py report --household 1 --start 2026-01-01 --end 2026-12-31 --mileage-rate 0.50
 ```
 
-Both dates are inclusive. The mileage rate selects the business-mileage method instead of actual vehicle costs. Use one rate only for a period to which it applies. Weekly mileage is assigned by week-ending date; it is not prorated across months. Mileage can be labeled per vehicle, with one entry per driver, vehicle and week. Leave the label blank for unassigned mileage. Actual-expense allocation still pools costs and mileage per person, not separately by vehicle. Reports are for recordkeeping, not tax or benefits decisions.
+Both dates are inclusive. The mileage rate selects the business-mileage method instead of actual vehicle costs. Use one rate only for a period to which it applies. Weekly mileage is assigned by week-ending date; it is not prorated across months. Log one combined mileage total per person and week, across all vehicles. Different people can still log the same week. If older records were labeled by vehicle, the migration sums their work and total miles by person and week. Actual-expense estimates use each person's overall business-use percentage, not a per-vehicle calculation. Reports are for recordkeeping, not tax or benefits decisions.
 
 Run the SQL regression checks on the same demo database:
 

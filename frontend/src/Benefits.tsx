@@ -106,7 +106,7 @@ function PeriodDetail({ item }: { item: BenefitsPeriod }) {
     {item.status === 'not_enough_info' && <Text style={styles.text}>
       {pendingReasons[item.reason] || 'Not enough information to compare.'}
     </Text>}
-    <Text style={styles.mute}>Based on your ledger after recorded work costs and the business share of vehicle costs. {item.ongoing ? 'Not a forecast. ' : ''}Medicaid may count income differently.</Text>
+    <Text style={styles.mute}>Uses combined mileage to estimate the business share of vehicle costs; not a per-vehicle calculation. {item.ongoing ? 'Not a forecast. ' : ''}Medicaid may count income differently.</Text>
     {item.source_url && item.effective_month && <Text accessibilityRole="link" style={styles.label}
       onPress={() => void Linking.openURL(item.source_url!)}>Official limit · Effective {item.effective_month}</Text>}
   </View>;

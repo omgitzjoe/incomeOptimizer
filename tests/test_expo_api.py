@@ -10,45 +10,35 @@ from expo_api import create_api
 
 @unittest.skipUnless(os.getenv("PGDATABASE", "").endswith("_expo_test"), "requires disposable *_expo_test database")
 class ExpoAPI(unittest.TestCase):
-    def test_mileage_allows_distinct_vehicles_and_preserves_legacy_writes(self):
+    def test_weekly_mileage_rollup_and_edits(self):
+        with psycopg.connect() as conn:
+            household = conn.execute(
+                "SELECT id FROM income_optimizer.households WHERE name='Weekly migration fixture'"
+            ).fetchone()[0]
         client = create_api().test_client()
-        household = client.post("/api/v1/households", json={"name": "Mileage vehicle fixture"}).json["id"]
         root = f"/api/v1/households/{household}"
-        client.post(root + "/people", json={"name": "First driver"})
-        client.post(root + "/people", json={"name": "Second driver"})
         report = f"/api/v1/dashboard?household={household}&start=2026-01-01&end=2026-01-31"
         first, second = [str(row["person_id"]) for row in client.get(report).json["rows"]]
         route = root + "/records/mileage"
-        basic = dict(person=first, date="2026-01-17", work_miles="20", total_miles="40")
-        for row in (basic, basic | {"vehicle": "  Pickup  "}, basic | {"vehicle": "Van"},
-                    basic | {"person": second, "vehicle": "Pickup"}):
-            self.assertEqual(client.post(route, json=row).status_code, 201)
-        self.assertEqual(client.post(route, json=basic | {"vehicle": "PICKUP"}).status_code, 409)
-        self.assertEqual(client.post(route, json=basic).status_code, 409)
-        self.assertEqual(client.get(report).json["rows"][0]["work_miles"], "60.00")
         history = root + "/history/2026-01?kind=mileage&end=2026-01-31"
         records = lambda: client.get(history).json["records"]
-        self.assertCountEqual([row["vehicle"] for row in records()], ["", "Pickup", "Van", "Pickup"])
-
-        # An already-deployed server cannot accidentally perform a broad write.
-        for statement in ("DELETE FROM income_optimizer.mileage_weeks",
-                          "UPDATE income_optimizer.mileage_weeks SET work_miles=5"):
-            with self.assertRaises(psycopg.errors.CheckViolation):
-                with psycopg.connect() as conn:
-                    conn.execute(statement + " WHERE person_id=%s AND week_ending=%s", (first, basic["date"]))
-        self.assertTrue(all(row["work_miles"] == "20.00" for row in records()))
-        self.assertEqual(len(records()), 4)
-
-        edit = basic | {"original_date": basic["date"], "original_vehicle": "Pickup",
-                        "vehicle": "Renamed truck", "work_miles": "15"}
-        self.assertEqual(client.post(route + "/update", json=edit | {"vehicle": "van"}).status_code, 409)
-        self.assertEqual(client.post(route + "/update", json=edit).status_code, 200)
-        self.assertEqual(client.get(report).json["rows"][0]["work_miles"], "55.00")
-        # Legacy requests sent to the current backend target unassigned entries only.
+        rows = records()
+        self.assertCountEqual(
+            [(str(row["person_id"]), row["week_ending"], row["work_miles"], row["total_miles"]) for row in rows],
+            [(first, "2026-01-17", "60.10", "120.30"), (second, "2026-01-17", "7.25", "20.75"),
+             (first, "2026-01-10", "0.00", "0.00")],
+        )
+        self.assertTrue(all("vehicle" not in row for row in rows))
+        self.assertTrue(all("vehicle" not in row for row in client.get(report).json["mileage"]))
+        basic = dict(person=first, date="2026-01-17", work_miles="45", total_miles="95")
+        self.assertEqual(client.post(route, json=basic).status_code, 409)
+        self.assertEqual(client.post(route + "/remove", json=basic | {"vehicle": "Pickup", "confirm": "yes"}).status_code, 400)
+        self.assertEqual(records(), rows)
+        self.assertEqual(client.post(route + "/update", json=basic | {"original_date": basic["date"]}).status_code, 200)
+        self.assertEqual(client.get(report).json["rows"][0]["work_miles"], "45.00")
         self.assertEqual(client.post(route + "/remove", json=basic | {"confirm": "yes"}).status_code, 200)
-        self.assertEqual(client.post(route + "/remove",
-                                     json=basic | {"vehicle": "Van", "confirm": "yes"}).status_code, 200)
-        self.assertCountEqual([row["vehicle"] for row in records()], ["Renamed truck", "Pickup"])
+        self.assertTrue(any(str(row["person_id"]) == second for row in records()))
+        self.assertEqual(client.post(route, json=basic).status_code, 201)
 
     def test_possible_duplicate_expenses_are_confirmable_and_scoped(self):
         from concurrent.futures import ThreadPoolExecutor

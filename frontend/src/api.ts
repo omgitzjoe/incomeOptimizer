@@ -11,7 +11,7 @@ export type Person = Totals & {
   business_use_pct: string | null; vehicle_expenses: string | null; self_employment_net: string | null;
 };
 export type Entry = { id: number; entry_date: string; note: string; kind: string; amount: string; person: string; tag?: string | null };
-export type Mileage = { person_id: number; week_ending: string; vehicle?: string; person: string; work_miles: string; total_miles: string; business_use_pct: string | null };
+export type Mileage = { person_id: number; week_ending: string; person: string; work_miles: string; total_miles: string; business_use_pct: string | null };
 export type Dashboard = Partial<Totals> & {
   households: Household[]; selected?: Household; rows?: Person[]; archived_people?: { id: number; name: string }[]; self_person_id?: number | null;
   income?: Entry[]; expenses?: Entry[]; mileage?: Mileage[];

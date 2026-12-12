@@ -382,7 +382,6 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
   const [expenseTag, setExpenseTag] = useState('');
   const [work, setWork] = useState('');
   const [total, setTotal] = useState('');
-  const [vehicle, setVehicle] = useState('');
   const [householdName, setHouseholdName] = useState('');
   const [personName, setPersonName] = useState('');
   const [renaming, setRenaming] = useState<{ id: number; name: string }>();
@@ -412,7 +411,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
     (actualExpenses == null || Number(mileageExpenses) > Number(actualExpenses));
   const sameEstimate = bothAvailable && Number(actualExpenses) === Number(mileageExpenses);
   const person = people.find((row) => row.person_id === personId) || people[0];
-  const clear = () => { setAmount(''); setNote(''); setExpenseTag(''); setWork(''); setTotal(''); setVehicle(''); };
+  const clear = () => { setAmount(''); setNote(''); setExpenseTag(''); setWork(''); setTotal(''); };
   const tell = (text: string, error = false, toTop = true) => {
     setMessage({ text, error });
     if (toTop) scroll.current?.scrollTo({ y: 0, animated: true });
@@ -459,7 +458,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
     if (!household || !person) return;
     const basic = { person: String(person.person_id), date };
     const fields: Record<string, string> = confirmedFields ? { ...confirmedFields, confirm_duplicate: 'yes' }
-      : kind === 'mileage' ? { ...basic, work_miles: work, total_miles: total, vehicle }
+      : kind === 'mileage' ? { ...basic, work_miles: work, total_miles: total }
       : { ...basic, category, note, amount, ...(kind === 'expense' ? { tag: expenseTag } : {}) };
     try {
       await add(household.id, kind, fields);
@@ -536,10 +535,10 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
 
   const ledger: LedgerRow[] = filterKind === 'mileage'
     ? (data?.mileage || []).map((row) => ({
-      id: JSON.stringify([row.person_id, row.week_ending, row.vehicle || '']),
+      id: JSON.stringify([row.person_id, row.week_ending]),
       main: milesText(row.work_miles, row.total_miles, row.business_use_pct) + ' · Work / total miles',
-      sub: row.person + ' · Week ending ' + row.week_ending + ' · ' + (row.vehicle || 'Unassigned vehicle'),
-      remove: { person: String(row.person_id), date: row.week_ending, vehicle: row.vehicle || '' },
+      sub: row.person + ' · Week ending ' + row.week_ending,
+      remove: { person: String(row.person_id), date: row.week_ending },
     }))
     : ((filterKind === 'income' ? data?.income : data?.expenses) || []).map((row) => ({
       id: String(row.id), main: entryLabel(row) + ' · ' + dollars(row.amount),
@@ -688,7 +687,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
                  <VehicleAmounts key={method} label={method === 'actual' ? 'Actual work expenses' : 'Standard mileage deduction'}
                    amounts={comparison[method]} />)}
              </View>
-             <Text style={styles.mute}>Based on records entered. Use one eligible method per vehicle, not both. This is an estimate, not a benefits or tax determination.</Text>
+             <Text style={styles.mute}>These estimates combine mileage across vehicles. Actual costs use each person’s overall business-use percentage, not a per-vehicle calculation.</Text>
              <Text style={styles.mute}>Comparison rate: ${Number(applied.rate)} per business mile. The IRS rate is $0.76 for July–December 2026 and $0.725 for January–June 2026.</Text>
              {(applied.start < '2026-07-01' || applied.end > '2026-12-31') &&
                <Text style={styles.mute}>This comparison uses one rate across the selected dates. Use separate date ranges and the rate in effect for each.</Text>}
@@ -751,7 +750,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
             <Field label={kind === 'mileage' ? 'Week ending' : 'Date'} value={date} change={setDate}
               placeholder="YYYY-MM-DD" maxLength={10} />
             {kind === 'mileage' ? <>
-              <Field label="Vehicle (optional)" value={vehicle} change={setVehicle} placeholder="e.g. Corolla" />
+              <Text style={styles.mute}>Enter one weekly total per person, across all vehicles.</Text>
               <View style={styles.row}>
               <Field label="Work miles" value={work} change={setWork} keyboardType="decimal-pad" maxLength={15} />
               <Field label="Total miles" value={total} change={setTotal} keyboardType="decimal-pad" maxLength={15} />
