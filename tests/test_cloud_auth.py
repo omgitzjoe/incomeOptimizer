@@ -96,6 +96,20 @@ class HouseholdIsolation(unittest.TestCase):
             self.assertEqual(dashboard("bob", aid).status_code, 400)
             self.assertEqual(call(f"/households/{aid}/people", "bob", {"name": "Unexpected"}).status_code, 400)
 
+            mileage_path = f"/households/{aid}/records/mileage"
+            mileage = dict(person=str(pid), date="2026-05-16", work_miles="40", total_miles="80")
+            self.assertEqual(call(mileage_path, "alice", mileage).status_code, 201)
+            self.assertEqual(call(mileage_path + "/remove", "bob", mileage | {"confirm": "yes"}).status_code, 400)
+            # Older clients authenticated as the owner must not delete a rolled-up total.
+            with closing(connect()) as stale, stale.transaction():
+                stale.execute("SET LOCAL ROLE income_cloud")
+                stale.execute("SELECT set_config('income.user_id', %s, true)", (str(USERS["alice"]),))
+                with self.assertRaises(psycopg.errors.CheckViolation), stale.transaction():
+                    stale.execute("DELETE FROM income_optimizer.mileage_weeks WHERE person_id=%s", (pid,))
+            self.assertEqual(call(mileage_path + "/update", "alice",
+                                  mileage | {"original_date": mileage["date"], "work_miles": "42"}).status_code, 200)
+            self.assertEqual(dashboard("alice").json["mileage"][0]["work_miles"], "42.00")
+
             income = dict(person=str(pid), date="2026-05-10", category="gig", amount="50.00", note="Isolated payment")
             self.assertEqual(call(f"/households/{aid}/records/income", "alice", income).status_code, 201)
             self.assertEqual(call(f"/households/{bid}/records/income", "bob", income).status_code, 400)

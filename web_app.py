@@ -116,10 +116,10 @@ def dashboard_data(conn, chosen, start, end, method, rate):
     applied_rate = rate if method == "mileage" else None
     rows = report_rows(conn, household, start, end, applied_rate)
     mileage = conn.execute("""
-        SELECT p.id AS person_id, p.name AS person, m.week_ending, m.vehicle, m.work_miles, m.total_miles
+        SELECT p.id AS person_id, p.name AS person, m.week_ending, m.work_miles, m.total_miles
         FROM income_optimizer.mileage_weeks AS m
         JOIN income_optimizer.people AS p ON p.id = m.person_id
-        WHERE p.household_id = %s AND NOT p.archived ORDER BY m.week_ending DESC, p.id, m.vehicle LIMIT 25
+        WHERE p.household_id = %s AND NOT p.archived ORDER BY m.week_ending DESC, p.id LIMIT 25
     """, (household,)).fetchall()
     for row in mileage:
         row["business_use_pct"] = business_use(row["work_miles"], row["total_miles"])
@@ -144,8 +144,8 @@ def person_in_household(conn, form, household):
 
 
 def mileage_fields(form):
-    work = decimal_value(form.get("work_miles", ""), "work miles", 10**10)
-    total = decimal_value(form.get("total_miles", ""), "total miles", 10**10)
+    work = decimal_value(form.get("work_miles", ""), "work miles", 10**12)
+    total = decimal_value(form.get("total_miles", ""), "total miles", 10**12)
     if work > total:
         raise InputError("Work miles cannot be greater than total miles.")
     return day(form.get("date", "")), work, total
@@ -171,18 +171,11 @@ def expense_tag(form):
     return label(tag, "an expense tag") if tag else None
 
 
-def mileage_vehicle(form, field="vehicle"):
-    value = form.get(field, "").strip()
-    return label(value, "a vehicle label") if value else ""
-
-
-def scope_mileage_change(conn, person, ending, vehicle):
-    if vehicle:
-        # Matches the row selected by UPDATE/DELETE, not a broad permission switch.
-        conn.execute("""
-            SELECT set_config('income.mileage_record',
-                jsonb_build_array(%s::bigint, %s::date, %s::text)::text, true)
-        """, (person, ending, vehicle))
+def prepare_weekly_mileage_write(conn, form):
+    if form.get("vehicle", "").strip() or form.get("original_vehicle", "").strip():
+        raise InputError("Mileage is now combined by person and week. Refresh before making changes.")
+    # Marks a request that understands combined weekly records; grants no access.
+    conn.execute("SELECT set_config('income.weekly_mileage', 'on', true)")
 
 
 def expense_labels_match(category, tag, note, candidate_tag, candidate_note):
@@ -229,10 +222,11 @@ def check_duplicate_expense(conn, form, household, fields, tag, original=None):
 def add_record(conn, form, household, kind, *, warn_duplicate=False):
     person = person_in_household(conn, form, household)
     if kind == "mileage":
+        prepare_weekly_mileage_write(conn, form)
         conn.execute("""
-            INSERT INTO income_optimizer.mileage_weeks (person_id, week_ending, work_miles, total_miles, vehicle)
-            VALUES (%s, %s, %s, %s, %s)
-        """, (person, *mileage_fields(form), mileage_vehicle(form)))
+            INSERT INTO income_optimizer.mileage_weeks (person_id, week_ending, work_miles, total_miles)
+            VALUES (%s, %s, %s, %s)
+        """, (person, *mileage_fields(form)))
         return
     if kind == "expense":
         tag = expense_tag(form)
@@ -255,15 +249,14 @@ def add_record(conn, form, household, kind, *, warn_duplicate=False):
 
 def update_record(conn, form, household, kind, *, warn_duplicate=False):
     if kind == "mileage":
-        original = (key(form.get("person", "")), day(form.get("original_date", "")),
-                    mileage_vehicle(form, "original_vehicle"))
-        scope_mileage_change(conn, *original)
+        original = (key(form.get("person", "")), day(form.get("original_date", "")))
+        prepare_weekly_mileage_write(conn, form)
         result = conn.execute("""
             UPDATE income_optimizer.mileage_weeks AS e
-            SET week_ending=%s, work_miles=%s, total_miles=%s, vehicle=%s
+            SET week_ending=%s, work_miles=%s, total_miles=%s
             FROM income_optimizer.people AS p
-            WHERE p.id=e.person_id AND p.household_id=%s AND NOT p.archived AND e.person_id=%s AND e.week_ending=%s AND e.vehicle=%s
-        """, (*mileage_fields(form), mileage_vehicle(form), household, *original))
+            WHERE p.id=e.person_id AND p.household_id=%s AND NOT p.archived AND e.person_id=%s AND e.week_ending=%s
+        """, (*mileage_fields(form), household, *original))
     elif kind == "expense":
         tag = expense_tag(form)
         entry = key(form.get("entry", ""))
@@ -305,11 +298,11 @@ def remove_record(conn, form, household, kind):
     if form.get("confirm") != "yes":
         raise InputError("Confirm the removal before deleting a record.")
     if kind == "mileage":
-        identity = (key(form.get("person", "")), day(form.get("date", "")), mileage_vehicle(form))
-        scope_mileage_change(conn, *identity)
+        identity = (key(form.get("person", "")), day(form.get("date", "")))
+        prepare_weekly_mileage_write(conn, form)
         result = conn.execute("""
             DELETE FROM income_optimizer.mileage_weeks AS e USING income_optimizer.people AS p
-            WHERE p.id=e.person_id AND p.household_id=%s AND NOT p.archived AND e.person_id=%s AND e.week_ending=%s AND e.vehicle=%s
+            WHERE p.id=e.person_id AND p.household_id=%s AND NOT p.archived AND e.person_id=%s AND e.week_ending=%s
         """, (household, *identity))
     else:
         table = ENTRY_TABLES[kind][0]
@@ -409,7 +402,7 @@ def create_app():
         except InputError as exc:
             flash(str(exc), "error")
         except psycopg.errors.UniqueViolation:
-            flash("A mileage record already exists for that person, vehicle, and week-ending date.", "error")
+            flash("A mileage record already exists for that person and week-ending date. Edit the weekly total instead.", "error")
         return redirect(url_for("dashboard", household=household, focus=target, _anchor=target, **retained), code=303)
 
     @app.errorhandler(psycopg.Error)

@@ -201,29 +201,27 @@ try {
     await page.setViewportSize({width,height:790});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth), 'overflow at '+width);
   }
-  // Two vehicles are distinct records for the same person and ending date.
+  // A single combined weekly total is saved and edited without a vehicle field.
   await button('Log a record').click(); await button('Mileage').click();
-  for (const vehicle of ['Fixture sedan', 'Fixture wagon']) {
-    await page.getByRole('textbox',{name:'Week ending',exact:true}).fill('2026-01-24');
-    await page.getByRole('textbox',{name:'Vehicle (optional)',exact:true}).fill(vehicle);
-    await page.getByRole('textbox',{name:'Work miles',exact:true}).fill('10');
-    await page.getByRole('textbox',{name:'Total miles',exact:true}).fill('20');
-    const savedMileage = page.waitForResponse(r => r.url().endsWith('/records/mileage') && r.status() === 201);
-    await button('Save mileage').click(); await savedMileage; await see('Record saved.');
-  }
+  await see('Enter one weekly total per person, across all vehicles.');
+  assert.equal(await page.getByRole('textbox',{name:/vehicle/i}).count(), 0);
+  await page.getByRole('textbox',{name:'Week ending',exact:true}).fill('2026-01-24');
+  await page.getByRole('textbox',{name:'Work miles',exact:true}).fill('30');
+  await page.getByRole('textbox',{name:'Total miles',exact:true}).fill('60');
+  const savedMileage = page.waitForResponse(r => r.url().endsWith('/records/mileage') && r.status() === 201);
+  await button('Save mileage').click(); await savedMileage; await see('Record saved.');
   await button('View History').click();
   await page.getByRole('button',{name:/January 2026.*Show details/i}).click();
   await button('Mileage').click();
-  const sedan = page.getByText(/Week ending 2026-01-24 .*Fixture sedan$/).locator('..');
-  const wagon = page.getByText(/Week ending 2026-01-24 .*Fixture wagon$/).locator('..');
-  await sedan.getByRole('button',{name:'Edit',exact:true}).click();
-  await page.getByRole('textbox',{name:'Edit work miles',exact:true}).fill('12');
+  const weekly = page.getByText(/Week ending 2026-01-24/).locator('..');
+  await weekly.getByRole('button',{name:'Edit',exact:true}).click();
+  assert.equal(await page.getByRole('textbox',{name:/edit vehicle/i}).count(), 0);
+  await page.getByRole('textbox',{name:'Edit work miles',exact:true}).fill('32');
   await button('Save changes').click(); await see('Record updated.');
-  await wagon.getByRole('button',{name:'Remove',exact:true}).click();
-  await button('Confirm removal').click(); await wagon.waitFor({state:'detached'});
-  await sedan.waitFor();
+  await weekly.getByRole('button',{name:'Remove',exact:true}).click();
+  await button('Confirm removal').click(); await weekly.waitFor({state:'detached'});
   assert.deepEqual(errors,[]);
-  console.log('Browser: overview, duplicate expense review and override, separate mileage vehicles, history edits, forms, theme and Medicaid passed at four widths');
+  console.log('Browser: overview, duplicate expense review and override, combined weekly mileage, history edits, forms, theme and Medicaid passed at four widths');
 } finally {
   await browser.close();
 }
