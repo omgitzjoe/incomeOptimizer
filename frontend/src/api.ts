@@ -111,11 +111,20 @@ export type MedicaidComparison = {
   status: 'under_limit' | 'at_limit' | 'over_limit' | 'not_enough_info';
   reason: string; monthly_income: string | null; monthly_limit: string | null; amount_over: string | null;
   source_url: string | null; effective_month: string | null; month: string;
+  limit_basis?: 'published_state_limit' | 'fpl_benchmark' | null;
+  poverty_guidelines_url?: string | null;
 };
 export const compareMedicaid = (state: string, month: string, household_size: string, monthly_income: string) =>
   request<MedicaidComparison>('/benefits/medicaid', {
     state, program: 'adult_expansion', month, household_size, monthly_income,
   });
+
+export type MedicaidReference = {
+  as_of: string; adult_expansion: boolean; expansion_source_url: string; adult_note: string | null;
+  groups: { title: string; source_url: string; metrics: { label: string; value: string }[] }[];
+};
+export const getMedicaidReference = (state: string) =>
+  request<MedicaidReference>(`/benefits/medicaid/reference/${encodeURIComponent(state)}`);
 
 type PreviewNotice = { enabled: boolean; accepted: boolean; version: string | null };
 export const getPreviewNotice = () => request<PreviewNotice>('/preview-notice');

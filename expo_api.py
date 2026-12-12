@@ -24,6 +24,7 @@ from web_app import (
 from monthly_details import get_month
 from benefits_snapshot import snapshot
 from medicaid_limits import STATE_CODES, compare_monthly_income, supported_states
+from medicaid_reference import state_reference
 
 PREVIEW_NOTICE = "owner-preview-2026-12-v1"
 
@@ -250,6 +251,13 @@ def create_api(*, owner_preview=False):
             return jsonify(configured=True, periods=snapshot(
                 conn, household_id, profile["state"], profile["household_size"], today=as_of,
             ))
+
+    @app.get("/api/v1/benefits/medicaid/reference/<state>")
+    def medicaid_reference(state):
+        reference = state_reference(state)
+        if reference is None:
+            raise InputError("Choose your state from the list.")
+        return jsonify(reference)
 
     @app.post("/api/v1/benefits/medicaid")
     def medicaid_comparison():

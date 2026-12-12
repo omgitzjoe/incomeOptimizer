@@ -1,8 +1,10 @@
 """Published Medicaid monthly threshold comparison, not an eligibility rule engine."""
 
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 import re
+
+from medicaid_reference import ADULT_SOURCE, MEDICAID_REFERENCE, NO_EXPANSION
 
 
 @dataclass(frozen=True)
@@ -22,10 +24,21 @@ class IncomeLimitSchedule:
         )
 
 
-# Idaho DHW's Adult Medicaid (including Expansion) table says effective January
-# 2026. Support only verified calendar months; do not assume rates carry into 2027.
-# Use the published amounts rather than recomputing rounded dollar thresholds.
+# Preserve the state's published dollar rounding. Partial effective months are
+# excluded because the comparison accepts a month, without a day.
 SCHEDULES = {
+    ("CA", "adult_expansion"): (
+        IncomeLimitSchedule(
+            "2026-01", "2026-12", (1836, 2490, 3143, 3795, 4450, 5102, 5755, 6409, 7062, 7715, 8369, 8825), 655,
+            "https://www.dhcs.ca.gov/services/medi-cal-resources/medi-cal-eligibility-division/all-county-welfare-directors-medi-cal-eligibility-division-information-letters/2026-fpl-calculation-chart-monthly-values-enclosure-1/",
+        ),
+    ),
+    ("HI", "adult_expansion"): (
+        IncomeLimitSchedule(
+            "2026-02", "2026-12", (2112, 2863, 3614, 4365, 5116, 5867, 6618, 7369, 8120, 8870), 750,
+            "https://medquest.hawaii.gov/api/media/file/2026%20PPDO%20MAGI%20and%20MAGI-Excepted%20Income%20Standards%20CHART.pdf",
+        ),
+    ),
     ("ID", "adult_expansion"): (
         IncomeLimitSchedule(
             "2026-01",
@@ -35,12 +48,57 @@ SCHEDULES = {
             "https://healthandwelfare.idaho.gov/medicaid-program-income-limits",
         ),
     ),
+    ("NJ", "adult_expansion"): (
+        IncomeLimitSchedule(
+            "2026-01", "2026-12", (1836, 2489, 3142, 3795, 4449, 5102, 5755, 6408), 654,
+            "https://nj.gov/humanservices/dmahs/documents/providers-stakeholders/resources/medicaid/2026/26-03_Income_Eligibility_Standards_Effective_January-1-2026.pdf",
+        ),
+    ),
+    ("OR", "adult_expansion"): (
+        IncomeLimitSchedule(
+            "2026-03", "2026-12", (1836, 2489, 3142, 3795, 4449, 5102, 5755, 6408, 7061, 7715), 654,
+            "https://www.oregon.gov/oha/HSD/OHP/Policies/200-0315-030126.pdf#page=3",
+        ),
+    ),
+    ("VA", "adult_expansion"): (
+        IncomeLimitSchedule(
+            "2026-02", "2026-12", (1836, 2489, 3142, 3795, 4449, 5102, 5755, 6408), 654,
+            "https://townhall.virginia.gov/l/GetFile.cfm?File=Meeting%5C64%5C42265%5CAgenda_DMAS_42265_v3.pdf#page=45",
+        ),
+    ),
+    ("WA", "adult_expansion"): (
+        IncomeLimitSchedule(
+            "2026-07", "2026-12", (1835, 2490, 3142, 3795, 4449, 5102, 5755, 6409, 7061, 7714), 654,
+            "https://www.hca.wa.gov/assets/free-or-low-cost/income-standards-20260701.pdf",
+        ),
+    ),
 }
-STATE_CODES = frozenset("AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split())
+STATE_CODES = frozenset(MEDICAID_REFERENCE)
+EXPANSION_STATES = STATE_CODES - NO_EXPANSION
+FPL_SOURCE = "https://www.hhs.gov/guidance/document/2026-federal-poverty-level-standards"
+
+
+@dataclass(frozen=True)
+class FederalPovertyBenchmark:
+    # The federal guidelines were published mid-January. Use the first full
+    # month, and avoid treating this as a state's effective date or rounding rule.
+    effective_month = "2026-02"
+    supported_through_month = "2026-12"
+    source_url = ADULT_SOURCE
+    first_person: int
+    additional_person: int
+
+    def limit(self, size: int) -> Decimal:
+        annual_poverty = self.first_person + (size - 1) * self.additional_person
+        return (Decimal(annual_poverty * 138) / 1200).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
+
+
+CONTIGUOUS = FederalPovertyBenchmark(15960, 5680)
+ALASKA = FederalPovertyBenchmark(19950, 7100)
 
 
 def supported_states():
-    return sorted({state for state, _ in SCHEDULES})
+    return sorted(EXPANSION_STATES)
 
 
 _MONTH = re.compile(r"[0-9]{4}-(?:0[1-9]|1[0-2])")
@@ -65,10 +123,14 @@ def compare_monthly_income(state, program, month, household_size, monthly_income
         "amount_over": None,
         "source_url": None,
         "effective_month": None,
+        "limit_basis": None,
+        "poverty_guidelines_url": None,
     }
     if not isinstance(state, str) or not isinstance(program, str):
         return dict(result, reason="unsupported_program")
     schedules = SCHEDULES.get((state, program), ())
+    if not schedules and program == "adult_expansion" and state in EXPANSION_STATES:
+        schedules = (ALASKA if state == "AK" else CONTIGUOUS,)
     if not schedules:
         return dict(result, reason="unsupported_program")
     result["source_url"] = schedules[-1].source_url
@@ -80,7 +142,13 @@ def compare_monthly_income(state, program, month, household_size, monthly_income
     ), None)
     if schedule is None:
         return dict(result, reason="no_verified_limit")
-    result.update(source_url=schedule.source_url, effective_month=schedule.effective_month)
+    benchmark = isinstance(schedule, FederalPovertyBenchmark)
+    result.update(
+        source_url=schedule.source_url,
+        effective_month=None if benchmark else schedule.effective_month,
+        limit_basis="fpl_benchmark" if benchmark else "published_state_limit",
+        poverty_guidelines_url=FPL_SOURCE if benchmark else None,
+    )
 
     if type(household_size) is int:
         size = household_size
