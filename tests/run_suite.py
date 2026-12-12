@@ -35,9 +35,14 @@ def main():
                     for path in test_files:
                         db.execute(Path(path).read_text())
                 env = os.environ | {"PGDATABASE": database, "INCOME_EXPO_DEMO": "1"}
-                pattern = {"web": "test_web.py", "expo": "test_expo_api.py", "cloud": "test_cloud_auth.py"}[target]
-                subprocess.run([sys.executable, "-m", "unittest", "discover", "-v", "-s", "tests", "-p", pattern],
-                               check=True, env=env)
+                modules = {
+                    "web": ("test_web.py",),
+                    "expo": ("test_expo_api.py", "test_household_regressions.py"),
+                    "cloud": ("test_cloud_auth.py",),
+                }
+                for pattern in modules[target]:
+                    subprocess.run([sys.executable, "-m", "unittest", "discover", "-v", "-s", "tests", "-p", pattern],
+                                   check=True, env=env)
             finally:
                 admin.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(database)))
 
