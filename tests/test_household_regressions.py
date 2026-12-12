@@ -1,0 +1,308 @@
+"""Independent synthetic households exercising the Expo API and PostgreSQL."""
+
+from decimal import Decimal
+import os
+import unittest
+
+import psycopg
+
+from expo_api import create_api
+
+
+@unittest.skipUnless(os.getenv("PGDATABASE", "").endswith("_expo_test"),
+                     "requires disposable *_expo_test database")
+class HouseholdRegressions(unittest.TestCase):
+    def setUp(self):
+        self.client = create_api().test_client()
+        self.household = self.request("/households", {"name": self._testMethodName}, 201)["id"]
+        self.root = f"/households/{self.household}"
+
+    def request(self, path, payload=None, status=200):
+        url = "/api/v1" + path
+        response = self.client.get(url) if payload is None else self.client.post(url, json=payload)
+        self.assertEqual(response.status_code, status, response.get_json())
+        return response.get_json()
+
+    def member(self, name):
+        return str(self.request(self.root + "/people", {"name": name}, 201)["id"])
+
+    def record(self, kind, person, on="2024-02-10", *, action="", status=201, **fields):
+        defaults = {
+            "income": {"category": "gig", "amount": "100", "note": "Contract"},
+            "expense": {"category": "work", "amount": "25", "note": "Supplies"},
+            "mileage": {"work_miles": "20", "total_miles": "80"},
+        }
+        return self.request(self.root + f"/records/{kind}" + action,
+                            defaults[kind] | {"person": person, "date": on} | fields, status)
+
+    def report(self, start="2024-02-01", end="2024-02-29", query=""):
+        return self.request(f"/dashboard?household={self.household}&start={start}&end={end}{query}")
+
+    def history(self, month="2024-02", end="2024-02-29", query="", status=200):
+        return self.request(self.root + f"/history/{month}?end={end}{query}", status=status)
+
+    def test_household_without_members_has_no_records_or_history(self):
+        report = self.report()
+        self.assertEqual(report["selected"]["id"], self.household)
+        for collection in ("rows", "income", "expenses", "mileage", "history_months"):
+            self.assertEqual(report[collection], [])
+        self.assertEqual(Decimal(report["net"]), 0)
+
+    def test_leap_day_is_inclusive_and_neighboring_months_are_excluded(self):
+        person = self.member("Leap year payroll")
+        for on, amount in (("2024-01-31", "700"), ("2024-02-01", "1.25"),
+                           ("2024-02-29", "99.75"), ("2024-03-01", "800")):
+            self.record("income", person, on, category="paycheck", amount=amount)
+        self.assertEqual(self.report()["gross"], "101.00")
+        self.assertEqual([r["entry_date"] for r in self.history()["records"]], ["2024-02-29", "2024-02-01"])
+
+    def test_invalid_non_leap_day_leaves_existing_payment_intact(self):
+        person = self.member("Calendar validation")
+        self.record("income", person, "2023-02-28", amount="16.10")
+        self.record("income", person, "2023-02-29", status=400)
+        self.assertEqual(self.report("2023-02-01", "2023-03-01")["gross"], "16.10")
+
+    def test_signed_income_correction_stays_in_original_category(self):
+        person = self.member("Research participant")
+        self.record("income", person, category="other", amount="37.60", note="Study")
+        self.record("income", person, category="other", amount="-4.35", note="Study adjustment")
+        row = self.report()["rows"][0]
+        self.assertEqual((row["other_income"], row["gross"]), ("33.25", "33.25"))
+        self.assertEqual(Decimal(row["self_employment_net"]), 0)
+
+    def test_expense_refund_can_make_net_exceed_gross(self):
+        person = self.member("Returned equipment")
+        self.record("income", person, category="paycheck", amount="265")
+        self.record("expense", person, amount="-17.35", note="Refund from a prior month")
+        report = self.report()
+        self.assertEqual((report["gross"], report["business_expenses"], report["net"]),
+                         ("265.00", "-17.35", "282.35"))
+
+    def test_business_loss_is_preserved_without_household_income(self):
+        person = self.member("Pre-revenue contractor")
+        self.record("expense", person, amount="73.41", tag="Licenses", note="")
+        report = self.report()
+        self.assertEqual((report["net"], report["rows"][0]["self_employment_net"]), ("-73.41", "-73.41"))
+
+    def test_invalid_money_formats_and_zero_leave_ledger_unchanged(self):
+        person = self.member("Amounts at validation boundaries")
+        self.record("income", person, amount="0.01")
+        for amount in ("0", "0.001", "1e3", "NaN", "1,000.00"):
+            with self.subTest(amount=amount):
+                self.record("income", person, amount=amount, status=400)
+        self.assertEqual([r["amount"] for r in self.history()["records"]], ["0.01"])
+
+    def test_worker_mileage_does_not_allocate_someone_elses_vehicle_cost(self):
+        driver = self.member("Driver")
+        purchaser = self.member("Vehicle bill payer")
+        self.record("mileage", driver, work_miles="77", total_miles="110")
+        self.record("expense", purchaser, category="vehicle", amount="55", tag="Insurance")
+        report = self.report()
+        self.assertIsNone(report["net"])
+        self.assertIsNone(report["rows"][1]["vehicle_expenses"])
+        self.assertEqual(report["rows"][0]["business_use_pct"], "70.00")
+
+    def test_zero_miles_does_not_treat_vehicle_cost_as_zero(self):
+        person = self.member("Parked vehicle")
+        self.record("mileage", person, work_miles="0", total_miles="0")
+        self.record("expense", person, category="vehicle", amount="51", tag="Registration")
+        report = self.report(query="&vehicle_method=mileage&rate=.725")
+        self.assertIsNone(report["mileage"][0]["business_use_pct"])
+        self.assertIsNone(report["vehicle_comparison"]["actual"]["net"])
+        self.assertIsNone(report["net"])
+
+    def test_positive_personal_miles_allow_zero_business_deduction(self):
+        person = self.member("Personal miles only")
+        self.record("mileage", person, work_miles="0", total_miles="149")
+        self.record("expense", person, category="vehicle", amount="91.04", tag="Repairs")
+        report = self.report(query="&rate=.725")
+        self.assertEqual(report["mileage"][0]["business_use_pct"], "0.00")
+        for method in ("actual", "mileage"):
+            self.assertEqual(report["vehicle_comparison"][method]["vehicle_expenses"], "0.00")
+
+    def test_actual_cost_uses_weighted_miles_across_weeks(self):
+        person = self.member("Uneven work weeks")
+        self.record("mileage", person, "2024-02-03", work_miles="10", total_miles="10")
+        self.record("mileage", person, "2024-02-10", work_miles="0", total_miles="90")
+        self.record("expense", person, category="vehicle", amount="123.45", tag="Maintenance")
+        report = self.report(query="&rate=.725")
+        self.assertEqual(report["rows"][0]["business_use_pct"], "10.00")
+        self.assertEqual(report["vehicle_comparison"]["actual"]["vehicle_expenses"], "12.35")
+        self.assertEqual(report["vehicle_comparison"]["mileage"]["vehicle_expenses"], "7.25")
+
+    def test_mileage_rate_rounds_half_cent_per_person_before_totaling(self):
+        first = self.member("Short route A")
+        second = self.member("Short route B")
+        self.record("mileage", first, work_miles="1", total_miles="3")
+        self.record("mileage", second, work_miles="1", total_miles="4")
+        report = self.report(query="&vehicle_method=mileage&rate=.725")
+        self.assertEqual([r["vehicle_expenses"] for r in report["rows"]], ["0.73", "0.73"])
+        self.assertEqual(report["business_expenses"], "1.46")
+
+    def test_full_business_use_applies_vehicle_refund_in_actual_method_only(self):
+        person = self.member("Business-only trip")
+        self.record("mileage", person, work_miles="52", total_miles="52")
+        self.record("expense", person, category="vehicle", amount="-18.72", tag="Fuel")
+        report = self.report(query="&rate=.70")
+        self.assertEqual(report["vehicle_comparison"]["actual"]["vehicle_expenses"], "-18.72")
+        self.assertEqual(report["vehicle_comparison"]["mileage"]["vehicle_expenses"], "36.40")
+
+    def test_old_mileage_client_cannot_overwrite_combined_total(self):
+        person = self.member("Driver with stale client")
+        self.record("mileage", person, work_miles="62.75", total_miles="92.50")
+        self.record("mileage", person, action="/update", status=400,
+                    original_date="2024-02-10", original_vehicle="Van",
+                    work_miles="12", total_miles="25")
+        self.assertEqual(self.history(query="&kind=mileage")["records"][0]["work_miles"], "62.75")
+
+    def test_mileage_edit_can_move_across_month_with_another_driver_on_destination(self):
+        first = self.member("Moving weekly total")
+        second = self.member("Other driver")
+        self.record("mileage", first, work_miles="15", total_miles="66")
+        self.record("mileage", second, "2024-03-02", work_miles="41", total_miles="43")
+        self.record("mileage", first, "2024-03-02", action="/update", status=200,
+                    original_date="2024-02-10", work_miles="18", total_miles="63")
+        self.assertEqual(self.report(end="2024-03-31")["history_months"], ["2024-03"])
+        march = self.history("2024-03", "2024-03-31", "&kind=mileage")["records"]
+        self.assertEqual([(r["person_id"], r["work_miles"]) for r in march],
+                         [(int(first), "18.00"), (int(second), "41.00")])
+
+    def test_mileage_capacity_and_maximum_rejection(self):
+        person = self.member("Large weekly import")
+        self.record("mileage", person, work_miles="10000000000.25", total_miles="999999999999.99")
+        self.record("mileage", person, "2024-02-17", total_miles="1000000000000", status=400)
+        mileage = self.history(query="&kind=mileage")["records"]
+        self.assertEqual([r["total_miles"] for r in mileage], ["999999999999.99"])
+
+    def test_duplicate_fuel_alias_matches_legacy_untagged_refund(self):
+        first = self.member("Recorded refund")
+        second = self.member("Saw the same refund")
+        self.record("expense", first, category="vehicle", amount="-7.62", note="Gasoline")
+        warning = self.record("expense", second, category="vehicle", amount="-7.62",
+                              tag=" FUEL ", note="Card credit", status=409)
+        self.assertEqual(warning["code"], "POSSIBLE_DUPLICATE_EXPENSE")
+        self.assertEqual([r["amount"] for r in self.history(query="&kind=expense")["records"]], ["-7.62"])
+
+    def test_explicit_distinct_tags_allow_identical_receipt_descriptions(self):
+        person = self.member("Two purchases at one shop")
+        for tag in ("Oil change", "Wiper blades"):
+            self.record("expense", person, category="vehicle", amount="29.99", tag=tag, note="Auto shop")
+        self.assertCountEqual([r["tag"] for r in self.history(query="&kind=expense")["records"]],
+                              ["Oil change", "Wiper blades"])
+
+    def test_duplicate_warning_can_be_confirmed_on_date_correction(self):
+        person = self.member("Corrected payment dates")
+        first = dict(category="work", amount="12.88", tag="Rent", note="Shared studio")
+        self.record("expense", person, "2024-02-09", **first)
+        self.record("expense", person, "2024-02-10", **first)
+        rows = self.history(query="&kind=expense")["records"]
+        correction = first | {"entry": str(rows[0]["id"])}
+        warning = self.record("expense", person, "2024-02-09", action="/update", status=409, **correction)
+        self.assertEqual(warning["code"], "POSSIBLE_DUPLICATE_EXPENSE")
+        self.assertEqual(self.history(query="&kind=expense")["records"], rows)
+        self.record("expense", person, "2024-02-09", action="/update", status=200,
+                    confirm_duplicate="yes", **correction)
+        self.assertEqual([r["entry_date"] for r in self.history(query="&kind=expense")["records"]],
+                         ["2024-02-09", "2024-02-09"])
+
+    def test_legacy_expense_edit_keeps_tag_until_category_changes(self):
+        person = self.member("Editing from an older client")
+        self.record("expense", person, amount="62.25", tag="Insurance")
+        entry = str(self.report()["expenses"][0]["id"])
+        self.record("expense", person, action="/update", status=200, entry=entry, amount="58")
+        self.assertEqual(self.report()["expenses"][0]["tag"], "Insurance")
+        self.record("expense", person, action="/update", status=200, entry=entry,
+                    category="vehicle", amount="58")
+        self.assertIsNone(self.report()["expenses"][0]["tag"])
+
+    def test_same_day_history_pagination_has_no_missing_or_repeated_receipts(self):
+        person = self.member("High-volume receipt day")
+        for number in range(26):
+            self.record("expense", person, amount=f"{number + 1}.01", note=f"Receipt {number}")
+        page = self.history(query="&kind=expense")
+        self.assertEqual(page["next_offset"], 25)
+        tail = self.history(query="&kind=expense&offset=25")
+        self.assertIsNone(tail["next_offset"])
+        self.assertEqual([r["note"] for r in page["records"] + tail["records"]],
+                         [f"Receipt {n}" for n in reversed(range(26))])
+        self.assertEqual(self.report()["business_expenses"], "351.26")
+
+    def test_period_ending_before_month_end_hides_later_records_in_all_history_types(self):
+        person = self.member("Mid-month cutoff")
+        for kind in ("income", "expense", "mileage"):
+            self.record(kind, person, "2024-02-03")
+            self.record(kind, person, "2024-02-17")
+            self.assertEqual(len(self.history(end="2024-02-10", query=f"&kind={kind}")["records"]), 1)
+        self.assertEqual(self.report(end="2024-02-10")["net"], "75.00")
+        self.history("2024-03", end="2024-02-10", status=400)
+
+    def test_archiving_one_driver_keeps_other_drivers_history(self):
+        first = self.member("Archived driver")
+        second = self.member("Active driver")
+        self.record("mileage", first, work_miles="7")
+        self.record("income", first, amount="15")
+        self.record("mileage", second, work_miles="34")
+        self.record("income", second, amount="181")
+        path = self.root + f"/people/{first}"
+        self.request(path + "/archive", {"confirm": "yes"})
+        self.assertEqual(self.report()["gross"], "181.00")
+        self.assertEqual([r["person_id"] for r in self.history(query="&kind=mileage")["records"]], [int(second)])
+        self.request(path + "/restore", {})
+        self.assertEqual(self.report()["gross"], "196.00")
+        self.assertEqual(len(self.history(query="&kind=mileage")["records"]), 2)
+
+    def test_households_with_identical_member_and_tag_names_remain_independent(self):
+        person = self.member("Alex")
+        other = self.request("/households", {"name": "Matching names"}, 201)["id"]
+        other_root = f"/households/{other}"
+        other_person = self.request(other_root + "/people", {"name": "Alex"}, 201)["id"]
+        receipt = dict(date="2024-02-10", category="work", amount="18.25", tag="Rent", note="Studio")
+        self.request(self.root + "/records/expense", receipt | {"person": person}, 201)
+        self.request(other_root + "/records/expense", receipt | {"person": str(other_person)}, 201)
+        entry = self.report()["expenses"][0]["id"]
+        self.request(other_root + "/records/expense/remove", {"entry": str(entry), "confirm": "yes"}, 400)
+        self.assertEqual(len(self.report()["expenses"]), 1)
+        self.assertEqual(len(self.request(other_root + "/history/2024-02?end=2024-02-29&kind=expense")["records"]), 1)
+
+    def test_sunday_check_advances_and_ignores_an_out_of_order_replay(self):
+        person = self.member("Biweekly payroll")
+        self.request(self.root + "/reminders", {
+            "person": person, "label": "Studio payroll", "kind": "income",
+            "cadence": "biweekly", "first_due": "2024-02-03", "matching_note": "Studio",
+        }, 201)
+
+        def check(conn, on):
+            conn.execute("SELECT income_optimizer.run_sunday_reminder_check(%s)", (on,))
+            return conn.execute("""
+                SELECT checked_for::text, missing_count FROM income_optimizer.reminder_sunday_checks
+                WHERE household_id = %s
+            """, (self.household,)).fetchone()
+
+        # The job reads committed ledger records. Roll back its snapshots
+        # so it cannot change the state of any other household tests.
+        self.record("income", person, "2024-02-17", category="paycheck", amount="650", note="Studio")
+        with psycopg.connect() as conn:
+            self.assertEqual(check(conn, "2024-02-04"), ("2024-02-04", 1))
+            self.assertEqual(check(conn, "2024-02-18"), ("2024-02-18", 0))
+            self.assertEqual(check(conn, "2024-02-04"), ("2024-02-18", 0))
+            conn.rollback()
+
+    def test_person_rename_updates_historical_labels_without_changing_totals(self):
+        person = self.member("Jo")
+        self.record("income", person, category="paycheck", amount="810.72", note="Payroll")
+        self.record("expense", person, amount="15.02", tag="Equipment", note="")
+        self.request(self.root + f"/people/{person}/rename", {"name": "  José 李  "})
+        self.assertEqual(self.history()["records"][0]["person"], "José 李")
+        self.assertEqual(self.history(query="&kind=expense")["records"][0]["person"], "José 李")
+        self.assertEqual(self.report()["net"], "795.70")
+
+    def test_same_source_name_can_be_saved_for_two_income_categories(self):
+        person = self.member("Employer and client")
+        sources = self.root + "/income-sources"
+        for category, amount in (("paycheck", "975.00"), ("gig", "135.25")):
+            self.request(sources, {"category": category, "name": "Orchard"}, 201)
+            self.record("income", person, category=category, amount=amount, note="Orchard")
+            self.assertEqual(self.request(sources + f"?category={category}")["sources"], ["Orchard"])
+        self.assertEqual(self.request(sources + "?category=other")["sources"], [])
+        totals = self.report()["rows"][0]
+        self.assertEqual((totals["paycheck_income"], totals["gig_income"]), ("975.00", "135.25"))
