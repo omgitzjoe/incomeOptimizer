@@ -481,6 +481,18 @@ class ExpoAPI(unittest.TestCase):
         self.assertEqual(client.post(url, json=request | {"month": "2027-01"}).json["status"], "not_enough_info")
         self.assertFalse(client.get("/api/v1/preview-notice").json["enabled"])
 
+    def test_medicaid_state_reference_includes_non_expansion_coverage(self):
+        client = create_api().test_client()
+        route = "/api/v1/benefits/medicaid/reference/"
+        self.assertEqual(client.get(route + "XX").status_code, 400)
+        georgia = client.get(route + "GA").json
+        self.assertFalse(georgia["adult_expansion"])
+        self.assertIn("Pathways", georgia["adult_note"])
+        self.assertEqual(georgia["groups"][2]["metrics"][-1]["value"], "252%")
+        hawaii = client.get(route + "HI").json
+        self.assertTrue(hawaii["adult_expansion"])
+        self.assertEqual(hawaii["groups"][2]["metrics"][-1]["value"], "313%")
+
     def test_automatic_benefits_uses_prior_month_and_current_to_date(self):
         from datetime import date
         from benefits_snapshot import snapshot
@@ -507,7 +519,9 @@ class ExpoAPI(unittest.TestCase):
                              ("2026-12", "1500.00", "2295.00"))
             self.assertTrue(ongoing["ongoing"])
             self.assertEqual(ongoing["as_of"], "2026-12-10")
-            self.assertIsNone(snapshot(conn, household, "WA", 4, today=date(2026, 12, 10))[0]["monthly_limit"])
+            washington, _ = snapshot(conn, household, "WA", 4, today=date(2026, 12, 10))
+            self.assertEqual((washington["limit_basis"], washington["monthly_limit"]), ("published_state_limit", "3795.00"))
+            self.assertIsNone(snapshot(conn, household, "TX", 4, today=date(2026, 12, 10))[0]["monthly_limit"])
             empty, _ = snapshot(conn, household, "ID", 4, today=date(2026, 11, 10))
             self.assertEqual((empty["reason"], empty["monthly_income"]), ("no_income_records", None))
         add("expense", date="2026-12-08", category="vehicle", amount="15", note="Needs mileage")

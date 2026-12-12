@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
-import { compareMedicaid, dollars, getAutomaticBenefits, readBenefitsHousehold } from './api';
-import type { BenefitsPeriod, MedicaidComparison } from './api';
+import { compareMedicaid, dollars, getAutomaticBenefits, getMedicaidReference, readBenefitsHousehold } from './api';
+import type { BenefitsPeriod, MedicaidComparison, MedicaidReference } from './api';
 import { Button, Field, Heading, Panel, useTheme } from './ui';
 
 export const stateAgencyDirectory = 'https://www.medicaid.gov/about-us/where-can-people-get-help-medicaid-chip';
@@ -52,14 +52,14 @@ export function StatePicker({ value, onChange, disabled, onOpen, label }: {
   </>;
 }
 
-const status = { under_limit: 'Under the published limit', at_limit: 'At the published limit', over_limit: 'Over the published limit' };
+const status = { under_limit: 'Under the benchmark', at_limit: 'At the benchmark', over_limit: 'Over the benchmark' };
 const pendingReasons: Record<string, string> = {
   no_income_records: 'No income recorded. That is not a zero-income estimate.',
   missing_vehicle_mileage: 'Add mileage for the vehicle expenses, or enter a manual estimate.',
   review_business_loss: 'A recorded business loss needs review. Enter a manual estimate if you know the countable amount.',
   review_negative_income: 'Negative income needs review. Enter a manual estimate if you know the countable amount.',
   no_verified_limit: 'No verified limit for this month.',
-  unsupported_program: 'No verified limit for this state yet.',
+  unsupported_program: 'No ACA adult expansion benchmark for this state.',
 };
 
 function displayMonth(item: BenefitsPeriod) {
@@ -92,6 +92,59 @@ function PeriodTile({ item, expanded, onPress }: { item: BenefitsPeriod; expande
   </Pressable>;
 }
 
+function ComparisonSource({ item }: { item: MedicaidComparison }) {
+  const { styles } = useTheme();
+  const source = item.source_url;
+  const federal = item.poverty_guidelines_url;
+  if (!source || (!item.effective_month && !federal)) return null;
+  return <>
+    {federal && <Text style={styles.mute}>Estimated from 138% of the 2026 federal poverty guideline. State dollar tables may differ.</Text>}
+    <Text accessibilityRole="link" style={styles.label} onPress={() => void Linking.openURL(source)}>
+      {federal ? 'Adult expansion thresholds · KFF' : `State income table · Compared from ${item.effective_month}`}
+    </Text>
+    {federal && <Text accessibilityRole="link" style={styles.label} onPress={() => void Linking.openURL(federal)}>
+      2026 federal poverty guidelines · HHS
+    </Text>}
+  </>;
+}
+
+function StateIncomeReference({ state }: { state: string }) {
+  const { styles } = useTheme();
+  const [result, setResult] = useState<MedicaidReference>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void getMedicaidReference(state).then((data) => {
+      if (active) setResult(data);
+    }).catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [state]);
+
+  if (!result) return <Text style={styles.mute} accessibilityLiveRegion="polite">
+    {failed ? 'Could not load the state reference. Close and reopen it to retry.' : 'Loading state income standards…'}
+  </Text>;
+  return <>
+    <Text style={styles.label}>{states.find(([code]) => code === state)?.[1]} · January 2026 survey</Text>
+    <Text style={styles.mute}>Percentages are of the federal poverty level and reflect the survey’s income-disregard conventions. Programs use their own household rules and other eligibility requirements.</Text>
+    <Text accessibilityRole="link" style={styles.label} onPress={() => void Linking.openURL(result.expansion_source_url)}>
+      ACA adult expansion · {result.adult_expansion ? 'Adopted' : 'Not adopted'}
+    </Text>
+    {result.adult_note && <Text style={styles.mute}>{result.adult_note}</Text>}
+    {result.groups.map((group) => <View key={group.title} style={{ gap: 4 }}>
+      <Text style={styles.label}>{group.title}</Text>
+      {group.metrics.map((metric) => <Text key={metric.label} style={styles.text}>
+        {metric.label} · {metric.value}
+      </Text>)}
+      <Text accessibilityRole="link" style={styles.label} onPress={() => void Linking.openURL(group.source_url)}>
+        {group.title} source and notes · KFF
+      </Text>
+    </View>)}
+    <Text accessibilityRole="link" style={styles.label} onPress={() => void Linking.openURL(stateAgencyDirectory)}>
+      Confirm current rules with your state Medicaid agency
+    </Text>
+  </>;
+}
+
 function PeriodDetail({ item }: { item: BenefitsPeriod }) {
   const { styles, color } = useTheme();
   return <View style={[tile.detail, { borderColor: color.border, backgroundColor: color.tint }]}>
@@ -99,7 +152,7 @@ function PeriodDetail({ item }: { item: BenefitsPeriod }) {
     <View style={tile.metrics}>
       {item.monthly_income !== null && <View style={tile.metric}><Text style={styles.mute}>Recorded estimate</Text>
         <Text style={styles.label}>{dollars(item.monthly_income)}</Text></View>}
-      {item.monthly_limit !== null && <View style={tile.metric}><Text style={styles.mute}>Monthly limit</Text>
+      {item.monthly_limit !== null && <View style={tile.metric}><Text style={styles.mute}>{item.limit_basis === 'fpl_benchmark' ? 'Monthly benchmark' : 'Monthly limit'}</Text>
         <Text style={styles.label}>{dollars(item.monthly_limit)}</Text></View>}
       {item.ongoing && <View style={tile.metric}><Text style={styles.mute}>Through</Text><Text style={styles.label}>{item.as_of}</Text></View>}
     </View>
@@ -107,8 +160,7 @@ function PeriodDetail({ item }: { item: BenefitsPeriod }) {
       {pendingReasons[item.reason] || 'Not enough information to compare.'}
     </Text>}
     <Text style={styles.mute}>Uses combined mileage to estimate the business share of vehicle costs; not a per-vehicle calculation. {item.ongoing ? 'Not a forecast. ' : ''}Medicaid may count income differently.</Text>
-    {item.source_url && item.effective_month && <Text accessibilityRole="link" style={styles.label}
-      onPress={() => void Linking.openURL(item.source_url!)}>Official limit · Effective {item.effective_month}</Text>}
+    <ComparisonSource item={item} />
   </View>;
 }
 
@@ -136,6 +188,7 @@ export function MedicaidCard({ asOf, householdId, refreshToken, openProfile }: {
   const [size, setSize] = useState('');
   const [state, setState] = useState('');
   const [choosing, setChoosing] = useState(false);
+  const [showReference, setShowReference] = useState(false);
   const [verifiedStates, setVerifiedStates] = useState<string[]>();
   const stateName = states.find(([code]) => code === state)?.[1];
   const unsupported = !!state && !!verifiedStates && !verifiedStates.includes(state);
@@ -186,6 +239,7 @@ export function MedicaidCard({ asOf, householdId, refreshToken, openProfile }: {
       setMessage(error instanceof Error ? error.message : 'Could not check the limit.');
     } finally { setBusy(false); }
   };
+  const referenceState = edit ? state : saved?.state;
   const detail = automatic.find((item) => item.month === expanded);
   return <Panel>
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
@@ -208,7 +262,7 @@ export function MedicaidCard({ asOf, householdId, refreshToken, openProfile }: {
     {!edit && saved && verifiedStates && !verifiedStates.includes(saved.state) && <Text accessibilityRole="link"
       style={styles.label} onPress={() => void Linking.openURL(stateAgencyDirectory)}>Find your state Medicaid agency</Text>}
     {edit && unsupported && <>
-      <Text style={styles.text}>No verified limit for {stateName} yet. We won’t use another state’s limit.</Text>
+      <Text style={styles.text}>{stateName} has no ACA adult expansion benchmark. See its other coverage pathways in the state reference.</Text>
       <Text accessibilityRole="link" style={styles.label} onPress={() => void Linking.openURL(stateAgencyDirectory)}>Find your state Medicaid agency</Text>
     </>}
     {edit && result && <View accessibilityLiveRegion="polite">
@@ -218,10 +272,11 @@ export function MedicaidCard({ asOf, householdId, refreshToken, openProfile }: {
         ? <Text style={styles.mute}>{result.reason === 'unsupported_program' ? 'No verified limit for this state yet.' : result.reason === 'no_verified_limit' ? 'No verified limit for this month.' : 'Check the month, household size, and income you entered.'}</Text>
         : <><Text style={styles.mute}>{result.month} · Entered {dollars(result.monthly_income)} · Limit {dollars(result.monthly_limit)}</Text>
           {result.status === 'over_limit' && <Text style={styles.label}>{dollars(result.amount_over)} over per month</Text>}</>}
-      {result.source_url && result.effective_month && <Text accessibilityRole="link" style={styles.label} onPress={() => void Linking.openURL(result.source_url!)}>
-        Official source · Effective {result.effective_month}
-      </Text>}
+      <ComparisonSource item={result} />
     </View>}
+    {referenceState && <Button text={showReference ? 'Hide state income standards' : 'View state income standards'}
+      variant="line" expanded={showReference} onPress={() => setShowReference(!showReference)} />}
+    {showReference && referenceState && <StateIncomeReference key={referenceState} state={referenceState} />}
     {edit ? <>
       <StatePicker value={state} disabled={busy} onOpen={setChoosing}
         onChange={(code) => { setState(code); setManual(undefined); setMessage(''); }} />

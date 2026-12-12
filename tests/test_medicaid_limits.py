@@ -1,6 +1,8 @@
+import re
 import unittest
 
-from medicaid_limits import compare_monthly_income
+from medicaid_limits import STATE_CODES, compare_monthly_income, supported_states
+from medicaid_reference import MEDICAID_REFERENCE, state_reference
 
 
 class MonthlyMedicaidLimitTest(unittest.TestCase):
@@ -42,8 +44,52 @@ class MonthlyMedicaidLimitTest(unittest.TestCase):
             self.assertEqual(result["reason"], "no_verified_limit")
             self.assertIsNone(result["monthly_limit"])
         self.assertEqual(self.compare(month="2026-00")["reason"], "invalid_month")
-        self.assertEqual(self.compare(state="UT")["reason"], "unsupported_program")
+        self.assertEqual(self.compare(state="TX")["reason"], "unsupported_program")
         self.assertEqual(self.compare(program="CHIP")["reason"], "unsupported_program")
+
+    def test_all_jurisdictions_have_reference_data_and_correct_expansion_routing(self):
+        non_expansion = set("AL FL GA KS MS SC TN TX WI WY".split())
+        self.assertEqual(len(STATE_CODES), 51)
+        self.assertEqual(set(supported_states()), STATE_CODES - non_expansion)
+        for state in STATE_CODES:
+            with self.subTest(state=state):
+                reference = state_reference(state)
+                self.assertEqual(reference["as_of"], "2026-01")
+                self.assertEqual(reference["adult_expansion"], state not in non_expansion)
+                self.assertEqual(len(MEDICAID_REFERENCE[state].split("|")), 13)
+                self.assertTrue(all(group["metrics"] for group in reference["groups"]))
+                for group in reference["groups"]:
+                    for metric in group["metrics"]:
+                        self.assertRegex(metric["value"], re.compile(r"^(?:[0-9]+%(?:-[0-9]+%)?|M-CHIP only)$"))
+                self.assertEqual(self.compare(state=state)["monthly_limit"] is None, state in non_expansion)
+        self.assertIsNone(state_reference("XX"))
+
+    def test_federal_estimates_use_geographic_guidelines_and_never_relabel_idaho(self):
+        for state, size, expected in (
+            ("DC", 1, "1835.40"), ("CO", 6, "5101.40"), ("AK", 1, "2294.25"),
+            ("AK", 9, "8826.25"),
+        ):
+            with self.subTest(state=state, size=size):
+                result = self.compare(state=state, household_size=size, monthly_income=expected)
+                self.assertEqual(result["status"], "at_limit")
+                self.assertEqual(result["limit_basis"], "fpl_benchmark")
+                self.assertIsNone(result["effective_month"])
+                self.assertTrue(result["poverty_guidelines_url"])
+        self.assertEqual(self.compare()["limit_basis"], "published_state_limit")
+        self.assertIsNone(self.compare(state="DC", month="2026-01")["monthly_limit"])
+        self.assertIsNone(self.compare(state="DC", month="2027-01")["monthly_limit"])
+        self.assertIsNotNone(self.compare(state="DC", month="2026-02")["monthly_limit"])
+
+    def test_published_tables_override_federal_rounding_and_out_of_range_months(self):
+        for state, size, expected in (
+            ("CA", 3, "3143.00"), ("HI", 1, "2112.00"), ("HI", 11, "9620.00"),
+            ("NJ", 2, "2489.00"), ("OR", 9, "7061.00"), ("VA", 1, "1836.00"), ("WA", 1, "1835.00"),
+        ):
+            with self.subTest(state=state, size=size):
+                result = self.compare(state=state, household_size=size, monthly_income=expected)
+                self.assertEqual(result["status"], "at_limit")
+                self.assertEqual(result["limit_basis"], "published_state_limit")
+        self.assertIsNone(self.compare(state="WA", month="2026-03")["monthly_limit"])
 
     def test_requires_explicit_valid_inputs_and_keeps_limit_when_income_missing(self):
         for value in (None, "", "-1", "200.002", "5e3", "NaN", float("inf"), True, {}, []):

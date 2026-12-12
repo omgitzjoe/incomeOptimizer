@@ -295,13 +295,16 @@ class HouseholdIsolation(unittest.TestCase):
             self.assertEqual(call("/benefits/household", payload={"household_size": "4", "state": "XX"}).status_code, 400)
             saved = call("/benefits/household", payload={"household_size": "4", "state": "WA"}).json
             self.assertEqual((saved["household_size"], saved["state"]), (4, "WA"))
-            self.assertNotIn("WA", saved["verified_states"])
+            self.assertIn("WA", saved["verified_states"])
+            self.assertNotIn("TX", saved["verified_states"])
             self.assertIn("ID", saved["verified_states"])
             legacy = call("/benefits/household", payload={"household_size": "5"}).json
             self.assertEqual((legacy["household_size"], legacy["state"]), (5, "WA"))
             self.assertEqual(call("/benefits/household").json["state"], "WA")
             compare = dict(state="WA", program="adult_expansion", household_size="5", month="2026-12", monthly_income="3500")
-            unavailable = call("/benefits/medicaid", payload=compare).json
+            benchmark = call("/benefits/medicaid", payload=compare).json
+            self.assertEqual((benchmark["limit_basis"], benchmark["monthly_limit"]), ("published_state_limit", "4449.00"))
+            unavailable = call("/benefits/medicaid", payload=compare | {"state": "TX"}).json
             self.assertEqual(unavailable["status"], "not_enough_info")
             self.assertIsNone(unavailable["monthly_limit"])
             self.assertEqual(call("/benefits/medicaid", payload=compare | {"state": "ID"}).json["monthly_limit"], "4449.00")
@@ -310,7 +313,11 @@ class HouseholdIsolation(unittest.TestCase):
             auto = call(auto_route).json
             self.assertTrue(auto["configured"])
             self.assertEqual(len(auto["periods"]), 2)
-            self.assertIsNone(auto["periods"][0]["monthly_limit"])
+            for period in auto["periods"]:
+                if "2026-07" <= period["month"] <= "2026-12":
+                    self.assertEqual(period["limit_basis"], "published_state_limit")
+                else:
+                    self.assertIsNone(period["monthly_limit"])
 
         with closing(connect()) as conn, conn.transaction():
             conn.execute("SET LOCAL ROLE income_cloud")
