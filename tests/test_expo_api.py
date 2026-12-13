@@ -40,6 +40,45 @@ class ExpoAPI(unittest.TestCase):
         self.assertTrue(any(str(row["person_id"]) == second for row in records()))
         self.assertEqual(client.post(route, json=basic).status_code, 201)
 
+    def test_weekly_sheet_reconciles_cross_month_weeks_and_raw_entries(self):
+        client = create_api().test_client()
+        hid = client.post("/api/v1/households", json={"name": "Spreadsheet fixture"}).json["id"]
+        path = f"/api/v1/households/{hid}"
+        joe = str(client.post(path + "/people", json={"name": "Example driver"}).json["id"])
+        second = str(client.post(path + "/people", json={"name": "Second earner"}).json["id"])
+        def record(kind, **fields):
+            self.assertEqual(client.post(path + "/records/" + kind, json=fields).status_code, 201)
+        record("income", person=joe, date="2026-10-26", category="gig", amount="50.25", note="Gig")
+        record("income", person=second, date="2026-11-01", category="paycheck", amount="100", note="Wages")
+        record("expense", person=joe, date="2026-10-26", category="vehicle", amount="10", tag="Gas")
+        record("expense", person=joe, date="2026-10-30", category="vehicle", amount="-10", tag="Refund")
+        record("mileage", person=joe, date="2026-11-01", work_miles="60", total_miles="100")
+        sheet = path + "/weekly-sheet?year=2026"
+        weekly = client.get(sheet)
+        self.assertEqual(weekly.status_code, 200)
+        self.assertEqual(len(weekly.json["weeks"]), 1)
+        self.assertEqual(weekly.json["weeks"][0], {
+            "week": "2026-10-26", "paycheck": "100.00", "gig": "50.25", "other": None,
+            "gross": "150.25", "expenses": "0.00", "work_miles": "60.00", "total_miles": "100.00",
+        })
+        self.assertEqual(client.get(sheet + "&person=" + second).json["weeks"][0]["gross"], "100.00")
+        details = client.get(sheet + "&week=2026-10-26&person=" + joe).json
+        self.assertEqual(len(details["records"]), 4)
+        self.assertEqual(details["records"][-1]["day"], "2026-11-01")
+        self.assertIsNone(details["next_offset"])
+        self.assertEqual(client.get(sheet + "&week=2026-10-27").status_code, 400)
+        self.assertEqual(client.get(sheet + "&person=9223372036854775807").status_code, 400)
+        self.assertEqual(client.get(path + "/weekly-sheet?year=2025").json["weeks"], [])
+        record("income", person=joe, date="2027-01-01", category="gig", amount="11", note="ISO boundary")
+        self.assertEqual(client.get(sheet).json["weeks"][0]["week"], "2026-12-28")
+        self.assertEqual(client.get(path + "/weekly-sheet?year=2027").json["weeks"], [])
+        record("income", person=joe, date="2026-10-26", category="other", amount="1", note="Page fixture")
+        for _ in range(39):
+            record("income", person=joe, date="2026-10-26", category="other", amount="1", note="Page fixture")
+        url = sheet + "&week=2026-10-26&person=" + joe
+        self.assertEqual(client.get(url).json["next_offset"], 40)
+        self.assertEqual(len(client.get(url + "&offset=40").json["records"]), 4)
+
     def test_possible_duplicate_expenses_are_confirmable_and_scoped(self):
         from concurrent.futures import ThreadPoolExecutor
 

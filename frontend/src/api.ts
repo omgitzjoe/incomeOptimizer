@@ -140,3 +140,27 @@ export type BenefitsPeriod = MedicaidComparison & { as_of: string; ongoing: bool
 export const getAutomaticBenefits = (household: number, asOf: string) =>
   request<{ configured: boolean; periods: BenefitsPeriod[] }>(
     `/households/${household}/benefits/summary?as_of=${encodeURIComponent(asOf)}`);
+
+export type SheetWeek = {
+  week: string; paycheck: string | null; gig: string | null; other: string | null; gross: string | null;
+  expenses: string | null; work_miles: string | null; total_miles: string | null;
+};
+export type SheetEntry = {
+  day: string; person_id: number; person: string; type: Kind; kind: string; label: string;
+  amount: string | null; work_miles: string | null; total_miles: string | null;
+};
+function sheetPath(household: number, year: number, person?: number) {
+  const query = new URLSearchParams({ year: String(year) });
+  if (person != null) query.set('person', String(person));
+  return { path: `/households/${household}/weekly-sheet`, query };
+}
+export function getSheetWeeks(household: number, year: number, person?: number) {
+  const { path, query } = sheetPath(household, year, person);
+  return request<{ weeks: SheetWeek[] }>(path + '?' + query);
+}
+export function getSheetEntries(household: number, year: number, person: number | undefined, week: string, offset: number) {
+  const { path, query } = sheetPath(household, year, person);
+  query.set('week', week);
+  query.set('offset', String(offset));
+  return request<{ records: SheetEntry[]; next_offset: number | null }>(path + '?' + query);
+}

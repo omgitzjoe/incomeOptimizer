@@ -220,6 +220,20 @@ try {
   await button('Save changes').click(); await see('Record updated.');
   await weekly.getByRole('button',{name:'Remove',exact:true}).click();
   await button('Confirm removal').click(); await weekly.waitFor({state:'detached'});
+  await button('Spreadsheet view').click();
+  await head('Weekly spreadsheet').waitFor();
+  const gridRows = page.getByRole('button',{name:/^Week of .*, recorded income/});
+  await gridRows.first().waitFor();
+  for (const width of [320,360,768,1280]) {
+    await page.setViewportSize({width,height:790});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth), 'sheet overflow at '+width);
+  }
+  await button('Demo Courier').click();
+  await gridRows.first().click();
+  await page.getByRole('heading',{name:/Entries for the week of/}).waitFor();
+  await button('Close week').click();
+  await button('Monthly view').click();
+  await head('Monthly history').waitFor();
   assert.deepEqual(errors,[]);
   console.log('Browser: overview, duplicate expense review and override, combined weekly mileage, history edits, forms, theme and Medicaid passed at four widths');
 } finally {
