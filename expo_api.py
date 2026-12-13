@@ -22,6 +22,7 @@ from web_app import (
 )
 
 from monthly_details import get_month
+from weekly_sheet import get_weekly_sheet
 from benefits_snapshot import snapshot
 from medicaid_limits import STATE_CODES, compare_monthly_income, supported_states
 from medicaid_reference import state_reference
@@ -266,6 +267,23 @@ def create_api(*, owner_preview=False):
             data.get("state", ""), data.get("program", ""), data.get("month", ""),
             data.get("household_size", ""), data.get("monthly_income", ""),
         ))
+
+    @app.get("/api/v1/households/<household>/weekly-sheet")
+    def weekly_sheet(household):
+        year = request.args.get("year", "")
+        offset = request.args.get("offset", "0")
+        person = request.args.get("person")
+        week = request.args.get("week")
+        if (not re.fullmatch(r"[0-9]{4}", year) or not 2 <= int(year) <= 9998
+                or not re.fullmatch(r"[0-9]{1,6}", offset)):
+            raise InputError("Choose a valid spreadsheet year and page.")
+        with ledger() as conn:
+            if not cloud:
+                conn.read_only = True
+            return jsonify(get_weekly_sheet(
+                conn, key(household), key(person) if person else None, int(year),
+                day(week) if week else None, int(offset), owner=g.user_id if cloud else None,
+            ))
 
     @app.get("/api/v1/households/<household>/history/<month>")
     def monthly_history(household, month):

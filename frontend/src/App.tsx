@@ -11,6 +11,7 @@ import type { SocialProvider } from './auth';
 import { ExpenseTagField, IncomeSourceField } from './IncomeSourceField';
 import { DocumentResources } from './DocumentResources';
 import { MonthSummary } from './MonthSummary';
+import { WeeklySheet } from './WeeklySheet';
 import { MedicaidCard, PreviewNoticeText } from './Benefits';
 import { ProfilePreferences } from './ProfilePreferences';
 import { ExpenseDuplicatePrompt, AppearanceSwitch, Button, Field, Heading, Panel, ThemeProvider, palettes, useTheme } from './ui';
@@ -373,6 +374,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
   const [draft, setDraft] = useState<Period>(initialPeriod);
   const [applied, setApplied] = useState<Period>(initialPeriod);
   const [tab, setTab] = useState<Tab>('Overview');
+  const [historyMode, setHistoryMode] = useState<'monthly' | 'weekly'>('monthly');
   const [kind, setKind] = useState<Kind>('income');
   const [personId, setPersonId] = useState<number>();
   const [category, setCategory] = useState('paycheck');
@@ -721,6 +723,12 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
         </>}
 
         {household && tab === 'View History' && <Panel>
+          <View style={styles.row}>
+            <Button text="Monthly view" variant="line" selected={historyMode === 'monthly'} onPress={() => setHistoryMode('monthly')} />
+            <Button text="Spreadsheet view" variant="line" selected={historyMode === 'weekly'} onPress={() => setHistoryMode('weekly')} />
+          </View>
+          {historyMode === 'weekly' ? <WeeklySheet key={household.id} household={household.id}
+            people={people} initialYear={Number(initialPeriod.start.slice(0, 4))} revision={data} /> : <>
           <Heading>Monthly history</Heading>
           {historyMonths.length ? <Text style={styles.mute}>Monthly ledger figures through {data?.as_of}, using recorded expenses.</Text>
             : <Text style={styles.mute}>No records in this period.</Text>}
@@ -730,6 +738,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
             onChangeRecord={(recordKind, action, fields) => changeHistoryRecord(row.month, recordKind, action, fields)}
             title={monthLabel(row.month) + (row.month === data?.ongoing_month ? ' · Ongoing'
               : row.month === data?.partial_month ? ' · Partial month' : '')} />)}
+          </>}
         </Panel>}
 
         {tab === 'Documents' && <DocumentResources />}
