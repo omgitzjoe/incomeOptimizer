@@ -34,14 +34,14 @@ function AmountBars({ amounts }: { amounts: Totals }) {
   </View>)}</View>;
 }
 
-export function MonthSummary({ title, month, totals, household, period, revision, locked, onChangeRecord }: {
-  title: string; month: string; totals: Totals; household: number; period: Period; revision?: object; locked: boolean;
+export function MonthSummary({ title, month, totals, household, period, revision, locked, onChangeRecord, initialKind }: {
+  title: string; month: string; totals: Totals; household: number; period: Period; revision?: object; locked: boolean; initialKind?: Kind;
   onChangeRecord: (kind: Kind, action: 'update' | 'remove', fields: Record<string, string>) => Promise<string>;
 }) {
   const { styles, mode } = useTheme();
   const card = cards[mode];
-  const [open, setOpen] = useState(false);
-  const [kind, setKind] = useState<Kind>('income');
+  const [open, setOpen] = useState(!!initialKind);
+  const [kind, setKind] = useState<Kind>(initialKind ?? 'income');
   const [records, setRecords] = useState<MonthlyRecord[]>([]);
   const [offset, setOffset] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);

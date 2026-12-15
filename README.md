@@ -27,6 +27,12 @@ This is the shared TypeScript interface in `frontend/`. It uses the same Flask/P
 
    In Bash, use `export PGDATABASE=income_optimizer_demo INCOME_EXPO_DEMO=1`. Open **http://127.0.0.1:5051**. The 2026 demo report is selected initially, and the mileage comparison defaults to `0.76`.
 
+### Quick tutorial
+
+An empty ledger offers a short practice walkthrough. Pick a paycheck or gig payment, log a fictional $120 in practice, and see how it appears in a monthly summary. Practice never submits a record to the ledger. Choose **Replay tutorial** in **Profile** at any time. On the web app and the Android launcher, skipping or finishing is remembered in that browser for the signed-in account.
+
+To run the fictional first-run browser smoke test, build the web frontend without cloud credentials and serve `frontend/dist` on `127.0.0.1:5052`. With Playwright and Chromium installed, run `node tests/first_run_smoke.mjs` from the repository root (`PLAYWRIGHT_MODULE` and `CHROME_BIN` can point to an existing test installation).
+
 ### Account sign-in
 
 Use your email and password for routine sign-in. If you originally used a one-time email code and never set a password, choose **Forgot password?** and use the emailed recovery code to set one. Password recovery does not sign you into the ledger. This private Vercel preview still requires Vercel access and the same existing Supabase account; creating additional accounts is disabled there.

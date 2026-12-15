@@ -62,6 +62,15 @@ const pendingReasons: Record<string, string> = {
   unsupported_program: 'No ACA adult expansion benchmark for this state.',
 };
 
+const pendingLabels: Record<string, string> = {
+  no_income_records: 'No income logged',
+  missing_vehicle_mileage: 'Mileage needed',
+  review_business_loss: 'Review business loss',
+  review_negative_income: 'Review recorded income',
+  no_verified_limit: 'No verified limit',
+  unsupported_program: 'No expansion benchmark',
+};
+
 function displayMonth(item: BenefitsPeriod) {
   return item.ongoing ? 'This month' : 'Last month';
 }
@@ -74,7 +83,7 @@ function PeriodTile({ item, expanded, onPress }: { item: BenefitsPeriod; expande
   const accent = under ? color.success : over ? color.error : color.neutral;
   const background = under ? color.successBg : over ? color.errorBg : color.neutralBg;
   const amount = under ? dollars(item.amount_below) + ' under' : over ? dollars(item.amount_over) + ' over'
-    : item.status === 'at_limit' ? 'At limit' : 'No estimate';
+    : item.status === 'at_limit' ? 'At limit' : (pendingLabels[item.reason] ?? 'No estimate');
   return <Pressable onPress={onPress} accessibilityRole="button"
     accessibilityLabel={displayMonth(item) + ', ' + amount + (item.ongoing ? ' so far' : '')}
     accessibilityState={{ expanded }} aria-expanded={expanded}
@@ -178,8 +187,8 @@ const tile = StyleSheet.create({
   metric: { flexGrow: 1, minWidth: 92 },
 });
 
-export function MedicaidCard({ asOf, householdId, refreshToken, openProfile }: {
-  asOf: string; householdId?: number; refreshToken?: object; openProfile: () => void;
+export function MedicaidCard({ asOf, householdId, refreshToken, openProfile, openRecord }: {
+  asOf: string; householdId?: number; refreshToken?: object; openProfile: () => void; openRecord?: (kind: "income" | "mileage") => void;
 }) {
   const { styles } = useTheme();
   const [expanded, setExpanded] = useState<string>();
@@ -253,6 +262,10 @@ export function MedicaidCard({ asOf, householdId, refreshToken, openProfile }: {
         expanded={expanded === item.month}
         onPress={() => setExpanded((old) => old === item.month ? undefined : item.month)} />)}</View>
       {detail && <PeriodDetail item={detail} />}
+      {detail?.status === 'not_enough_info' && openRecord &&
+        (detail.reason === 'no_income_records' || detail.reason === 'missing_vehicle_mileage') &&
+        <Button text={detail.reason === 'missing_vehicle_mileage' ? 'Log mileage' : 'Log income'} variant="line"
+          onPress={() => openRecord(detail.reason === 'missing_vehicle_mileage' ? 'mileage' : 'income')} />}
     </>}
     <Text style={styles.mute}>Income estimate only. Not an eligibility decision.</Text>
     {!saved && !edit && <>
