@@ -520,18 +520,22 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
     }
     setDuplicateExpense(undefined);
     clear();
-    const month = monthLabel(fields.date.slice(0, 7));
+    // The API also accepts compact ISO dates. Formatting a confirmation
+    // must never turn a successful write into a retry prompt.
+    const savedDate = fields.date.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
+    const month = /^\d{4}-\d{2}-\d{2}$/.test(savedDate)
+      ? monthLabel(savedDate.slice(0, 7)) : savedDate;
     const detail = kind === 'mileage'
       ? `${Number(fields.work_miles)} work / ${Number(fields.total_miles)} total miles · ${month}`
       : `${dollars(fields.amount.replace(/^(-?)\./, (_match, sign) => sign + '0.'))} · ${labels[fields.category] ?? title[kind]} · ${month}`;
-    const outside = fields.date < applied.start || fields.date > applied.end;
+    const outside = /^\d{4}-\d{2}-\d{2}$/.test(savedDate) && (savedDate < applied.start || savedDate > applied.end);
     let refreshed = true;
     try { await load(applied, household.id); } catch { refreshed = false; }
     setMessage({
       text: !refreshed ? 'Record saved. Use Refresh before submitting again.'
         : outside ? 'Record saved. Its date is outside the current report period.' : 'Record saved.',
       error: !refreshed,
-      saved: refreshed ? { date: fields.date, kind, detail } : undefined,
+      saved: refreshed ? { date: savedDate, kind, detail } : undefined,
     });
     scroll.current?.scrollTo({ y: 0, animated: true });
   });

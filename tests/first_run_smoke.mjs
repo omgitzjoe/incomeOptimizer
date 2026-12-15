@@ -32,7 +32,7 @@ async function setup(width) {
       mutations.push([method, path, request.postDataJSON()]);
       if (permitEntry && method === 'POST' && path === '/households/1/records/income') {
         const { date, category, amount, note } = request.postDataJSON();
-        recent = [{ id: 1, entry_date: date, kind: category, amount: Number(amount).toFixed(2), person: 'Fixture', note }];
+        recent = [{ id: 1, entry_date: date.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3'), kind: category, amount: Number(amount).toFixed(2), person: 'Fixture', note }];
         return route.fulfill({ json: { saved: true } });
       }
       return route.fulfill({ status: 405, json: { error: 'Unexpected mutation' } });
@@ -104,7 +104,7 @@ try {
         ...item, monthly_income: '0.00', amount_below: '1836.00', status: 'under_limit', reason: '',
       }]);
       await button('Log my first record').click();
-      await page.getByRole('textbox', { name: 'Date', exact: true }).fill('2026-01-19');
+      await page.getByRole('textbox', { name: 'Date', exact: true }).fill('20260119');
       await page.getByRole('textbox', { name: 'Source', exact: true }).fill('Fixture payout');
       await amount.fill('.50');
       await button('Save income').click();
@@ -113,7 +113,7 @@ try {
       await button('View saved month').click();
       await page.getByText('Fixture payout · $0.50', { exact: true }).waitFor();
       assert.deepEqual(mutations, [['POST', '/households/1/records/income', {
-        person: '1', date: '2026-01-19', category: 'paycheck', note: 'Fixture payout', amount: '.50',
+        person: '1', date: '20260119', category: 'paycheck', note: 'Fixture payout', amount: '.50',
       }]]);
       await button('Overview').click();
       await button('This month, $1,836.00 under so far').waitFor();
