@@ -33,6 +33,12 @@ An empty ledger offers a short practice walkthrough. Pick a paycheck or gig paym
 
 To run the fictional first-run browser smoke test, build the web frontend without cloud credentials and serve `frontend/dist` on `127.0.0.1:5052`. With Playwright and Chromium installed, run `node tests/first_run_smoke.mjs` from the repository root (`PLAYWRIGHT_MODULE` and `CHROME_BIN` can point to an existing test installation).
 
+### Print a monthly summary
+
+Open **View History → Monthly view**, then select **Printable summary** on a month. Review income by source, recorded expenses, business expenses applied, net income, and recorded mileage. Partial months show the exact date cutoff. The summary is based on records entered in the app, not an official benefits form.
+
+Choose **Print / Save as PDF** to use the browser’s print dialog. No copy is uploaded or kept by the app. On a phone, the browser’s Print option on the summary screen is also available.
+
 ### Account sign-in
 
 Use your email and password for routine sign-in. If you originally used a one-time email code and never set a password, choose **Forgot password?** and use the emailed recovery code to set one. Password recovery does not sign you into the ledger. This private Vercel preview still requires Vercel access and the same existing Supabase account; creating additional accounts is disabled there.

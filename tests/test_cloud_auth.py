@@ -123,6 +123,11 @@ class HouseholdIsolation(unittest.TestCase):
             self.assertEqual(call(sheet, "bob").status_code, 400)
             self.assertEqual(call(sheet + "&week=2026-05-04", "bob").status_code, 400)
             self.assertEqual(call(sheet, "").status_code, 401)
+            statement = f"/households/{aid}/history/2026-05/summary?end=2026-05-31"
+            self.assertEqual(call(statement, "alice").json["gross"], "50.00")
+            self.assertEqual(call(statement, "bob").status_code, 400)
+            self.assertEqual(call(statement, "").status_code, 401)
+
             edit = income | {"entry": str(entry), "amount": "55.00"}
             self.assertEqual(call(f"/households/{aid}/records/income/update", "bob", edit).status_code, 400)
             self.assertEqual(call(f"/households/{aid}/records/income/update", "alice", edit).status_code, 200)

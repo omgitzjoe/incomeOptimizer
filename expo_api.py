@@ -22,6 +22,7 @@ from web_app import (
 )
 
 from monthly_details import get_month
+from monthly_statement import get_month_statement
 from weekly_sheet import get_weekly_sheet
 from benefits_snapshot import snapshot
 from medicaid_limits import STATE_CODES, compare_monthly_income, supported_states
@@ -298,6 +299,16 @@ def create_api(*, owner_preview=False):
             if not cloud:
                 conn.read_only = True
             return jsonify(get_month(conn, key(household), month, end, kind, int(offset)))
+
+    @app.get("/api/v1/households/<household>/history/<month>/summary")
+    def monthly_statement(household, month):
+        end = day(request.args.get("end", date.today().isoformat()))
+        if not 2 <= end.year <= 9998:
+            raise InputError("Choose a valid reporting date.")
+        with ledger() as conn:
+            if not cloud:
+                conn.read_only = True
+            return jsonify(get_month_statement(conn, key(household), month, end, owner=g.user_id if cloud else None))
 
     @app.get("/api/v1/dashboard")
     def dashboard():

@@ -79,6 +79,66 @@ class ExpoAPI(unittest.TestCase):
         self.assertEqual(client.get(url).json["next_offset"], 40)
         self.assertEqual(len(client.get(url + "&offset=40").json["records"]), 4)
 
+    def test_printable_month_reconciles_and_drills_into_no_raw_details(self):
+        client = create_api().test_client()
+        hid = client.post("/api/v1/households", json={"name": "Print summary fixture"}).json["id"]
+        root = f"/api/v1/households/{hid}"
+        driver = str(client.post(root + "/people", json={"name": "Driver should not print"}).json["id"])
+        removed = str(client.post(root + "/people", json={"name": "Archived should not print"}).json["id"])
+
+        def save(kind, person=driver, date="2026-02-10", **fields):
+            response = client.post(root + "/records/" + kind, json=dict(person=person, date=date, **fields))
+            self.assertEqual(response.status_code, 201, response.json)
+
+        save("income", category="paycheck", amount="100.25", note="Example employer")
+        save("income", category="paycheck", amount="0.75", note="Example employer")
+        save("income", category="gig", amount="40", note="Example gig")
+        save("income", category="other", amount="25", note="Offsetting entries")
+        save("income", category="other", amount="-25", note="Offsetting entries")
+        save("income", person=removed, category="gig", amount="999", note="Archived source")
+        self.assertEqual(client.post(root + f"/people/{removed}/archive", json={"confirm": "yes"}).status_code, 200)
+        save("expense", category="vehicle", amount="30", tag="Fuel", note="Private expense description")
+        save("expense", category="work", amount="10", tag="Supplies")
+        save("expense", category="work", amount="-2", tag="Supplies")
+        save("income", date="2026-02-21", category="gig", amount="70", note="Outside cutoff")
+        save("income", date="2026-03-01", category="gig", amount="1000", note="Outside month")
+        url = root + "/history/2026-02/summary?end=2026-02-18"
+
+        response = client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers.get("Cache-Control"), "no-store")
+        incomplete = response.json
+        self.assertIsNone(incomplete["business_expenses"])
+        self.assertIsNone(incomplete["net"])
+        self.assertIsNone(incomplete["total_miles"])
+
+        save("mileage", date="2026-02-14", work_miles="40", total_miles="60")
+        printed = client.get(url).json
+        self.assertEqual((printed["month"], printed["start"], printed["end"], printed["partial"]),
+                         ("2026-02", "2026-02-01", "2026-02-18", True))
+        self.assertCountEqual([(line["kind"], line["label"], line["amount"]) for line in printed["income"]], [
+            ("paycheck", "Example employer", "101.00"), ("gig", "Example gig", "40.00"),
+            ("other", "Offsetting entries", "0.00"),
+        ])
+        self.assertCountEqual([(line["label"], line["amount"]) for line in printed["expenses"]],
+                              [("Fuel", "30.00"), ("Supplies", "8.00")])
+        self.assertEqual((printed["recorded_expenses"], printed["work_miles"], printed["total_miles"]),
+                         ("38.00", "40.00", "60.00"))
+        dashboard = client.get(f"/api/v1/dashboard?household={hid}&start=2026-02-01&end=2026-02-18").json
+        summary = next(row for row in dashboard["monthly"] if row["month"] == "2026-02")
+        for metric, expected in (("gross", "141.00"), ("business_expenses", "28.00"), ("net", "113.00")):
+            self.assertEqual(printed[metric], expected)
+            self.assertEqual(printed[metric], summary[metric])
+        self.assertNotIn("Private expense description", str(printed))
+        self.assertNotIn("should not print", str(printed))
+        self.assertEqual(client.get(root + "/history/2026-02/summary?end=2026-02-28").json["partial"], False)
+        self.assertEqual(client.get(root + "/history/2026-13/summary").status_code, 400)
+        self.assertEqual(client.get(root + "/history/2026-03/summary?end=2026-02-18").status_code, 400)
+        empty = client.get(root + "/history/2026-01/summary?end=2026-02-18").json
+        self.assertEqual(empty["income"], [])
+        self.assertEqual(empty["expenses"], [])
+        self.assertIsNone(empty["total_miles"])
+
     def test_possible_duplicate_expenses_are_confirmable_and_scoped(self):
         from concurrent.futures import ThreadPoolExecutor
 

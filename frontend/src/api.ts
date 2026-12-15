@@ -164,3 +164,13 @@ export function getSheetEntries(household: number, year: number, person: number 
   query.set('offset', String(offset));
   return request<{ records: SheetEntry[]; next_offset: number | null }>(path + '?' + query);
 }
+
+export type StatementLine = { kind: string; label: string | null; amount: string };
+export type MonthStatement = Totals & {
+  month: string; start: string; end: string; partial: boolean;
+  income: StatementLine[]; expenses: StatementLine[]; recorded_expenses: string;
+  work_miles: string | null; total_miles: string | null;
+};
+export function getMonthStatement(household: number, month: string, end: string) {
+  return request<MonthStatement>(`/households/${household}/history/${month}/summary?` + new URLSearchParams({ end }));
+}
