@@ -12,6 +12,8 @@ import { ExpenseTagField, IncomeSourceField } from './IncomeSourceField';
 import { DocumentResources } from './DocumentResources';
 import { MonthSummary } from './MonthSummary';
 import { WeeklySheet } from './WeeklySheet';
+import { FirstRunTutorial } from './FirstRunTutorial';
+import type { PracticeIncome } from './FirstRunTutorial';
 import { MedicaidCard, PreviewNoticeText } from './Benefits';
 import { ProfilePreferences } from './ProfilePreferences';
 import { ExpenseDuplicatePrompt, AppearanceSwitch, Button, Field, Heading, Panel, ThemeProvider, palettes, useTheme } from './ui';
@@ -26,7 +28,16 @@ const labels: Record<string, string> = {
 const categories = { income: ['paycheck', 'gig', 'other'], expense: ['vehicle', 'work'] };
 const tabs = ['Overview', 'Log a record', 'Recent records', 'View History', 'Documents', 'Profile'] as const;
 type Tab = typeof tabs[number];
-type Message = { text: string; error: boolean };
+type SavedRecord = { kind: Kind; date: string; detail: string };
+type Message = { text: string; error: boolean; saved?: SavedRecord };
+
+function tutorialSeen(key: string) {
+  try { return globalThis.localStorage?.getItem(key) === '1'; } catch { return false; }
+}
+
+function rememberTutorial(key: string) {
+  try { globalThis.localStorage?.setItem(key, '1'); } catch { /* Session-only fallback. */ }
+}
 type LedgerRow = { id: string; main: string; sub: string; remove: Record<string, string> };
 
 function currentDate() {
@@ -286,7 +297,7 @@ function AccountGate() {
     next('login'); setReady(false); setUserId(undefined);
   });
 
-  if (ready && userId) return <AppShell key={userId} signOut={signOut} accountError={error} />;
+  if (ready && userId) return <AppShell key={userId} accountId={userId} signOut={signOut} accountError={error} />;
   if (noticeVersion && userId) return <SafeAreaView style={screen.root}>
     <ScrollView contentContainerStyle={screen.scroll}><View style={screen.content}><Panel>
       <Heading>Before using the preview</Heading>
@@ -365,7 +376,7 @@ function AccountGate() {
   </SafeAreaView>;
 }
 
-function AppShell({ signOut, accountError }: { signOut?: () => void; accountError?: string }) {
+function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; accountError?: string; accountId?: string }) {
   const { styles, color, mode } = useTheme();
   const screen = screens[mode];
   const year = currentDate().slice(0, 4);
@@ -374,6 +385,10 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
   const [draft, setDraft] = useState<Period>(initialPeriod);
   const [applied, setApplied] = useState<Period>(initialPeriod);
   const [tab, setTab] = useState<Tab>('Overview');
+  const tutorialKey = 'income-optimizer:quick-guide:v1:' + (accountId ?? 'local');
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [tutorialDone, setTutorialDone] = useState(() => tutorialSeen(tutorialKey));
+  const [historyFocus, setHistoryFocus] = useState<SavedRecord>();
   const [historyMode, setHistoryMode] = useState<'monthly' | 'weekly'>('monthly');
   const [kind, setKind] = useState<Kind>('income');
   const [personId, setPersonId] = useState<number>();
@@ -402,6 +417,9 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
   const lock = useRef(false);
 
   const household = data?.selected;
+  // Recent arrays are household-wide, not restricted by the selected report dates.
+  const emptyLedger = !!household && !!data &&
+    [data.income, data.expenses, data.mileage].every((entries) => entries?.length === 0);
   const historyMonths = (data?.monthly ?? []).filter((row) => data?.history_months?.includes(row.month));
   const people = data?.rows || [];
   const comparison = data?.vehicle_comparison;
@@ -452,8 +470,36 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
 
   useEffect(() => { void run(() => load(initialPeriod)); }, []);
   const selectTab = (next: Tab) => {
-    setTab(next); setDuplicateExpense(undefined); setConfirm(undefined); setPendingPerson(undefined); setRenaming(undefined); setShowRemoved(false); setMessage(undefined);
+    setTab(next); setHistoryFocus(undefined); setDuplicateExpense(undefined); setConfirm(undefined); setPendingPerson(undefined); setRenaming(undefined); setShowRemoved(false); setMessage(undefined);
     scroll.current?.scrollTo({ y: 0, animated: false });
+  };
+
+  const showTutorial = () => {
+    setTutorialOpen(true);
+    scroll.current?.scrollTo({ y: 0, animated: false });
+  };
+  const dismissTutorial = () => {
+    setTutorialOpen(false);
+    setTutorialDone(true);
+    rememberTutorial(tutorialKey);
+  };
+  const startRealRecord = (choice?: PracticeIncome) => {
+    if (choice && !amount && !note && !expenseTag && !work && !total) {
+      setKind('income'); setCategory(choice); setDate(currentDate());
+    }
+    selectTab(household && person ? 'Log a record' : 'Profile');
+  };
+  const canShowSavedMonth = (saved: SavedRecord) => !!data?.as_of && saved.date <= data.as_of &&
+    !!data.history_months?.includes(saved.date.slice(0, 7));
+  const viewSaved = (saved: SavedRecord) => {
+    if (canShowSavedMonth(saved)) {
+      selectTab('View History');
+      setHistoryMode('monthly');
+      setHistoryFocus(saved);
+    } else {
+      selectTab('Recent records');
+      setFilterKind(saved.kind);
+    }
   };
 
   const saveRecord = (confirmedFields?: Record<string, string>) => run(async () => {
@@ -474,8 +520,24 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
     }
     setDuplicateExpense(undefined);
     clear();
-    await committed(fields.date < applied.start || fields.date > applied.end
-      ? 'Record saved. Its date is outside the current report period.' : 'Record saved.');
+    // The API also accepts compact ISO dates. Formatting a confirmation
+    // must never turn a successful write into a retry prompt.
+    const savedDate = fields.date.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
+    const month = /^\d{4}-\d{2}-\d{2}$/.test(savedDate)
+      ? monthLabel(savedDate.slice(0, 7)) : savedDate;
+    const detail = kind === 'mileage'
+      ? `${Number(fields.work_miles)} work / ${Number(fields.total_miles)} total miles · ${month}`
+      : `${dollars(fields.amount.replace(/^(-?)\./, (_match, sign) => sign + '0.'))} · ${labels[fields.category] ?? title[kind]} · ${month}`;
+    const outside = /^\d{4}-\d{2}-\d{2}$/.test(savedDate) && (savedDate < applied.start || savedDate > applied.end);
+    let refreshed = true;
+    try { await load(applied, household.id); } catch { refreshed = false; }
+    setMessage({
+      text: !refreshed ? 'Record saved. Use Refresh before submitting again.'
+        : outside ? 'Record saved. Its date is outside the current report period.' : 'Record saved.',
+      error: !refreshed,
+      saved: refreshed ? { date: savedDate, kind, detail } : undefined,
+    });
+    scroll.current?.scrollTo({ y: 0, animated: true });
   });
 
   const deleteRecord = (record: Record<string, string>) => run(async () => {
@@ -559,14 +621,37 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
           </View>
           {signOut ? <Button text="Sign out" variant="line" onPress={signOut} /> : <Text style={screen.badge}>LOCAL DEMO</Text>}
         </View>
+        {tutorialOpen ? <FirstRunTutorial onSkip={dismissTutorial}
+          onStart={(choice) => { dismissTutorial(); startRealRecord(choice); }} /> : <>
         <View style={styles.row}>
           {tabs.map((item) => <Button key={item} text={item} variant="line" selected={tab === item}
             disabled={busy} onPress={() => selectTab(item)} />)}
         </View>
-        {tab === 'Overview' && <MedicaidCard key={household?.id ?? 'default'} asOf={currentDate()} householdId={household?.id} refreshToken={data} openProfile={() => selectTab('Profile')} />}
+        {tab === 'Overview' && emptyLedger && <Panel>
+          <Heading>Start with one record</Heading>
+          <Text style={styles.text}>Add a paycheck, gig payment, business expense, or mileage. Monthly summaries will appear as you go.</Text>
+          <View style={styles.row}>
+            <Button text="Log my first record" disabled={busy} onPress={() => startRealRecord()} />
+            {!tutorialDone && <Button text="Try the quick tutorial" variant="line" disabled={busy} onPress={showTutorial} />}
+          </View>
+        </Panel>}
+        {tab === 'Overview' && <MedicaidCard key={household?.id ?? 'default'} asOf={currentDate()} householdId={household?.id} refreshToken={data}
+          openProfile={() => selectTab('Profile')} openRecord={(recordKind) => {
+            if (!amount && !note && !expenseTag && !work && !total) {
+              setKind(recordKind);
+              if (recordKind === 'income') setCategory('paycheck');
+              setDate(currentDate());
+            }
+            startRealRecord();
+          }} />}
         {busy && <ActivityIndicator accessibilityLabel="Working" color={color.accent} />}
-        {message && <View style={[screen.message, message.error && screen.error]}><Text accessibilityRole="alert"
-          style={message.error ? screen.errorText : styles.text}>{message.text}</Text></View>}
+        {message && <View style={[screen.message, message.error && screen.error]}>
+          <Text accessibilityRole="alert" style={message.error ? screen.errorText : styles.text}>{message.text}</Text>
+          {message.saved && <><Text style={styles.mute}>{message.saved.detail}</Text>
+            <View style={styles.row}><Button variant="line" disabled={busy}
+              text={canShowSavedMonth(message.saved) ? 'View saved month' : 'View recent records'}
+              onPress={() => { if (message.saved) viewSaved(message.saved); }} /></View></>}
+        </View>}
         {accountError && <Text accessibilityRole="alert" style={screen.errorText}>{accountError}</Text>}
         {!data && !busy && <Panel><Heading>Load your ledger</Heading>
           {!signOut && <Text style={styles.mute}>Start the local Flask API, then retry.</Text>}
@@ -579,6 +664,11 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
 
         {data && tab === 'Profile' && <>
           <ProfilePreferences />
+          <Panel>
+            <Heading>Quick tutorial</Heading>
+            <Text style={styles.mute}>Try logging a sample payment without changing your records.</Text>
+            <View style={styles.row}><Button text="Replay tutorial" variant="line" disabled={busy} onPress={showTutorial} /></View>
+          </Panel>
           <Panel>
             <Heading>Household members</Heading>
             {signOut && <Text style={styles.mute}>Names are for your records, not for signing in.</Text>}
@@ -637,7 +727,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
           </Panel>
         </>}
 
-        {household && tab === 'Overview' && <>
+        {household && tab === 'Overview' && !emptyLedger && <>
           {data?.as_of && <Panel>
             <Heading>Income summary</Heading>
             <Text style={styles.mute}>The previous-month figures use completed months. Year to date includes the current period through {data.as_of}.</Text>
@@ -732,8 +822,12 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
           <Heading>Monthly history</Heading>
           {historyMonths.length ? <Text style={styles.mute}>Monthly ledger figures through {data?.as_of}, using recorded expenses.</Text>
             : <Text style={styles.mute}>No records in this period.</Text>}
-          {historyMonths.slice().reverse().map((row) => <MonthSummary
-            key={household.id + ':' + row.month + ':' + JSON.stringify(applied)}
+          {historyMonths.slice().reverse().sort((a, b) => {
+            const focus = historyFocus?.date.slice(0, 7);
+            return Number(b.month === focus) - Number(a.month === focus);
+          }).map((row) => <MonthSummary
+            key={household.id + ':' + row.month + ':' + JSON.stringify(applied) + (row.month === historyFocus?.date.slice(0, 7) ? ':' + historyFocus.kind : '')}
+            initialKind={row.month === historyFocus?.date.slice(0, 7) ? historyFocus.kind : undefined}
             household={household.id} period={applied} month={row.month} totals={row} revision={data} locked={busy}
             onChangeRecord={(recordKind, action, fields) => changeHistoryRecord(row.month, recordKind, action, fields)}
             title={monthLabel(row.month) + (row.month === data?.ongoing_month ? ' · Ongoing'
@@ -808,6 +902,7 @@ function AppShell({ signOut, accountError }: { signOut?: () => void; accountErro
         </Panel>}
         <Text style={screen.footer}>{signOut ? 'For recordkeeping, not tax or benefits advice.' : 'Fictional data only · For recordkeeping, not tax or benefits advice.'}</Text>
         {tab === 'Overview' && <AppearanceSwitch />}
+        </>}
       </View>
     </ScrollView>
   </SafeAreaView>;
