@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ComponentProps, ComponentRef } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
   acceptPreviewNotice, getPreviewNotice, entryLabel, PossibleDuplicateExpense, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, changePerson, renamePerson, remove, update,
@@ -11,6 +11,7 @@ import type { SocialProvider } from './auth';
 import { ExpenseTagField, IncomeSourceField } from './IncomeSourceField';
 import { DocumentResources } from './DocumentResources';
 import { MonthSummary } from './MonthSummary';
+import { PrintableMonth } from './PrintableMonth';
 import { WeeklySheet } from './WeeklySheet';
 import { FirstRunTutorial } from './FirstRunTutorial';
 import type { PracticeIncome } from './FirstRunTutorial';
@@ -389,6 +390,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const [tutorialDone, setTutorialDone] = useState(() => tutorialSeen(tutorialKey));
   const [historyFocus, setHistoryFocus] = useState<SavedRecord>();
+  const [printMonth, setPrintMonth] = useState<string>();
   const [historyMode, setHistoryMode] = useState<'monthly' | 'weekly'>('monthly');
   const [kind, setKind] = useState<Kind>('income');
   const [personId, setPersonId] = useState<number>();
@@ -610,6 +612,11 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
       remove: { entry: String(row.id) },
     }));
 
+  if (Platform.OS === 'web' && printMonth && household) {
+    return <PrintableMonth key={household.id + ':' + printMonth} household={household.id} month={printMonth}
+      reportEnd={applied.end} onClose={() => setPrintMonth(undefined)} />;
+  }
+
   return <SafeAreaView style={screen.root}>
     <StatusBar barStyle={mode === 'dark' ? 'light-content' : 'dark-content'} />
     <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={screen.scroll}>
@@ -828,6 +835,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
           }).map((row) => <MonthSummary
             key={household.id + ':' + row.month + ':' + JSON.stringify(applied) + (row.month === historyFocus?.date.slice(0, 7) ? ':' + historyFocus.kind : '')}
             initialKind={row.month === historyFocus?.date.slice(0, 7) ? historyFocus.kind : undefined}
+            openPrint={Platform.OS === 'web' ? () => setPrintMonth(row.month) : undefined}
             household={household.id} period={applied} month={row.month} totals={row} revision={data} locked={busy}
             onChangeRecord={(recordKind, action, fields) => changeHistoryRecord(row.month, recordKind, action, fields)}
             title={monthLabel(row.month) + (row.month === data?.ongoing_month ? ' · Ongoing'

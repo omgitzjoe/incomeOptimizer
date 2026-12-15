@@ -34,8 +34,8 @@ function AmountBars({ amounts }: { amounts: Totals }) {
   </View>)}</View>;
 }
 
-export function MonthSummary({ title, month, totals, household, period, revision, locked, onChangeRecord, initialKind }: {
-  title: string; month: string; totals: Totals; household: number; period: Period; revision?: object; locked: boolean; initialKind?: Kind;
+export function MonthSummary({ title, month, totals, household, period, revision, locked, onChangeRecord, initialKind, openPrint }: {
+  title: string; month: string; totals: Totals; household: number; period: Period; revision?: object; locked: boolean; initialKind?: Kind; openPrint?: () => void;
   onChangeRecord: (kind: Kind, action: 'update' | 'remove', fields: Record<string, string>) => Promise<string>;
 }) {
   const { styles, mode } = useTheme();
@@ -123,6 +123,9 @@ export function MonthSummary({ title, month, totals, household, period, revision
       <Text style={styles.label}>{title}</Text><Text style={styles.label}>{open ? 'Hide details' : 'Show details'}</Text>
     </Pressable>
     <Text style={styles.mute}>Gross {dollars(totals.gross)} · Expenses {dollars(totals.business_expenses)} · Net {dollars(totals.net)}</Text>
+    {openPrint && <View style={styles.row}>
+      <Button text="Printable summary" accessibilityLabel={`Printable summary for ${title}`} variant="line" disabled={locked || mutating} onPress={openPrint} />
+    </View>}
     {open && <>
       <AmountBars amounts={totals} />
       <View style={styles.row}>{kinds.map((type) => <Button key={type} text={names[type]} variant="line"

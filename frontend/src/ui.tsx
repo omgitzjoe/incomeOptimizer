@@ -98,13 +98,13 @@ export function Heading({ children }: PropsWithChildren) {
   return <Text accessibilityRole="header" style={styles.heading}>{children}</Text>;
 }
 
-export function Button({ text, onPress, disabled, variant = 'solid', selected, expanded }: {
-  text: string; onPress: () => void; disabled?: boolean; variant?: 'solid' | 'line' | 'danger'; selected?: boolean; expanded?: boolean;
+export function Button({ text, onPress, disabled, variant = 'solid', selected, expanded, accessibilityLabel }: {
+  text: string; onPress: () => void; disabled?: boolean; variant?: 'solid' | 'line' | 'danger'; selected?: boolean; expanded?: boolean; accessibilityLabel?: string;
 }) {
   const { color, styles } = useTheme();
   const filled = variant === 'solid' || selected;
   return <Pressable
-    accessibilityRole="button" accessibilityState={{ disabled, ...(selected == null ? {} : { selected }) }}
+    accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ disabled, ...(selected == null ? {} : { selected }) }}
     aria-pressed={selected} aria-expanded={expanded} disabled={disabled} onPress={onPress}
     style={({ pressed }) => [styles.button, filled && styles.filled, variant === 'danger' && styles.danger,
       (disabled || pressed) && styles.dim]}

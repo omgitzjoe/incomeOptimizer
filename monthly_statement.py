@@ -1,0 +1,55 @@
+"""A read-only, household-scoped printable month based on recorded entries."""
+
+from datetime import timedelta
+from decimal import Decimal
+
+from ledger_report import shift_month
+from monthly_details import month_window
+from web_app import InputError
+
+
+def get_month_statement(conn, household, month, as_of, owner=None):
+    first, last = month_window(month, as_of)
+    lookup = "SELECT 1 FROM income_optimizer.households WHERE id = %s"
+    args = (household,)
+    if owner is not None:
+        lookup += " AND owner_id = %s"
+        args += (owner,)
+    if not conn.execute(lookup, args).fetchone():
+        raise InputError("That household was not found.")
+
+    # One statement: all breakdowns and totals see the same database snapshot.
+    # Use the existing ledger report's per-person allocation; don't deduct mileage
+    # again. Missing allocation must not look like zero deductible expenses.
+    data = conn.execute("""
+        WITH active_people AS (
+            SELECT id FROM income_optimizer.people WHERE household_id = %(household)s AND NOT archived
+        ), income AS (
+            SELECT i.kind, i.source AS label, sum(i.amount)::text AS amount
+            FROM income_optimizer.income_entries i JOIN active_people p ON i.person_id = p.id
+            WHERE i.received_on BETWEEN %(first)s AND %(last)s
+            GROUP BY i.kind, i.source
+        ), expenses AS (
+            SELECT e.kind, nullif(e.tag, '') AS label, sum(e.amount)::text AS amount
+            FROM income_optimizer.expense_entries e JOIN active_people p ON e.person_id = p.id
+            WHERE e.paid_on BETWEEN %(first)s AND %(last)s
+            GROUP BY e.kind, nullif(e.tag, '')
+        ), summary AS (
+            SELECT coalesce(sum(paycheck_income + gig_income + other_income), 0) AS gross,
+                   CASE WHEN bool_or(actual_vehicle_estimate IS NULL) THEN NULL
+                        ELSE coalesce(sum(other_work_spending + actual_vehicle_estimate), 0) END AS business_expenses,
+                   sum(work_miles) AS work_miles, sum(total_miles) AS total_miles
+            FROM income_optimizer.household_report(%(household)s::bigint, daterange(%(first)s, %(last)s, '[]'))
+        )
+        SELECT s.*,
+               coalesce((SELECT jsonb_agg(i ORDER BY i.kind, lower(i.label), i.label) FROM income i), '[]') AS income,
+               coalesce((SELECT jsonb_agg(e ORDER BY e.kind, lower(e.label), e.label) FROM expenses e), '[]') AS expenses
+        FROM summary s
+    """, dict(household=household, first=first, last=last)).fetchone()
+    gross, business_expenses = data["gross"], data["business_expenses"]
+    return dict(
+        **data, month=month, start=first, end=last,
+        partial=last < shift_month(first, 1) - timedelta(days=1),
+        recorded_expenses=sum((Decimal(item["amount"]) for item in data["expenses"]), Decimal(0)),
+        net=None if business_expenses is None else gross - business_expenses,
+    )

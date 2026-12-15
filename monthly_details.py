@@ -9,16 +9,20 @@ from web_app import ENTRY_TABLES, InputError
 PAGE_SIZE = 25
 
 
-def get_month(conn, household, month, as_of, kind, offset):
+def month_window(month, as_of):
     if not re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2])", month):
         raise InputError("Choose a valid month.")
     first = date.fromisoformat(month + "-01") if month[:4] != "0000" else None
     as_of = min(date.today(), as_of)
     if first is None or first > as_of or first < min(as_of.replace(month=1, day=1), shift_month(as_of, -3)):
         raise InputError("Choose a month in this report.")
+    return first, min(as_of, shift_month(first, 1) - timedelta(days=1))
+
+
+def get_month(conn, household, month, as_of, kind, offset):
+    first, last = month_window(month, as_of)
     if not conn.execute("SELECT 1 FROM income_optimizer.households WHERE id = %s", (household,)).fetchone():
         raise InputError("That household was not found.")
-    last = min(as_of, shift_month(first, 1) - timedelta(days=1))
     parameters = (household, first, last, PAGE_SIZE + 1, offset)
     if kind == "mileage":
         rows = conn.execute("""
