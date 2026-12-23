@@ -99,6 +99,7 @@ class HouseholdIsolation(unittest.TestCase):
             mileage_path = f"/households/{aid}/records/mileage"
             mileage = dict(person=str(pid), date="2026-05-16", work_miles="40", total_miles="80")
             self.assertEqual(call(mileage_path, "alice", mileage).status_code, 201)
+            self.assertEqual(call(mileage_path, "alice", mileage | {"date": "2026-05-17"}).status_code, 409)
             self.assertEqual(call(mileage_path + "/remove", "bob", mileage | {"confirm": "yes"}).status_code, 400)
             # Older clients authenticated as the owner must not delete a rolled-up total.
             with closing(connect()) as stale, stale.transaction():

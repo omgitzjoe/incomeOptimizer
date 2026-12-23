@@ -167,6 +167,49 @@ class HouseholdRegressions(unittest.TestCase):
         self.assertEqual([(r["person_id"], r["work_miles"]) for r in march],
                          [(int(first), "18.00"), (int(second), "41.00")])
 
+    def test_duplicate_mileage_dates_in_same_iso_week(self):
+        first = self.member("First driver")
+        second = self.member("Second driver")
+        # Monday and Sunday are the same spreadsheet week, even across a month.
+        self.record("mileage", first, "2024-01-29", work_miles="10", total_miles="20")
+        self.record("mileage", first, "2024-02-04", status=409)
+        self.record("mileage", second, "2024-02-04", work_miles="15", total_miles="30")
+        self.record("mileage", first, "2024-02-05", work_miles="20", total_miles="40")
+        # Moving the later record into an already occupied week is rejected.
+        self.record("mileage", first, "2024-02-03", action="/update", status=409,
+                    original_date="2024-02-05")
+        # Moving within its own week remains possible.
+        self.record("mileage", first, "2024-02-07", action="/update", status=200,
+                    original_date="2024-02-05", work_miles="20", total_miles="40")
+        rows = self.report("2024-01-29", "2024-02-11")["mileage"]
+        self.assertCountEqual([(r["person_id"], r["week_ending"], r["work_miles"]) for r in rows],
+                              [(int(first), "2024-01-29", "10.00"),
+                               (int(first), "2024-02-07", "20.00"),
+                               (int(second), "2024-02-04", "15.00")])
+
+    def test_existing_overlapping_mileage_records_can_be_corrected(self):
+        person = self.member("Historical driver")
+        # Simulate pre-fix rows; never silently delete or combine them.
+        with psycopg.connect() as conn:
+            conn.execute("""INSERT INTO income_optimizer.mileage_weeks
+                (person_id, week_ending, work_miles, total_miles)
+                VALUES (%s, '2024-02-05', 10, 20), (%s, '2024-02-11', 20, 40)""",
+                (person, person))
+        self.record("mileage", person, "2024-02-05", action="/update", status=200,
+                    original_date="2024-02-05", work_miles="11", total_miles="22")
+        self.record("mileage", person, "2024-02-11", action="/remove", status=200, confirm="yes")
+        self.assertEqual(self.history(query="&kind=mileage")["records"][0]["work_miles"], "11.00")
+
+    def test_simultaneous_mileage_adds_for_one_week(self):
+        from concurrent.futures import ThreadPoolExecutor
+        person = self.member("Concurrent driver")
+        def save(on):
+            return create_api().test_client().post("/api/v1" + self.root + "/records/mileage",
+                json=dict(person=person, date=on, work_miles="10", total_miles="20")).status_code
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertCountEqual(list(pool.map(save, ["2024-02-05", "2024-02-11"])), [201, 409])
+        self.assertEqual(len(self.history(query="&kind=mileage")["records"]), 1)
+
     def test_mileage_capacity_and_maximum_rejection(self):
         person = self.member("Large weekly import")
         self.record("mileage", person, work_miles="10000000000.25", total_miles="999999999999.99")

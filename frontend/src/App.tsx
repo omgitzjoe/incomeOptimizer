@@ -13,6 +13,7 @@ import { DocumentResources } from './DocumentResources';
 import { MonthSummary } from './MonthSummary';
 import { PrintableMonth } from './PrintableMonth';
 import { WeeklySheet } from './WeeklySheet';
+import { spreadsheetYear } from './reportDates';
 import { FirstRunTutorial } from './FirstRunTutorial';
 import type { PracticeIncome } from './FirstRunTutorial';
 import { MedicaidCard, PreviewNoticeText } from './Benefits';
@@ -825,7 +826,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
             <Button text="Spreadsheet view" variant="line" selected={historyMode === 'weekly'} onPress={() => setHistoryMode('weekly')} />
           </View>
           {historyMode === 'weekly' ? <WeeklySheet key={household.id} household={household.id}
-            people={people} initialYear={Number(initialPeriod.start.slice(0, 4))} revision={data} /> : <>
+            people={people} initialYear={spreadsheetYear(initialPeriod.end)} revision={data} /> : <>
           <Heading>Monthly history</Heading>
           {historyMonths.length ? <Text style={styles.mute}>Monthly ledger figures through {data?.as_of}, using recorded expenses.</Text>
             : <Text style={styles.mute}>No records in this period.</Text>}
