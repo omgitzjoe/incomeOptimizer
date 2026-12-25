@@ -18,7 +18,7 @@ from werkzeug.exceptions import HTTPException
 from cloud_auth import AuthUnavailable, verify_user
 from entry_reminders import change_reminder, configured as reminders_configured, create_reminder, list_reminders
 from web_app import (
-    ENTRY_TABLES, InputError, PossibleDuplicateExpense, add_record, connection, dashboard_data, day, key, label, remove_record, report_period, update_record,
+    ENTRY_TABLES, DuplicateMileageWeek, InputError, PossibleDuplicateExpense, add_record, connection, dashboard_data, day, key, label, remove_record, report_period, update_record,
 )
 
 from monthly_details import get_month
@@ -143,6 +143,10 @@ def create_api(*, owner_preview=False):
     @app.errorhandler(InputError)
     def bad_input(error):
         return jsonify(error=str(error)), 400
+
+    @app.errorhandler(DuplicateMileageWeek)
+    def mileage_duplicate(error):
+        return jsonify(error=str(error)), 409
 
     @app.errorhandler(PossibleDuplicateExpense)
     def expense_duplicate(_error):

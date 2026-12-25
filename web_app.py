@@ -31,6 +31,10 @@ class PossibleDuplicateExpense(Exception):
     pass
 
 
+class DuplicateMileageWeek(InputError):
+    pass
+
+
 def day(value):
     try:
         return date.fromisoformat(value)
@@ -178,6 +182,33 @@ def prepare_weekly_mileage_write(conn, form):
     conn.execute("SELECT set_config('income.weekly_mileage', 'on', true)")
 
 
+def check_mileage_week(conn, person, week_ending, original_date=None):
+    # The spreadsheet and record model both use Monday–Sunday weeks.
+    # Serialize changes for this person, so simultaneous submissions with
+    # different dates cannot both pass the check. Do not rewrite stored dates.
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                 (f"income_optimizer:mileage:{person}",))
+    if original_date is not None and not conn.execute("""
+        SELECT 1 FROM income_optimizer.mileage_weeks
+        WHERE person_id=%s AND week_ending=%s
+    """, (person, original_date)).fetchone():
+        raise InputError("That record was not found in this household.")
+    if original_date == week_ending:
+        # Existing historical duplicates can still be corrected or removed.
+        return
+    if conn.execute("""
+        SELECT 1 FROM income_optimizer.mileage_weeks
+        WHERE person_id=%s
+          AND week_ending >= date_trunc('week', %s::date::timestamp)::date
+          AND week_ending < date_trunc('week', %s::date::timestamp)::date + 7
+          AND week_ending IS DISTINCT FROM %s::date
+        LIMIT 1
+    """, (person, week_ending, week_ending, original_date)).fetchone():
+        raise DuplicateMileageWeek(
+            "That person already has mileage for that week. Edit the weekly total in View History."
+        )
+
+
 def expense_labels_match(category, tag, note, candidate_tag, candidate_note):
     def normalized(value):
         result = " ".join((value or "").split()).casefold()
@@ -223,10 +254,12 @@ def add_record(conn, form, household, kind, *, warn_duplicate=False):
     person = person_in_household(conn, form, household)
     if kind == "mileage":
         prepare_weekly_mileage_write(conn, form)
+        values = mileage_fields(form)
+        check_mileage_week(conn, person, values[0])
         conn.execute("""
             INSERT INTO income_optimizer.mileage_weeks (person_id, week_ending, work_miles, total_miles)
             VALUES (%s, %s, %s, %s)
-        """, (person, *mileage_fields(form)))
+        """, (person, *values))
         return
     if kind == "expense":
         tag = expense_tag(form)
@@ -249,14 +282,17 @@ def add_record(conn, form, household, kind, *, warn_duplicate=False):
 
 def update_record(conn, form, household, kind, *, warn_duplicate=False):
     if kind == "mileage":
-        original = (key(form.get("person", "")), day(form.get("original_date", "")))
+        person = person_in_household(conn, form, household)
+        original = (person, day(form.get("original_date", "")))
         prepare_weekly_mileage_write(conn, form)
+        values = mileage_fields(form)
+        check_mileage_week(conn, person, values[0], original[1])
         result = conn.execute("""
             UPDATE income_optimizer.mileage_weeks AS e
             SET week_ending=%s, work_miles=%s, total_miles=%s
             FROM income_optimizer.people AS p
             WHERE p.id=e.person_id AND p.household_id=%s AND NOT p.archived AND e.person_id=%s AND e.week_ending=%s
-        """, (*mileage_fields(form), household, *original))
+        """, (*values, household, *original))
     elif kind == "expense":
         tag = expense_tag(form)
         entry = key(form.get("entry", ""))
@@ -399,10 +435,10 @@ def create_app():
                 else:
                     remove_record(conn, request.form, household, kind)
             flash({"person": "Person added.", "add": "Record saved.", "remove": "Record removed."}[action], "success")
+        except (DuplicateMileageWeek, psycopg.errors.UniqueViolation):
+            flash("A mileage record already exists for that person and week. Correct the weekly total instead.", "error")
         except InputError as exc:
             flash(str(exc), "error")
-        except psycopg.errors.UniqueViolation:
-            flash("A mileage record already exists for that person and week-ending date. Edit the weekly total instead.", "error")
         return redirect(url_for("dashboard", household=household, focus=target, _anchor=target, **retained), code=303)
 
     @app.errorhandler(psycopg.Error)
