@@ -47,6 +47,7 @@ async function setup(width) {
         ongoing_month: january, previous_month: { month: '2025-12', ...gross() },
       } });
     }
+      if (path === '/households/1/reminders') return route.fulfill({ json: { enabled: true, structured: true, reminders: [] } });
     if (path === '/benefits/household') return route.fulfill({ json: { enabled: true, state: 'ID', household_size: 1, verified_states: ['ID'] } });
     if (path === '/households/1/benefits/summary') return route.fulfill({ json: { configured: true, periods: benefits } });
     if (path === '/households/1/income-sources') return route.fulfill({ json: { sources: [] } });

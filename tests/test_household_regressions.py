@@ -330,6 +330,136 @@ class HouseholdRegressions(unittest.TestCase):
             self.assertEqual(check(conn, "2024-02-04"), ("2024-02-18", 0))
             conn.rollback()
 
+
+    def test_structured_expected_entries_use_category_and_tag_or_untagged_description(self):
+        from datetime import datetime, timedelta, timezone
+        from psycopg.rows import dict_row
+        from entry_reminders import list_reminders
+
+        today = datetime.now(timezone.utc).date()
+        due = (today - timedelta(days=1)).isoformat()
+        person = self.member("Insurance payer")
+        peer = self.member("Another driver")
+        path = self.root + "/reminders"
+        rule = dict(person=person, label="Car insurance", kind="expense", record_category="vehicle",
+                    matching_note="Car insurance", first_due=due, cadence="monthly")
+        self.request(path, rule | {"record_category": "gig"}, 400)
+        self.request(path, rule | {"matching_note": ""}, 400)
+        self.request(path, rule, 201)
+        self.request(path, rule, 201)  # Retried request must not duplicate the rule.
+        rows = self.request(path)
+        self.assertTrue(rows["structured"])
+        self.assertEqual(len(rows["reminders"]), 1)
+        reminder = rows["reminders"][0]["id"]
+
+        # Description is not a match when a different tag is present. Neither is a
+        # same-tag record belonging to someone else, the wrong category, or a refund.
+        self.record("expense", person, due, category="vehicle", tag="Gas", note="Car insurance", amount="5")
+        self.record("expense", peer, due, category="vehicle", tag="Car insurance", amount="6")
+        self.record("expense", person, due, category="work", tag="Car insurance", amount="7")
+        self.record("expense", person, due, category="vehicle", tag="Car insurance", amount="-8")
+        self.assertEqual(self.request(path)["reminders"][0]["status"], "overdue")
+        self.record("expense", person, due, category="vehicle", tag="car INSURANCE", note="Policy payment", amount="9")
+        self.assertEqual(self.request(path)["reminders"][0]["status"], "upcoming")
+
+        self.request(path, rule | {"label": "Old record", "matching_note": "Fuel"}, 201)
+        self.record("expense", person, due, category="vehicle", note="Fuel", amount="10")
+        self.assertTrue(all(row["status"] == "upcoming" for row in self.request(path)["reminders"]))
+
+        # Clearing this occurrence never marks future periods complete.
+        self.request(path, rule | {"label": "Service", "matching_note": "Service"}, 201)
+        service = next(row for row in self.request(path)["reminders"] if row["label"] == "Service")
+        self.request(path + f"/{service['id']}/skip", {"due": today.isoformat()}, 400)
+        self.request(path + f"/{service['id']}/skip", {"due": due})
+        self.assertEqual(next(row for row in self.request(path)["reminders"] if row["id"] == service["id"])["status"], "upcoming")
+        with psycopg.connect(row_factory=dict_row) as conn:
+            future = today + timedelta(days=60)
+            selected = next(row for row in list_reminders(conn, self.household, future)["reminders"] if row["id"] == service["id"])
+            self.assertEqual(selected["status"], "overdue")
+            self.assertNotEqual(selected["due"].isoformat(), due)
+
+    def test_structured_expected_income_and_sunday_check_agree(self):
+        from datetime import date
+        from psycopg.rows import dict_row
+        from entry_reminders import list_reminders
+
+        person = self.member("Weekend worker")
+        path = self.root + "/reminders"
+        base = dict(person=person, cadence="weekly", first_due="2024-02-03")
+        self.request(path, base | dict(label="Gig", kind="income", record_category="gig", matching_note="Orchard"), 201)
+        self.request(path, base | dict(label="Gas", kind="expense", record_category="vehicle", matching_note="Gas"), 201)
+        self.record("income", person, "2024-02-03", category="paycheck", note="Orchard", amount="10")
+        self.record("expense", person, "2024-02-03", category="vehicle", tag="Repairs", note="Gas", amount="12")
+
+        def check(conn, on):
+            missing = sum(row["status"] == "overdue" for row in list_reminders(conn, self.household, on)["reminders"])
+            conn.execute("SELECT income_optimizer.run_sunday_reminder_check(%s)", (on,))
+            snapshot = conn.execute("""
+                SELECT missing_count FROM income_optimizer.reminder_sunday_checks WHERE household_id=%s
+            """, (self.household,)).fetchone()["missing_count"]
+            return (missing, snapshot)
+
+        with psycopg.connect(row_factory=dict_row) as conn:
+            self.assertEqual(check(conn, date(2024, 2, 4)), (2, 2))
+            conn.rollback()
+        self.record("income", person, "2024-02-03", category="gig", note="ORCHARD", amount="11")
+        self.record("expense", person, "2024-02-03", category="vehicle", tag="GAS", note="Receipt", amount="15")
+        with psycopg.connect(row_factory=dict_row) as conn:
+            self.assertEqual(check(conn, date(2024, 2, 4)), (0, 0))
+            conn.rollback()
+
+    def test_calendar_recurrences_keep_anchor_and_share_sunday_matching(self):
+        from datetime import date
+        from psycopg.rows import dict_row
+        from entry_reminders import deadline_window, list_reminders
+
+        for cadence, anchor, due, before, after, following in (
+            ("quarterly", "2024-01-31", "2024-04-30", "2024-04-28", "2024-05-05", "2024-07-31"),
+            ("semiannual", "2023-08-31", "2024-02-29", "2024-02-25", "2024-03-03", "2024-08-31"),
+            ("yearly", "2024-02-29", "2025-02-28", "2025-02-23", "2025-03-02", "2026-02-28"),
+        ):
+            with self.subTest(cadence=cadence):
+                household = self.request("/households", {"name": cadence}, 201)["id"]
+                root = f"/households/{household}"
+                person = str(self.request(root + "/people", {"name": "Fixture"}, 201)["id"])
+                rule = dict(person=person, kind="expense", record_category="vehicle", matching_note="Insurance",
+                            label="Insurance", first_due=anchor, cadence=cadence)
+                self.request(root + "/reminders", rule, 201)
+                self.request(root + "/records/expense", dict(person=person, date=anchor, category="vehicle",
+                             tag="Insurance", note="", amount="100"), 201)
+                anchor_date, due_date, next_date = map(date.fromisoformat, (anchor, due, following))
+                self.assertEqual(deadline_window(anchor_date, cadence, date.fromisoformat(before))[2], due_date)
+                self.assertEqual(deadline_window(anchor_date, cadence, due_date)[0], due_date)
+                self.assertEqual(deadline_window(anchor_date, cadence, due_date)[2], next_date)
+
+                with psycopg.connect(row_factory=dict_row) as conn:
+                    for on, expected in ((before, 0), (after, 1)):
+                        day = date.fromisoformat(on)
+                        actual = sum(row["status"] == "overdue" for row in list_reminders(conn, household, day)["reminders"])
+                        self.assertEqual(actual, expected)
+                        conn.execute("SELECT income_optimizer.run_sunday_reminder_check(%s)", (day,))
+                        self.assertEqual(conn.execute("""
+                            SELECT missing_count FROM income_optimizer.reminder_sunday_checks WHERE household_id=%s
+                        """, (household,)).fetchone()["missing_count"], expected)
+                    conn.rollback()
+                self.request(root + "/records/expense", dict(person=person, date=due, category="vehicle",
+                             tag="Insurance", note="", amount="100"), 201)
+                with psycopg.connect(row_factory=dict_row) as conn:
+                    day = date.fromisoformat(after)
+                    self.assertEqual(list_reminders(conn, household, day)["reminders"][0]["status"], "upcoming")
+                    conn.execute("SELECT income_optimizer.run_sunday_reminder_check(%s)", (day,))
+                    self.assertEqual(conn.execute("""
+                        SELECT missing_count FROM income_optimizer.reminder_sunday_checks WHERE household_id=%s
+                    """, (household,)).fetchone()["missing_count"], 0)
+                    conn.rollback()
+
+    def test_mileage_expectation_retry_does_not_duplicate_rule(self):
+        person = self.member("Weekly mileage")
+        rule = dict(person=person, kind="mileage", label="Mileage", first_due="2026-01-04", cadence="weekly")
+        self.request(self.root + "/reminders", rule, 201)
+        self.request(self.root + "/reminders", rule, 201)
+        self.assertEqual(len(self.request(self.root + "/reminders")["reminders"]), 1)
+
     def test_person_rename_updates_historical_labels_without_changing_totals(self):
         person = self.member("Jo")
         self.record("income", person, category="paycheck", amount="810.72", note="Payroll")

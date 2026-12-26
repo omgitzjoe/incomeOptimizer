@@ -5,7 +5,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
   acceptPreviewNotice, getPreviewNotice, entryLabel, PossibleDuplicateExpense, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, changePerson, renamePerson, remove, update,
 } from './api';
-import type { Dashboard, Kind, Period, Person, Totals, VehicleTotal } from './api';
+import type { Dashboard, Kind, Period, Person, Reminder, Totals, VehicleTotal } from './api';
 import { auth, createRecoveryAuth, emailCodeLength, existingAccountsOnly, socialProviders, takeSocialCallback } from './auth';
 import type { SocialProvider } from './auth';
 import { ExpenseTagField, IncomeSourceField } from './IncomeSourceField';
@@ -14,10 +14,12 @@ import { MonthSummary } from './MonthSummary';
 import { PrintableMonth } from './PrintableMonth';
 import { WeeklySheet } from './WeeklySheet';
 import { spreadsheetYear } from './reportDates';
+import { groupRecentRecords, recentRecordGroup } from './recentRecordGroups';
 import { FirstRunTutorial } from './FirstRunTutorial';
 import type { PracticeIncome } from './FirstRunTutorial';
 import { MedicaidCard, PreviewNoticeText } from './Benefits';
 import { ProfilePreferences } from './ProfilePreferences';
+import { ExpectedEntries } from './ExpectedEntries';
 import { ExpenseDuplicatePrompt, AppearanceSwitch, Button, Field, Heading, Panel, ThemeProvider, palettes, useTheme } from './ui';
 import type { Palette } from './ui';
 
@@ -40,7 +42,7 @@ function tutorialSeen(key: string) {
 function rememberTutorial(key: string) {
   try { globalThis.localStorage?.setItem(key, '1'); } catch { /* Session-only fallback. */ }
 }
-type LedgerRow = { id: string; main: string; sub: string; remove: Record<string, string> };
+type LedgerRow = { id: string; main: string; sub: string; groupCategory: string; groupName: string; groupId?: string; remove: Record<string, string> };
 
 function currentDate() {
   const now = new Date();
@@ -492,6 +494,25 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
     }
     selectTab(household && person ? 'Log a record' : 'Profile');
   };
+  const openReminderRecord = (reminder: Reminder) => {
+    if (!household || !people.some((row) => row.person_id === reminder.person_id)) return;
+    if (amount || note || expenseTag || work || total) {
+      selectTab('Log a record');
+      tell('Finish your current draft first, then reopen the expected entry.');
+      return;
+    }
+    clear();
+    setKind(reminder.kind);
+    setPersonId(reminder.person_id);
+    setDate(currentDate());
+    if (reminder.kind !== 'mileage') {
+      const valid = categories[reminder.kind];
+      setCategory(reminder.record_category && valid.includes(reminder.record_category) ? reminder.record_category : valid[0]);
+      if (reminder.kind === 'expense' && reminder.record_category) setExpenseTag(reminder.matching_note);
+      else setNote(reminder.matching_note);
+    }
+    selectTab('Log a record');
+  };
   const canShowSavedMonth = (saved: SavedRecord) => !!data?.as_of && saved.date <= data.as_of &&
     !!data.history_months?.includes(saved.date.slice(0, 7));
   const viewSaved = (saved: SavedRecord) => {
@@ -603,15 +624,18 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
   const ledger: LedgerRow[] = filterKind === 'mileage'
     ? (data?.mileage || []).map((row) => ({
       id: JSON.stringify([row.person_id, row.week_ending]),
+      groupCategory: 'mileage', groupName: row.person, groupId: String(row.person_id),
       main: milesText(row.work_miles, row.total_miles, row.business_use_pct) + ' · Work / total miles',
       sub: row.person + ' · Week ending ' + row.week_ending,
       remove: { person: String(row.person_id), date: row.week_ending },
     }))
     : ((filterKind === 'income' ? data?.income : data?.expenses) || []).map((row) => ({
-      id: String(row.id), main: entryLabel(row) + ' · ' + dollars(row.amount),
+      id: String(row.id), ...recentRecordGroup(filterKind, row), main: entryLabel(row) + ' · ' + dollars(row.amount),
       sub: row.person + ' · ' + (labels[row.kind] || row.kind) + ' · ' + row.entry_date,
       remove: { entry: String(row.id) },
     }));
+
+  const ledgerGroups = groupRecentRecords(ledger);
 
   if (Platform.OS === 'web' && printMonth && household) {
     return <PrintableMonth key={household.id + ':' + printMonth} household={household.id} month={printMonth}
@@ -652,6 +676,8 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
             }
             startRealRecord();
           }} />}
+        {household && tab === 'Overview' && <ExpectedEntries key={household.id} household={household.id}
+          people={people} asOf={currentDate()} revision={data} mode="overview" onLog={openReminderRecord} />}
         {busy && <ActivityIndicator accessibilityLabel="Working" color={color.accent} />}
         {message && <View style={[screen.message, message.error && screen.error]}>
           <Text accessibilityRole="alert" style={message.error ? screen.errorText : styles.text}>{message.text}</Text>
@@ -672,6 +698,8 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
 
         {data && tab === 'Profile' && <>
           <ProfilePreferences />
+          {household && <ExpectedEntries key={household.id} household={household.id} people={people}
+            asOf={currentDate()} revision={data} mode="profile" />}
           <Panel>
             <Heading>Quick tutorial</Heading>
             <Text style={styles.mute}>Try logging a sample payment without changing your records.</Text>
@@ -896,17 +924,23 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
 
         {household && tab === 'Recent records' && <Panel>
           <Heading>Recent records</Heading>
-          <Text style={styles.mute}>Latest 25 of each type, regardless of report dates.</Text>
+          <Text style={styles.mute}>Latest 25 records per tab, grouped by income source, expense tag, or person for mileage. Regardless of report dates.</Text>
           <View style={styles.row}>{kinds.map((option) => <Button key={option} text={title[option]} variant="line"
             selected={filterKind === option} disabled={busy} onPress={() => { setFilterKind(option); setConfirm(undefined); }} />)}</View>
           {!ledger.length && <Text style={styles.mute}>Nothing recorded yet.</Text>}
-          {ledger.map((row) => <View key={row.id} style={screen.record}>
-            <View style={screen.recordText}><Text style={styles.label}>{row.main}</Text><Text style={styles.mute}>{row.sub}</Text></View>
-            {confirm === row.id ? <View style={styles.row}>
-              <Button text="Cancel" variant="line" disabled={busy} onPress={() => setConfirm(undefined)} />
-              <Button text="Confirm removal" variant="danger" disabled={busy}
-                onPress={() => void deleteRecord(row.remove)} />
-            </View> : <Button text="Remove" variant="line" disabled={busy} onPress={() => setConfirm(row.id)} />}
+          {ledgerGroups.map((group) => <View key={group.key} style={screen.recordGroup}>
+            <View style={screen.groupHeader}>
+              <Text accessibilityRole="header" style={screen.groupName}>{group.name}</Text>
+              <Text style={styles.mute}>{group.category !== 'mileage' ? (labels[group.category] || group.category) + ' · ' : ''}{group.rows.length} {group.rows.length === 1 ? 'record' : 'records'}</Text>
+            </View>
+            {group.rows.map((row) => <View key={row.id} style={screen.record}>
+              <View style={screen.recordText}><Text style={styles.label}>{row.main}</Text><Text style={styles.mute}>{row.sub}</Text></View>
+              {confirm === row.id ? <View style={styles.row}>
+                <Button text="Cancel" variant="line" disabled={busy} onPress={() => setConfirm(undefined)} />
+                <Button text="Confirm removal" variant="danger" disabled={busy}
+                  onPress={() => void deleteRecord(row.remove)} />
+              </View> : <Button text="Remove" variant="line" disabled={busy} onPress={() => setConfirm(row.id)} />}
+            </View>)}
           </View>)}
         </Panel>}
         <Text style={screen.footer}>{signOut ? 'For recordkeeping, not tax or benefits advice.' : 'Fictional data only · For recordkeeping, not tax or benefits advice.'}</Text>
@@ -953,6 +987,9 @@ const makeScreen = (color: Palette) => StyleSheet.create({
   message: { backgroundColor: color.tint, borderRadius: 10, padding: 12 },
   error: { backgroundColor: color.errorBg },
   errorText: { color: color.error, fontSize: 15 },
+  recordGroup: { borderWidth: 1, borderColor: color.border, borderRadius: 12, padding: 10, gap: 8 },
+  groupHeader: { backgroundColor: color.tint, borderRadius: 8, padding: 10, gap: 3 },
+  groupName: { color: color.dark, fontSize: 16, fontWeight: '800' },
   record: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8,
     borderTopWidth: 1, borderTopColor: color.border, paddingTop: 8 },
   recordText: { flexBasis: 200, flexGrow: 1, gap: 2 },

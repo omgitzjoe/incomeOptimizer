@@ -7,13 +7,15 @@ from psycopg import sql
 from ledger_report import shift_month
 from web_app import ENTRY_TABLES, InputError, day, key, label, person_in_household
 
-CADENCES = {"weekly": 7, "biweekly": 14, "monthly": None}
+WEEK_STEPS = {"weekly": 7, "biweekly": 14}
+MONTH_STEPS = {"monthly": 1, "quarterly": 3, "semiannual": 6, "yearly": 12}
+CADENCES = WEEK_STEPS.keys() | MONTH_STEPS.keys()
 
 
 def occurrence(anchor, cadence, index):
-    if cadence != "monthly":
-        return anchor + timedelta(days=CADENCES[cadence] * index)
-    month = shift_month(anchor, index)
+    if cadence in WEEK_STEPS:
+        return anchor + timedelta(days=WEEK_STEPS[cadence] * index)
+    month = shift_month(anchor, MONTH_STEPS[cadence] * index)
     return month.replace(day=min(anchor.day, monthrange(month.year, month.month)[1]))
 
 
@@ -21,8 +23,11 @@ def deadline_window(anchor, cadence, as_of):
     """Return most recent deadline at or before today, its start, and next deadline."""
     if as_of < anchor:
         return None, None, anchor
-    count = ((as_of.year - anchor.year) * 12 + as_of.month - anchor.month
-             if cadence == "monthly" else (as_of - anchor).days // CADENCES[cadence])
+    if cadence in MONTH_STEPS:
+        months = (as_of.year - anchor.year) * 12 + as_of.month - anchor.month
+        count = months // MONTH_STEPS[cadence]
+    else:
+        count = (as_of - anchor).days // WEEK_STEPS[cadence]
     due = occurrence(anchor, cadence, count)
     if due > as_of:
         count -= 1
@@ -32,6 +37,14 @@ def deadline_window(anchor, cadence, as_of):
 
 def configured(conn):
     return conn.execute("SELECT to_regclass('income_optimizer.entry_reminders') IS NOT NULL AS present").fetchone()["present"]
+
+
+def structured_configured(conn):
+    return conn.execute("""
+        SELECT EXISTS (SELECT FROM information_schema.columns
+          WHERE table_schema='income_optimizer' AND table_name='entry_reminders'
+            AND column_name='record_category') AS present
+    """).fetchone()["present"]
 
 
 def require_household(conn, household):
@@ -46,6 +59,16 @@ def matching_record(conn, row, start, end):
             WHERE person_id=%s AND week_ending BETWEEN %s AND %s) AS found
         """, (row["person_id"], start, end)).fetchone()["found"]
     table, dated, note, _ = ENTRY_TABLES[row["kind"]]
+    category = row.get("record_category")
+    if category is not None:
+        # Tags win. Untagged older expenses can still match their exact description.
+        matching = sql.SQL("coalesce(nullif(btrim(tag),''),description)") if row["kind"] == "expense" else sql.Identifier(note)
+        return conn.execute(sql.SQL("""
+            SELECT EXISTS (SELECT FROM income_optimizer.{table} WHERE person_id=%s
+                AND {dated} BETWEEN %s AND %s AND kind=%s AND amount>0
+                AND lower(btrim({matching}))=lower(%s)) AS found
+        """).format(table=sql.Identifier(table), dated=sql.Identifier(dated), matching=matching),
+            (row["person_id"], start, end, category, row["matching_note"])).fetchone()["found"]
     return conn.execute(sql.SQL("""
         SELECT EXISTS (SELECT FROM income_optimizer.{table} WHERE person_id=%s
             AND {dated} BETWEEN %s AND %s AND (%s='' OR lower(btrim({note}))=lower(%s))) AS found
@@ -79,7 +102,7 @@ def list_reminders(conn, household, as_of):
             SELECT checked_for, missing_count FROM income_optimizer.reminder_sunday_checks
             WHERE household_id=%s AND checked_for BETWEEN %s AND %s AND missing_count>0
         """, (household, as_of - timedelta(days=6), as_of)).fetchone()
-    return dict(enabled=True, reminders=result, sunday_check=sunday_check)
+    return dict(enabled=True, structured=structured_configured(conn), reminders=result, sunday_check=sunday_check)
 
 
 def create_reminder(conn, household, form):
@@ -96,17 +119,42 @@ def create_reminder(conn, household, form):
     matching = form.get("matching_note", "").strip() if kind != "mileage" else ""
     if len(matching) > 120 or "\0" in matching:
         raise InputError("Enter a valid source or description.")
+    category = form.get("record_category", "")
+    if cadence in ("quarterly", "semiannual", "yearly") and not structured_configured(conn):
+        raise InputError("Extended recurring schedules are not enabled yet.")
+    if category:
+        if kind == "mileage" or category not in ENTRY_TABLES[kind][3] or not matching:
+            raise InputError("Choose a category and enter the expected source or tag.")
+        if not structured_configured(conn):
+            raise InputError("Expected source and tag matching is not available yet.")
     conn.execute("SELECT pg_advisory_xact_lock(%s::bigint)", (household,))
+    if category and conn.execute("""
+        SELECT 1 FROM income_optimizer.entry_reminders
+        WHERE person_id=%s AND kind=%s AND record_category=%s AND lower(matching_note)=lower(%s)
+          AND cadence=%s AND first_due=%s
+    """, (person, kind, category, matching, cadence, due)).fetchone():
+        return
+    if kind == "mileage" and conn.execute("""
+        SELECT 1 FROM income_optimizer.entry_reminders
+        WHERE person_id=%s AND kind='mileage' AND cadence=%s AND first_due=%s
+    """, (person, cadence, due)).fetchone():
+        return
     count = conn.execute("""
         SELECT count(*) AS count FROM income_optimizer.entry_reminders r
         JOIN income_optimizer.people p ON p.id=r.person_id WHERE p.household_id=%s
     """, (household,)).fetchone()["count"]
     if count >= 20:
         raise InputError("Remove an existing reminder before adding another.")
-    conn.execute("""
-        INSERT INTO income_optimizer.entry_reminders(person_id,label,kind,matching_note,cadence,first_due)
-        VALUES (%s,%s,%s,%s,%s,%s)
-    """, (person, title, kind, matching, cadence, due))
+    if category:
+        conn.execute("""
+            INSERT INTO income_optimizer.entry_reminders(person_id,label,kind,matching_note,cadence,first_due,record_category)
+            VALUES (%s,%s,%s,%s,%s,%s,%s)
+        """, (person, title, kind, matching, cadence, due, category))
+    else:
+        conn.execute("""
+            INSERT INTO income_optimizer.entry_reminders(person_id,label,kind,matching_note,cadence,first_due)
+            VALUES (%s,%s,%s,%s,%s,%s)
+        """, (person, title, kind, matching, cadence, due))
 
 
 def change_reminder(conn, household, reminder, action, form, as_of):
