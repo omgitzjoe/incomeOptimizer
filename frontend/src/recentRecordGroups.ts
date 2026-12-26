@@ -3,8 +3,9 @@
 type GroupedRow = { groupCategory: string; groupName: string; groupId?: string };
 const normalized = (label: string) => label.trim().replace(/\s+/g, ' ').toLowerCase();
 
-export function recentRecordGroup(kind: 'income' | 'expense', entry: { kind: string; note: string; tag?: string | null }) {
-  const groupName = (kind === 'expense' ? entry.tag?.trim() || entry.note.trim() : entry.note.trim())
+export function recentRecordGroup(kind: 'income' | 'expense', entry: { kind: string; note?: string | null; tag?: string | null }) {
+  const note = entry.note?.trim() || '';
+  const groupName = (kind === 'expense' ? entry.tag?.trim() || note : note)
     || (kind === 'expense' ? 'Untagged expense' : 'Unspecified source');
   return { groupCategory: entry.kind, groupName };
 }

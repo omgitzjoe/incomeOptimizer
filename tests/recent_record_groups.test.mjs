@@ -24,6 +24,8 @@ test('expenses group by supplied tag, falling back to description for older unta
   ].map(row => ({ ...row, ...recentRecordGroup('expense', row) }));
   assert.deepEqual(groupRecentRecords(rows).map(group => group.rows.map(row => row.id)), [[4, 2, 1], [3]]);
   assert.deepEqual(groupRecentRecords([]), []);
+  assert.equal(recentRecordGroup('expense', { kind:'vehicle', note:null }).groupName, 'Untagged expense');
+  assert.equal(recentRecordGroup('income', { kind:'other' }).groupName, 'Unspecified source');
 });
 
 test('mileage records group by person and preserve each week', () => {
