@@ -174,3 +174,21 @@ export type MonthStatement = Totals & {
 export function getMonthStatement(household: number, month: string, end: string) {
   return request<MonthStatement>(`/households/${household}/history/${month}/summary?` + new URLSearchParams({ end }));
 }
+
+export type Reminder = {
+  id: number; person_id: number; person: string; label: string; kind: Kind;
+  matching_note: string; record_category?: string | null;
+  cadence: 'weekly' | 'biweekly' | 'monthly' | 'quarterly' | 'semiannual' | 'yearly'; first_due: string;
+  status: 'upcoming' | 'due_today' | 'overdue'; due: string; open_due: string | null;
+};
+export type ReminderList = { enabled: boolean; structured?: boolean; reminders: Reminder[] };
+const reminderPath = (household: number) => `/households/${household}/reminders`;
+const reminderDate = (asOf: string) => '?' + new URLSearchParams({ as_of: asOf });
+export const getReminders = (household: number, asOf: string) =>
+  request<ReminderList>(reminderPath(household) + reminderDate(asOf));
+export const addReminder = (household: number, asOf: string, fields: Record<string, string>) =>
+  request<{ saved: boolean }>(reminderPath(household) + reminderDate(asOf), fields);
+export const skipReminder = (household: number, asOf: string, reminder: Reminder) =>
+  request<{ saved: boolean }>(`${reminderPath(household)}/${reminder.id}/skip` + reminderDate(asOf), { due: reminder.open_due ?? '' });
+export const removeReminder = (household: number, asOf: string, id: number) =>
+  request<{ saved: boolean }>(`${reminderPath(household)}/${id}/remove` + reminderDate(asOf), { confirm: 'yes' });

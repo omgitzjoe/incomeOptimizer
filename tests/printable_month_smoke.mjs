@@ -43,6 +43,7 @@ try {
         expenses: [], mileage: [], monthly: [{ ...totals, month: '2026-02' }, { ...totals, month: '2026-01' }],
         history_months: ['2026-01', '2026-02'], partial_month: '2026-02', as_of: '2026-02-18',
       } });
+      if (path === '/households/1/reminders') return route.fulfill({ json: { enabled: true, structured: true, reminders: [] } });
       if (path === '/benefits/household') return route.fulfill({ json: { enabled: false, state: null, household_size: null, verified_states: [] } });
       if (path === '/households/1/history/2026-02/summary') {
         statements.push(url.searchParams.get('end'));

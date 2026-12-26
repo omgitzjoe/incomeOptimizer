@@ -134,9 +134,10 @@ class HouseholdIsolation(unittest.TestCase):
             self.assertEqual(call(f"/households/{aid}/records/income/update", "alice", edit).status_code, 200)
             self.assertEqual(dashboard("alice").json["gross"], "55.00")
             reminder = dict(person=str(pid), label="Private fixture", kind="income", cadence="weekly",
-                            first_due="2026-05-10", matching_note="Isolated payment")
+                            first_due="2026-05-10", matching_note="Isolated payment", record_category="gig")
             self.assertEqual(call(f"/households/{aid}/reminders", "alice", reminder).status_code, 201)
             item = call(f"/households/{aid}/reminders", "alice").json["reminders"][0]
+            self.assertEqual(item["record_category"], "gig")
             self.assertEqual(call(f"/households/{aid}/reminders", "bob").status_code, 400)
             self.assertEqual(call(f"/households/{bid}/reminders", "bob", reminder).status_code, 400)
             self.assertEqual(call(f"/households/{aid}/reminders/{item['id']}/remove", "bob",
