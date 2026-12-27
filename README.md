@@ -111,7 +111,7 @@ npm run build:web
 npm run build:android
 ```
 
-GitHub Actions runs these checks on pull requests and pushes to `main`. The database tests use fictional records and stub the external Auth endpoint. Before going live, verify code delivery for new and returning users and confirm the hosted database connection works with TLS verification.
+GitHub Actions runs these checks on pull requests and pushes to `main`, including browser tests for keyboard submission, live totals, and tab visibility. The database and browser tests use fictional records and stub the external Auth endpoint. Contributors can fork the repository, open issues, or submit a pull request; only authorized maintainers can merge. Never include personal financial records or credentials in contributions. Before going live, verify code delivery for new and returning users and confirm the hosted database connection works with TLS verification.
 
 ## Open the browser app
 

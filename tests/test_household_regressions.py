@@ -48,6 +48,39 @@ class HouseholdRegressions(unittest.TestCase):
             self.assertEqual(report[collection], [])
         self.assertEqual(Decimal(report["net"]), 0)
 
+    def test_repeated_dashboard_reads_reconcile_each_committed_write(self):
+        person = self.member("Refresh fixture")
+        day = "2024-02-10"
+        recent = self.root + "/recent-source-weeks?as_of=2024-02-18&kind="
+
+        def assert_totals(gross, expense, net):
+            # Identical GET URL must show the latest committed data, not a cached response.
+            response = self.client.get(f"/api/v1/dashboard?household={self.household}&start=2024-02-01&end=2024-02-29")
+            self.assertEqual(response.headers.get("Cache-Control"), "no-store")
+            totals = response.json
+            self.assertEqual(tuple(Decimal(totals[k]) for k in ("gross", "business_expenses", "net")), tuple(map(Decimal, (gross, expense, net))))
+            month = next(row for row in totals["monthly"] if row["month"] == "2024-02")
+            self.assertEqual(tuple(Decimal(month[k]) for k in ("gross", "business_expenses", "net")), tuple(map(Decimal, (gross, expense, net))))
+            sheet = self.request(self.root + "/weekly-sheet?year=2024")["weeks"]
+            self.assertEqual(sum(Decimal(row["gross"] or 0) for row in sheet), Decimal(gross))
+            self.assertEqual(sum(Decimal(row["expenses"] or 0) for row in sheet), Decimal(expense))
+
+        self.record("income", person, day, category="gig", amount="100.25", note="Payout")
+        assert_totals("100.25", "0.00", "100.25")
+        self.record("expense", person, day, amount="10.50", tag="Supplies")
+        assert_totals("100.25", "10.50", "89.75")
+        self.assertEqual(self.request(recent + "expense")["groups"][0]["total"], "10.50")
+        self.record("income", person, day, category="gig", amount="25.25", note="Payout")
+        assert_totals("125.50", "10.50", "115.00")
+        self.assertEqual(self.request(recent + "income")["groups"][0]["total"], "125.50")
+        entry = next(row for row in self.history()["records"] if row["amount"] == "25.25")
+        self.record("income", person, day, action="/update", status=200, entry=str(entry["id"]),
+                    category="gig", amount="50.25", note="Payout")
+        assert_totals("150.50", "10.50", "140.00")
+        self.record("income", person, day, action="/remove", status=200, entry=str(entry["id"]), confirm="yes")
+        assert_totals("100.25", "10.50", "89.75")
+        self.assertEqual(self.request(recent + "income")["groups"][0]["total"], "100.25")
+
     def test_leap_day_is_inclusive_and_neighboring_months_are_excluded(self):
         person = self.member("Leap year payroll")
         for on, amount in (("2024-01-31", "700"), ("2024-02-01", "1.25"),

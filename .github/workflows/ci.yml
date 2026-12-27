@@ -58,3 +58,27 @@ jobs:
       - run: npm run typecheck
       - run: npm run build:web
       - run: npm run build:android
+      - run: npx playwright install --with-deps chromium
+      - name: Build synthetic authentication fixture
+        env:
+          EXPO_PUBLIC_SUPABASE_URL: https://keyboard-fixture.supabase.co
+          EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_keyboard_fixture
+          EXPO_PUBLIC_SUPABASE_EMAIL_CODE_LENGTH: '6'
+          EXPO_PUBLIC_EXISTING_ACCOUNTS_ONLY: '0'
+        run: npm run build:web -- --output-dir dist-auth-test
+      - name: Browser form and refresh regressions
+        run: |
+          python3 -m http.server 5052 --bind 127.0.0.1 -d dist &
+          demo_pid=$!
+          python3 -m http.server 5054 --bind 127.0.0.1 -d dist-auth-test &
+          auth_pid=$!
+          trap 'kill "$demo_pid" "$auth_pid" 2>/dev/null || true' EXIT
+          for i in {1..20}; do
+            if curl -fsS http://127.0.0.1:5052/ >/dev/null && curl -fsS http://127.0.0.1:5054/ >/dev/null; then break; fi
+            sleep 1
+          done
+          export PLAYWRIGHT_MODULE="$PWD/node_modules/playwright"
+          node ../tests/form_submission_smoke.mjs
+          node ../tests/first_run_smoke.mjs
+          node ../tests/expected_entries_smoke.mjs
+          node ../tests/recent_groups_smoke.mjs

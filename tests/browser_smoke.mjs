@@ -47,7 +47,7 @@ try {
   assert.equal(profile.household_size, 4);
   await button('Rename Demo Designer').click();
   await page.getByRole('textbox',{name:'Member display name'}).fill('Renamed Designer');
-  await button('Save name').click();
+  await page.getByRole('textbox',{name:'Member display name'}).press('Enter');
   await see('Name saved.');
   await button('Remove Renamed Designer').click();
   await button('Confirm removal').click();
@@ -66,7 +66,7 @@ try {
   await button('Change mileage rate').click();
   await page.getByRole('textbox',{name:'Mileage rate for comparison'}).fill('.725');
   const report = page.waitForResponse(r => r.url().includes('/dashboard?') && r.url().includes('rate=.725') && r.ok());
-  await button('Update comparison').click();
+  await page.getByRole('textbox',{name:'Mileage rate for comparison'}).press('Enter');
   const comparisonReport = await (await report).json();
   const methods = comparisonReport.vehicle_comparison;
   const actual = methods.actual.vehicle_expenses;
@@ -118,7 +118,7 @@ try {
   await old.getByRole('button',{name:'Edit',exact:true}).click();
   await page.getByRole('textbox',{name:'Edit amount ($)',exact:true}).fill('.75');
   await page.getByRole('textbox',{name:'Edit source',exact:true}).fill('Corrected fixture');
-  await button('Save changes').click();
+  await page.getByRole('textbox',{name:'Edit source',exact:true}).press('Enter');
   await see('Record updated.');
   const updated = page.getByText('Corrected fixture · $0.75',{exact:true}).locator('..');
   await updated.getByRole('button',{name:'Remove',exact:true}).click();
