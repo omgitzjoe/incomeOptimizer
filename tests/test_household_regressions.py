@@ -408,6 +408,93 @@ class HouseholdRegressions(unittest.TestCase):
             self.assertEqual(check(conn, date(2024, 2, 4)), (0, 0))
             conn.rollback()
 
+    def test_sunday_lookback_reuses_prior_payments_without_fixed_due_dates(self):
+        from datetime import date
+        from psycopg.rows import dict_row
+        from entry_reminders import create_reminder, list_reminders
+
+        person = self.member("Rolling payroll")
+        form = dict(person=person, label="Biweekly payroll", kind="income", record_category="paycheck",
+                    matching_note="Payroll", cadence="biweekly")
+        with psycopg.connect(row_factory=dict_row) as conn:
+            create_reminder(conn, self.household, form, date(2026, 12, 26))  # Saturday
+            create_reminder(conn, self.household, form, date(2027, 1, 2))  # Retry, not a second rule
+            data = list_reminders(conn, self.household, date(2026, 12, 26))
+            self.assertTrue(data["rolling"])
+            self.assertEqual(len(data["reminders"]), 1)
+            self.assertEqual(data["reminders"][0]["first_due"], date(2026, 12, 27))
+            self.assertEqual(data["reminders"][0]["status"], "upcoming")
+        self.record("income", person, "2026-12-12", category="paycheck", note="Payroll")  # Too old
+        with psycopg.connect(row_factory=dict_row) as conn:
+            self.assertEqual(list_reminders(conn, self.household, date(2026, 12, 27))["reminders"][0]["status"], "due_today")
+
+        def check(on, expected_missing):
+            with psycopg.connect(row_factory=dict_row) as conn:
+                result = list_reminders(conn, self.household, on)["reminders"][0]
+                self.assertEqual(result["status"] != "upcoming", expected_missing)
+                conn.execute("SELECT income_optimizer.run_sunday_reminder_check(%s)", (on,))
+                count = conn.execute("""
+                    SELECT missing_count FROM income_optimizer.reminder_sunday_checks WHERE household_id=%s
+                """, (self.household,)).fetchone()["missing_count"]
+                self.assertEqual(count, int(expected_missing))
+
+        # Earlier wrong-window payment cannot satisfy the lookback.
+        # The actual Saturday payment is still counted retroactively; when
+        # it leaves the next 14-day interval, a missing paycheck is flagged.
+        self.record("income", person, "2026-12-26", category="paycheck", note="Payroll")
+        check(date(2026, 12, 27), False)
+        check(date(2027, 1, 3), False)
+        check(date(2027, 1, 10), True)
+        # Monday payment resolves the warning without changing its real date.
+        self.record("income", person, "2027-01-11", category="paycheck", note="Payroll")
+        with psycopg.connect(row_factory=dict_row) as conn:
+            self.assertEqual(list_reminders(conn, self.household, date(2027, 1, 11))["reminders"][0]["status"], "upcoming")
+        check(date(2027, 1, 17), False)
+
+    def test_sunday_quarterly_lookback_and_dismissal(self):
+        from datetime import date
+        from psycopg.rows import dict_row
+        from entry_reminders import create_reminder, list_reminders, change_reminder, sunday_lookback
+
+        person = self.member("Quarterly insurance")
+        form = dict(person=person, label="Insurance", kind="expense", record_category="vehicle",
+                    matching_note="Insurance", cadence="quarterly")
+        with psycopg.connect(row_factory=dict_row) as conn:
+            create_reminder(conn, self.household, form, date(2026, 5, 30))
+        self.record("expense", person, "2026-02-27", category="vehicle", tag="Insurance")
+        self.record("expense", person, "2026-02-28", category="vehicle", tag="Insurance")
+        with psycopg.connect(row_factory=dict_row) as conn:
+            row = list_reminders(conn, self.household, date(2026, 5, 31))["reminders"][0]
+            self.assertEqual(row["status"], "upcoming")  # Feb 28 is inclusive after month clamping.
+            self.assertEqual(sunday_lookback(row, date(2026, 5, 31))[1], date(2026, 2, 28))
+            conn.execute("SELECT income_optimizer.run_sunday_reminder_check(%s)", (date(2026, 5, 31),))
+            self.assertEqual(conn.execute("SELECT missing_count FROM income_optimizer.reminder_sunday_checks WHERE household_id=%s", (self.household,)).fetchone()["missing_count"], 0)
+            row = list_reminders(conn, self.household, date(2026, 6, 7))["reminders"][0]
+            self.assertEqual(row["status"], "due_today")
+            change_reminder(conn, self.household, str(row["id"]), "skip", {"due":"2026-06-07"}, date(2026, 6, 7))
+            # Not needed this time pauses one quarter, not the rule itself.
+            row = list_reminders(conn, self.household, date(2026, 8, 30))["reminders"][0]
+            self.assertEqual(row["status"], "upcoming")
+            self.assertEqual(row["due"], date(2026, 9, 13))
+            conn.execute("SELECT income_optimizer.run_sunday_reminder_check(%s)", (date(2026, 8, 30),))
+            self.assertEqual(conn.execute("SELECT missing_count FROM income_optimizer.reminder_sunday_checks WHERE household_id=%s", (self.household,)).fetchone()["missing_count"], 0)
+            self.assertEqual(list_reminders(conn, self.household, date(2026, 9, 13))["reminders"][0]["status"], "due_today")
+            conn.execute("SELECT income_optimizer.run_sunday_reminder_check(%s)", (date(2026, 9, 13),))
+            self.assertEqual(conn.execute("SELECT missing_count FROM income_optimizer.reminder_sunday_checks WHERE household_id=%s", (self.household,)).fetchone()["missing_count"], 1)
+
+    def test_sunday_rule_can_be_created_through_api_without_date(self):
+        from datetime import datetime, timezone
+        from entry_reminders import sunday_on_or_after
+        person = self.member("API rolling")
+        today = datetime.now(timezone.utc).date()
+        form = dict(person=person, label="Mileage", kind="mileage", cadence="weekly")
+        path = self.root + "/reminders?as_of=" + today.isoformat()
+        self.request(path, form, 201)
+        self.request(path, form, 201)
+        row, = self.request(path)["reminders"]
+        self.assertTrue(row["rolling"])
+        self.assertEqual(row["first_due"], sunday_on_or_after(today).isoformat())
+
     def test_calendar_recurrences_keep_anchor_and_share_sunday_matching(self):
         from datetime import date
         from psycopg.rows import dict_row

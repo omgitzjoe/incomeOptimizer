@@ -37,7 +37,6 @@ export function ExpectedEntries({ household, people, asOf, revision, mode, onLog
   const [category, setCategory] = useState('vehicle');
   const [matching, setMatching] = useState('');
   const [cadence, setCadence] = useState<Reminder['cadence']>('monthly');
-  const [date, setDate] = useState(asOf);
   const locked = useRef(false);
   const person = people.find((member) => member.person_id === personId) ?? people[0];
   // Independently use the actual local date, not the user's selected report range.
@@ -79,7 +78,7 @@ export function ExpectedEntries({ household, people, asOf, revision, mode, onLog
       person: String(person.person_id), kind, record_category: kind === 'mileage' ? '' : category,
       matching_note: kind === 'mileage' ? '' : name,
       label: kind === 'mileage' ? 'Mileage' : Array.from(name).slice(0, 80).join(''),
-      cadence, first_due: date.trim(),
+      cadence,
     }), 'Expected entry saved.', () => { setOpen(false); setMatching(''); });
   };
 
@@ -95,11 +94,11 @@ export function ExpectedEntries({ household, people, asOf, revision, mode, onLog
     if (!missing.length) return null;
     return <Panel>
       <Heading>Records to review</Heading>
-      <Text style={styles.mute}>No matching record found for these periods. Log the actual record date if needed; a later date may not clear an earlier period. Dismiss this occurrence if it wasn't needed or is already accounted for.</Text>
+      <Text style={styles.mute}>Review items that may be missing. Log the actual record date, or dismiss an item if it was not needed this time.</Text>
       {missing.map((row) => <View key={row.id} style={{ gap: 8, borderTopWidth: 1, borderTopColor: color.border, paddingTop: 10 }}>
         <Text style={styles.label}>{row.label} · {row.person}</Text>
         <Text style={styles.mute}>{ruleTypeLabel(row)}</Text>
-        <Text style={styles.mute}>No matching record for the period ending {row.due}{row.status === 'due_today' ? ' (today)' : ''}</Text>
+        <Text style={styles.mute}>{row.rolling ? 'No matching record in the lookback for Sunday ' + row.due : 'No matching record for the period ending ' + row.due}{row.status === 'due_today' ? ' (today)' : ''}</Text>
         <View style={styles.row}>
           {onLog && <Button text="Log record" accessibilityLabel={'Log ' + row.label} variant="line" disabled={disabled} onPress={() => onLog(row)} />}
           <Button text="Not needed this time" accessibilityLabel={'Not needed this time: ' + row.label} variant="line" disabled={disabled}
@@ -112,19 +111,19 @@ export function ExpectedEntries({ household, people, asOf, revision, mode, onLog
   }
 
   const categories = kind === 'income' ? incomeCategories : expenseCategories;
-  const available = data?.enabled && data.structured;
+  const available = data?.enabled && data.structured && data.rolling;
   return <Panel>
     <Heading>Recurring entries</Heading>
-    <Text style={styles.mute}>Opt in for a recurring income, expense or mileage check. Nothing is recorded automatically. A missing item appears on Overview; the Sunday check also counts overdue items.</Text>
+    <Text style={styles.mute}>Choose the frequency. Starting Sunday, the app looks back that far each week for a matching record, including records already logged. Nothing is recorded automatically.</Text>
     {loading && <Text style={styles.mute}>Checking expected entries…</Text>}
     {data && !data.enabled && <Text style={styles.mute}>Expected entries are unavailable in this session.</Text>}
-    {data?.enabled && !available && <Text style={styles.mute}>Source and tag matching is not enabled yet.</Text>}
+    {data?.enabled && !available && <Text style={styles.mute}>Automatic Sunday checks are not enabled yet.</Text>}
     {!!error && <Text style={styles.mute} accessibilityRole="alert">{error}</Text>}
     {error && !data && <Button text="Retry entry check" variant="line" disabled={disabled} onPress={() => setRefresh((n) => n + 1)} />}
     {!loading && available && !data?.reminders.length && <Text style={styles.mute}>No expected entries set.</Text>}
     {data?.reminders.map((row) => <View key={row.id} style={{ gap: 8, borderTopWidth: 1, borderTopColor: color.border, paddingTop: 10 }}>
       <Text style={styles.label}>{row.label} · {row.person}</Text>
-      <Text style={styles.mute}>{ruleTypeLabel(row)} · {cadenceLabels[row.cadence]} · {row.status === 'upcoming' ? 'Next due' : 'No record by'} {row.due}</Text>
+      <Text style={styles.mute}>{ruleTypeLabel(row)} · {cadenceLabels[row.cadence]} · {row.status === 'upcoming' ? (row.rolling ? 'Next check' : 'Next due') : 'Review for'} {row.due}</Text>
       {confirmRemove === row.id ? <View style={styles.row}>
         <Button text="Remove expected entry" variant="danger" disabled={disabled}
           onPress={() => void run(() => removeReminder(household, asOf, row.id), 'Expected entry removed.', () => setConfirmRemove(undefined))} />
@@ -133,7 +132,7 @@ export function ExpectedEntries({ household, people, asOf, revision, mode, onLog
         onPress={() => setConfirmRemove(row.id)} />}
     </View>)}
     {!open && available && <Button text="Add expected entry" variant="line" disabled={disabled || !people.length}
-      onPress={() => { setDate(asOf); setOpen(true); setNotice(''); }} />}
+      onPress={() => { setOpen(true); setNotice(''); }} />}
     {open && available && <>
       {people.length > 1 && <>
         <Text style={styles.label}>Household member</Text>
@@ -158,9 +157,8 @@ export function ExpectedEntries({ household, people, asOf, revision, mode, onLog
       <Text style={styles.label}>How often?</Text>
       <View style={styles.row}>{(Object.entries(cadenceLabels) as [Reminder['cadence'], string][]).map(([value, label]) =>
         <Button key={value} text={label} variant="line" selected={cadence === value} disabled={disabled} onPress={() => setCadence(value)} />)}</View>
-      <View style={styles.row}><Field label="First expected date" value={date} change={setDate} placeholder="YYYY-MM-DD" maxLength={10} /></View>
       <View style={styles.row}>
-        <Button text="Save expected entry" disabled={disabled || !person || (kind !== 'mileage' && !matching.trim()) || !/^\d{4}-\d{2}-\d{2}$/.test(date.trim())}
+        <Button text="Save expected entry" disabled={disabled || !person || (kind !== 'mileage' && !matching.trim())}
           onPress={() => void save()} />
         <Button text="Cancel" variant="line" disabled={disabled} onPress={() => setOpen(false)} />
       </View>

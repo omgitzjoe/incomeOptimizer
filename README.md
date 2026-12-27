@@ -74,7 +74,7 @@ Open the local Expo Go development URL on the connected phone. In Bash, set the 
 
 Use a dedicated Supabase project with MFA on its owner account. The app has ordinary user sessions and no app-wide administrator role.
 
-1. On an empty project, apply `db/schema.sql` as the database owner. Create a dedicated `income_cloud` login with a unique generated password, no privileged role memberships and no ownership of application objects. Then apply `db/cloud_auth.sql`, `db/ledger_record_updates.sql`, `db/entry_reminders.sql`, `db/sunday_reminder_check.sql`, `db/household_person_archive.sql`, `db/profile_member_names.sql`, `db/income_sources.sql`, `db/expense_tags.sql`, `db/expected_entry_matching.sql`, `db/mileage_vehicle_labels.sql`, and `db/weekly_mileage_totals.sql` in that order as the database owner. Skip the demo seed. Keep `income_optimizer` out of Supabase's exposed Data API schemas.
+1. On an empty project, apply `db/schema.sql` as the database owner. Create a dedicated `income_cloud` login with a unique generated password, no privileged role memberships and no ownership of application objects. Then apply `db/cloud_auth.sql`, `db/ledger_record_updates.sql`, `db/entry_reminders.sql`, `db/sunday_reminder_check.sql`, `db/household_person_archive.sql`, `db/profile_member_names.sql`, `db/income_sources.sql`, `db/expense_tags.sql`, `db/expected_entry_matching.sql`, `db/sunday_rolling_lookback.sql`, `db/mileage_vehicle_labels.sql`, and `db/weekly_mileage_totals.sql` in that order as the database owner. Skip the demo seed. Keep `income_optimizer` out of Supabase's exposed Data API schemas.
 2. Enable email confirmation, configure production SMTP, and put `{{ .Token }}` in both the **Confirm sign up** and **Magic link or OTP** templates so first-time and returning users receive a code. Set the email OTP lifetime to 600 seconds and configure Auth rate limits. Match the project’s Email OTP length with `EXPO_PUBLIC_SUPABASE_EMAIL_CODE_LENGTH` at build time (default: 6; for the UrbanHustler project use 8). Disable anonymous Auth. The app verifies sessions against Supabase Auth and creates the user's private household on first sign-in. Household invites are reserved for a later release.
 3. Set the API environment below. Supply the database connection string from your host's secret store, and use the Supabase database CA and a hostname that matches the certificate. Enable SSL enforcement for PostgreSQL in Supabase. The API requires certificate-verified TLS and checks that it is using the restricted role with row-level security active.
 
@@ -149,7 +149,7 @@ Use PostgreSQL 17 and Python 3.10 or newer. On a local installation, run these a
 
 ```sh
 createdb income_optimizer_demo
-psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/schema.sql -f db/entry_reminders.sql -f db/sunday_reminder_check.sql -f db/household_person_archive.sql -f db/profile_member_names.sql -f db/income_sources.sql -f db/expense_tags.sql -f db/expected_entry_matching.sql -f db/mileage_vehicle_labels.sql -f db/weekly_mileage_totals.sql
+psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/schema.sql -f db/entry_reminders.sql -f db/sunday_reminder_check.sql -f db/household_person_archive.sql -f db/profile_member_names.sql -f db/income_sources.sql -f db/expense_tags.sql -f db/expected_entry_matching.sql -f db/sunday_rolling_lookback.sql -f db/mileage_vehicle_labels.sql -f db/weekly_mileage_totals.sql
 psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/demo.sql
 python -m pip install -r requirements.txt
 ```
@@ -196,19 +196,21 @@ The original proposal is historical. This is a fresh PostgreSQL schema, not an a
 
 Opt in under **Profile → Recurring entries** to check a recurring income source,
 expense tag, or mileage record for a specific household member. Select the
-first expected date and weekly, every-two-weeks, monthly, quarterly, semiannual,
-or yearly frequency. Month-based frequencies keep the original day of the month,
-using the final day of shorter months and returning to the original day when possible. Income
+weekly, every-two-weeks, monthly, quarterly, semiannual, or yearly frequency.
+No date is required. The first Sunday review looks back one full recurrence
+interval, including previously logged records. Month-based lookbacks use
+calendar months, clamping to the final day of shorter months. Income
 checks match the source and category; expense checks match the category and tag
 (or exact description on an untagged entry). The app never writes an expense or
 income record in response to a missing-entry warning.
 
-Overview shows a notice only when there is no matching record for the most recent
-due period. Choose **Log record** and enter the actual record date, or **Not
-needed this time** to dismiss that occurrence without changing the ledger.
-Dismissal does not stop future checks, does not certify historical periods, and
-records dated after a deadline may fall in the next period. Stop an expectation
-in Profile when it is no longer needed.
+Each Sunday reviews the preceding interval through Saturday. Overview also
+recognizes records logged since Sunday, so a late payment can clear the notice
+without backdating. Choose **Log record** using the actual date or **Not needed
+this time** to pause that expectation for one full interval without changing the
+ledger. This is a rolling check for a recent record, not a certification that
+every historical payment occurred. Stop an expectation in Profile when it is
+no longer needed.
 
 The hosted owner preview runs its background check at **9 a.m. Mountain on Sunday**
 against opted-in expected-entry rules, through Saturday. It stores only an
@@ -216,9 +218,10 @@ aggregate. Nothing is sent directly by PostgreSQL; native phone push is not
 enabled. Without expected-entry rules the check has nothing to compare.
 
 Apply `db/entry_reminders.sql`, `db/sunday_reminder_check.sql`,
-`db/household_person_archive.sql`, `db/expense_tags.sql`, and
-`db/expected_entry_matching.sql` in order. The last migration preserves existing
-rules and enables source/category and expense-tag matching. Install the hosted job
+`db/household_person_archive.sql`, `db/expense_tags.sql`,
+`db/expected_entry_matching.sql`, and `db/sunday_rolling_lookback.sql` in order.
+The migrations preserve existing recurrence definitions, enable source/category
+and tag matching, and convert existing rules to Sunday lookbacks. Install the hosted job
 separately with `db/schedule_sunday_reminder_check.sql`. Removed household members
 are excluded from the checks until restored.
 

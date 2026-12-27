@@ -9,7 +9,8 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, 
 try {
   const page = await browser.newPage({viewport:{width:360,height:840}});
   const warnings = [], records = [], mutations = [], errors = [], unexpected = [];
-  const today = new Date().toLocaleDateString('sv-SE');
+  const today = '2026-12-27';
+  await page.clock.install({ time: new Date('2026-12-27T12:00:00Z') });
   page.on('pageerror', error => errors.push(error.message));
   const money = {gross:'10.00',business_expenses:'0.00',net:'10.00'};
   await page.route('**/*', async route => {
@@ -21,7 +22,7 @@ try {
       const fields = request.postDataJSON();
       mutations.push([path,fields]);
       if (path === '/households/1/reminders') {
-        warnings.push({...fields,id:warnings.length+1,person_id:1,person:'Fixture',status:'due_today',due:fields.first_due,open_due:fields.first_due});
+        warnings.push({...fields,id:warnings.length+1,person_id:1,person:'Fixture',status:'due_today',rolling:true,due:today,open_due:today,first_due:today});
         return route.fulfill({status:201,json:{saved:true}});
       }
       if (/^\/households\/1\/reminders\/\d+\/skip$/.test(path)) {
@@ -48,7 +49,7 @@ try {
       }});
       if (path === '/benefits/household') return route.fulfill({json:{enabled:true,state:'ID',household_size:1,verified_states:['ID']}});
       if (path === '/households/1/benefits/summary') return route.fulfill({json:{configured:false,periods:[]}});
-      if (path === '/households/1/reminders') return route.fulfill({json:{enabled:true,structured:true,reminders:warnings}});
+      if (path === '/households/1/reminders') return route.fulfill({json:{enabled:true,structured:true,rolling:true,reminders:warnings}});
       if (path === '/households/1/expense-tags' || path === '/households/1/income-sources') return route.fulfill({json:{sources:[]}});
     }
     unexpected.push(path); return route.fulfill({status:404,json:{}});
@@ -64,16 +65,17 @@ try {
   await button('Add expected entry').click();
   await page.getByRole('textbox',{name:'Expected expense tag',exact:true}).fill('Car insurance');
   await button('Every 3 months').click();
+  assert.equal(await page.getByRole('textbox',{name:'First expected date',exact:true}).count(),0);
   await button('Save expected entry').click();
   await see('Expected entry saved.');
-  assert.deepEqual(mutations[0],['/households/1/reminders',{person:'1',kind:'expense',record_category:'vehicle',matching_note:'Car insurance',label:'Car insurance',cadence:'quarterly',first_due:today}]);
+  assert.deepEqual(mutations[0],['/households/1/reminders',{person:'1',kind:'expense',record_category:'vehicle',matching_note:'Car insurance',label:'Car insurance',cadence:'quarterly'}]);
   await button('Add expected entry').click();
   await button('Income').click();
   await page.getByRole('textbox',{name:'Expected income source',exact:true}).fill('Fixture payroll');
   await button('Every 2 weeks').click();
   await button('Save expected entry').click();
   await see('Fixture payroll · Fixture');
-  assert.deepEqual(mutations[1],['/households/1/reminders',{person:'1',kind:'income',record_category:'paycheck',matching_note:'Fixture payroll',label:'Fixture payroll',cadence:'biweekly',first_due:today}]);
+  assert.deepEqual(mutations[1],['/households/1/reminders',{person:'1',kind:'income',record_category:'paycheck',matching_note:'Fixture payroll',label:'Fixture payroll',cadence:'biweekly'}]);
   await button('Overview').click();
   await heading('Records to review').waitFor();
   await see('Car insurance · Fixture');
