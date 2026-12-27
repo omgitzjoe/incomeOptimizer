@@ -149,9 +149,10 @@ async function ledgerTest() {
     await button(tab).click();
     await medicaid.waitFor({state:'detached'});
     assert.equal(await medicaid.count(),0, tab+' must not display the overview Medicaid card');
+    await button('Overview').click();
+    await medicaid.waitFor();
+    assert.equal(await medicaid.count(),1,'Returning from '+tab+' must show exactly one Medicaid card');
   }
-  await button('Overview').click();
-  await medicaid.waitFor();
   await button('Log a record').click();
   await field('Date').fill(today);
   await field('Date').press('Enter');
@@ -212,6 +213,7 @@ async function ledgerTest() {
   income.push({...baseRecord,id:100,note:'Second device',amount:'4.00'});
   await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
   await checkTotals('$139.50','$10.00','$129.50');
+  assert.equal(await medicaid.count(),1,'Refreshing totals must not duplicate the card');
   // A committed write plus failed dashboard reload must never invite a duplicate.
   await button('Log a record').click();
   await button('Income').click();
