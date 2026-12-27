@@ -50,7 +50,7 @@ async function setup(width) {
       if (path === '/households/1/reminders') return route.fulfill({ json: { enabled: true, structured: true, rolling: true, reminders: [] } });
     if (path === '/benefits/household') return route.fulfill({ json: { enabled: true, state: 'ID', household_size: 1, verified_states: ['ID'] } });
     if (path === '/households/1/benefits/summary') return route.fulfill({ json: { configured: true, periods: benefits } });
-    if (path === '/households/1/income-sources') return route.fulfill({ json: { sources: [] } });
+    if (path === '/households/1/income-sources') return route.fulfill({ json: { sources: ['Fixture payout'] } });
     if (path === '/households/1/history/' + january) return route.fulfill({ json: { records: recent, next_offset: null } });
     unexpected.push(path); return route.fulfill({ status: 404, json: {} });
   });
@@ -105,8 +105,10 @@ try {
         ...item, monthly_income: '0.00', amount_below: '1836.00', status: 'under_limit', reason: '',
       }]);
       await button('Log my first record').click();
+      await button('Date: enter manually').click();
       await page.getByRole('textbox', { name: 'Date', exact: true }).fill('20260119');
-      await page.getByRole('textbox', { name: 'Source', exact: true }).fill('Fixture payout');
+      await button('Choose income source ▾').click();
+      await button('Fixture payout').click();
       await amount.fill('.50');
       await button('Save income').click();
       await visible('Record saved.');

@@ -32,8 +32,12 @@ class HouseholdRegressions(unittest.TestCase):
             "expense": {"category": "work", "amount": "25", "note": "Supplies"},
             "mileage": {"work_miles": "20", "total_miles": "80"},
         }
-        return self.request(self.root + f"/records/{kind}" + action,
-                            defaults[kind] | {"person": person, "date": on} | fields, status)
+        payload = defaults[kind] | {"person": person, "date": on} | fields
+        if kind == "income" and action != "/remove" and payload.get("category") in ("paycheck", "gig", "other") and payload.get("note", "").strip():
+            saved = self.client.post("/api/v1" + self.root + "/income-sources",
+                                     json={"category": payload["category"], "name": payload["note"]})
+            self.assertIn(saved.status_code, (200, 201), saved.json)
+        return self.request(self.root + f"/records/{kind}" + action, payload, status)
 
     def report(self, start="2024-02-01", end="2024-02-29", query=""):
         return self.request(f"/dashboard?household={self.household}&start={start}&end={end}{query}")

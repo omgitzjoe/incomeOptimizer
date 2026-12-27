@@ -81,6 +81,7 @@ async function ledgerTest() {
   const { button, field, see } = controls(page);
   let income = [baseRecord], expenses = [], mileage = [], nextId = 2, profile = {enabled:true,state:'ID',household_size:1,verified_states:['ID','OR']};
   const mutations = [], errors = [], unexpected = [];
+  const savedSources = {paycheck:['Starting income'],gig:[],other:[]};
   let failedRefresh = false;
   let failNextDashboard = false;
   page.on('pageerror', error=>errors.push(error.message));
@@ -95,6 +96,8 @@ async function ledgerTest() {
       const match = p.match(/^\/households\/1\/records\/(income|expense|mileage)(?:\/(update|remove))?$/);
       if (match) {
         const [,kind,action] = match;
+        if (kind==='income' && action!=='remove' && !savedSources[f.category]?.includes(f.note))
+          return route.fulfill({status:400,json:{error:'Choose a saved income source.'}});
         const records=kind==='income'?income:kind==='expense'?expenses:mileage;
         if (action==='remove') records.splice(records.findIndex(row=>row.id===Number(f.entry)),1);
         else if (action==='update') Object.assign(records.find(row=>row.id===Number(f.entry)),{amount:money(Number(f.amount)),note:f.note,kind:f.category});
@@ -107,6 +110,10 @@ async function ledgerTest() {
         if (failNextDashboard) { failedRefresh=true; failNextDashboard=false; }
         await new Promise(resolve=>setTimeout(resolve,150)); // Hold the submit lock during a rapid Enter repeat.
         return route.fulfill({status:201,json:{saved:true,updated:true,removed:true}});
+      }
+      if (p==='/households/1/income-sources') {
+        savedSources[f.category].push(f.name);
+        return route.fulfill({json:{name:f.name}});
       }
       if (p==='/benefits/household') {profile={...profile,state:f.state,household_size:Number(f.household_size)};return route.fulfill({json:profile});}
       if (p==='/benefits/medicaid') return route.fulfill({json:{monthly_income:money(Number(f.monthly_income)),monthly_limit:'1836.00',amount_over:'0.00',status:'under_limit',reason:'',month:f.month,source_url:null,effective_month:null}});
@@ -121,7 +128,8 @@ async function ledgerTest() {
         return route.fulfill({json:{configured:true,periods:[{month,as_of:today,ongoing:true,status:'under_limit',reason:'',monthly_income:money(value),monthly_limit:'1836.00',amount_below:money(1836-value),amount_over:'0.00',source_url:null,effective_month:null}]}});
       }
       if (p==='/households/1/reminders') return route.fulfill({json:{enabled:true,reminders:[]}});
-      if (/^\/households\/1\/(income-sources|expense-tags)$/.test(p)) return route.fulfill({json:{sources:[]}});
+      if (p==='/households/1/income-sources') return route.fulfill({json:{sources:savedSources[url.searchParams.get('category')]||[]}});
+      if (p==='/households/1/expense-tags') return route.fulfill({json:{sources:[]}});
       if (p==='/households/1/history/'+month) return route.fulfill({json:{records:url.searchParams.get('kind')==='expense'?expenses:income,next_offset:null}});
       if (p==='/households/1/recent-source-weeks') {
         const rows=url.searchParams.get('kind')==='income'?income:expenses;
@@ -154,13 +162,26 @@ async function ledgerTest() {
     assert.equal(await medicaid.count(),1,'Returning from '+tab+' must show exactly one Medicaid card');
   }
   await button('Log a record').click();
+  assert.equal(await field('Date').count(),0,'Calendar mode should be the default');
+  await button('Date: '+today).click();
+  await button('Date: select 2026-12-26').click();
+  await button('Date: 2026-12-26').waitFor();
+  await button('Date: enter manually').click();
   await field('Date').fill(today);
   await field('Date').press('Enter');
+  await button('Date: use calendar').click();
+  await button('Date: '+today).waitFor();
   assert.equal(mutations.length,0,'An incomplete record must not submit');
   await field('Income amount ($)').fill('25.50');
-  await field('Source').fill('Keyboard payroll');
-  await field('Source').press('Enter');
-  await field('Source').press('Enter').catch(()=>{});
+  assert.equal(await button('Save income').isDisabled(),true);
+  await button('Choose income source ▾').click();
+  await button('Add a new source').click();
+  await field('New income source').fill('Keyboard payroll');
+  await field('New income source').press('Enter');
+  await button('Keyboard payroll ▾').waitFor();
+  assert.equal(mutations.filter(([p])=>p.endsWith('/records/income')).length,0,'Adding source alone must not save a record');
+  await field('Income amount ($)').press('Enter');
+  await field('Income amount ($)').press('Enter').catch(()=>{});
   await see('Record saved.');
   assert.equal(mutations.filter(([p])=>p.endsWith('/records/income')).length,1);
   await button('Overview').click();
@@ -193,7 +214,7 @@ async function ledgerTest() {
   await see('Net income: $115.50');
   await page.getByText('Keyboard payroll · $25.50',{exact:true}).locator('..').getByRole('button',{name:'Edit',exact:true}).click();
   await field('Edit amount ($)').fill('30.50');
-  await field('Edit source').press('Enter');
+  await field('Edit amount ($)').press('Enter');
   await see('Record updated.');
   await see('Gross income: $130.50');
   await see('Net income: $120.50');
@@ -218,9 +239,13 @@ async function ledgerTest() {
   await button('Log a record').click();
   await button('Income').click();
   await field('Income amount ($)').fill('1');
-  await field('Source').fill('Refresh failure');
+  await button('Choose income source ▾').click();
+  await button('Add a new source').click();
+  await field('New income source').fill('Refresh failure');
+  await button('Add income source').click();
+  await button('Refresh failure ▾').waitFor();
   failNextDashboard=true;
-  await field('Source').press('Enter');
+  await field('Income amount ($)').press('Enter');
   await see('Record saved. Use Refresh before submitting again.');
   assert.equal(await field('Income amount ($)').inputValue(),'');
   await button('Overview').click();

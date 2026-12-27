@@ -8,6 +8,18 @@ import psycopg
 from expo_api import create_api
 
 
+def fixture_post(client, path, **kwargs):
+    """Register each fictional income source before sending the original fixture write."""
+    data = kwargs.get("json")
+    if isinstance(data, dict) and not kwargs.get("headers") and (
+        path.endswith("/records/income") or path.endswith("/records/income/update")
+    ) and data.get("category") in ("paycheck", "gig", "other") and data.get("note", "").strip():
+        root = path.split("/records/income")[0]
+        response = client.post(root + "/income-sources", json={"category": data["category"], "name": data["note"]})
+        assert response.status_code in (200, 201), response.json
+    return client.post(path, **kwargs)
+
+
 @unittest.skipUnless(os.getenv("PGDATABASE", "").endswith("_expo_test"), "requires disposable *_expo_test database")
 class ExpoAPI(unittest.TestCase):
     def test_weekly_mileage_rollup_and_edits(self):
@@ -47,7 +59,7 @@ class ExpoAPI(unittest.TestCase):
         joe = str(client.post(path + "/people", json={"name": "Example driver"}).json["id"])
         second = str(client.post(path + "/people", json={"name": "Second earner"}).json["id"])
         def record(kind, **fields):
-            self.assertEqual(client.post(path + "/records/" + kind, json=fields).status_code, 201)
+            self.assertEqual(fixture_post(client, path + "/records/" + kind, json=fields).status_code, 201)
         record("income", person=joe, date="2026-10-26", category="gig", amount="50.25", note="Gig")
         record("income", person=second, date="2026-11-01", category="paycheck", amount="100", note="Wages")
         record("expense", person=joe, date="2026-10-26", category="vehicle", amount="10", tag="Gas")
@@ -87,7 +99,7 @@ class ExpoAPI(unittest.TestCase):
         removed = str(client.post(root + "/people", json={"name": "Archived should not print"}).json["id"])
 
         def save(kind, person=driver, date="2026-02-10", **fields):
-            response = client.post(root + "/records/" + kind, json=dict(person=person, date=date, **fields))
+            response = fixture_post(client, root + "/records/" + kind, json=dict(person=person, date=date, **fields))
             self.assertEqual(response.status_code, 201, response.json)
 
         save("income", category="paycheck", amount="100.25", note="Example employer")
@@ -230,8 +242,49 @@ class ExpoAPI(unittest.TestCase):
             self.assertIn(source, reopened.get(path + "?category=" + category).json["sources"])
         self.assertNotIn("Fictional payroll", reopened.get(path + "?category=gig").json["sources"])
         row = dict(person="1", date="2026-01-19", amount="2", category="other", note="A one-time gift")
-        self.assertEqual(client.post(root + "/records/income", json=row).status_code, 201)
+        records = root + "/records/income"
+        self.assertEqual(client.post(records, json=row).status_code, 400)
         self.assertNotIn(row["note"], reopened.get(path + "?category=other").json["sources"])
+        self.assertEqual(client.post(records, json=row | {"note": "Fictional payroll"}).status_code, 400)
+        self.assertEqual(post(row["note"], "other").status_code, 201)
+        self.assertEqual(client.post(records, json=row | {"note":"A ONE-TIME GIFT"}).status_code, 201)
+        history = root + "/history/2026-01?kind=income&end=2026-01-31"
+        item = next(r for r in client.get(history).json["records"] if r["note"] == row["note"])
+        edit = row | {"entry":str(item["id"]), "note":"Unregistered"}
+        self.assertEqual(client.post(records + "/update", json=edit).status_code, 400)
+        self.assertEqual(client.post(records + "/update", json=edit | {"note": "Fictional payroll"}).status_code, 400)
+        self.assertEqual(client.post(records + "/update", json=edit | {"note":"fixture REWARDS"}).status_code, 200)
+        saved = next(r for r in client.get(history).json["records"] if r["id"] == item["id"])
+        self.assertEqual(saved["note"], "Fixture rewards")
+        self.assertEqual(saved["entry_date"], row["date"])
+        self.assertEqual(saved["amount"], "2.00")
+
+    def test_source_backfill_is_idempotent_and_preserves_historical_records(self):
+        from pathlib import Path
+        client = create_api().test_client()
+        hid = client.post("/api/v1/households", json={"name":"Backfill fixture"}).json["id"]
+        root = f"/api/v1/households/{hid}"
+        pid = client.post(root + "/people", json={"name":"Fixture earner"}).json["id"]
+        self.assertEqual(client.post(root + "/income-sources", json={"category":"gig", "name":"Preferred name"}).status_code, 201)
+        # Simulate records stored by an older client, before saved-source enforcement.
+        with psycopg.connect() as conn:
+            conn.execute("""
+                INSERT INTO income_optimizer.income_entries(person_id, received_on, kind, amount, source)
+                VALUES (%s, '2026-01-01', 'gig', 123.25, 'PREFERRED NAME'),
+                       (%s, '2026-01-02', 'gig', 12.34, 'Historical source')
+            """, (pid,pid))
+        path = root + "/history/2026-01?kind=income&end=2026-01-31"
+        original = client.get(path).json
+        for _ in range(2):
+            with psycopg.connect(autocommit=True) as conn:
+                conn.execute(Path("db/income_source_backfill.sql").read_text())
+        self.assertEqual(client.get(path).json, original)
+        self.assertCountEqual(client.get(root + "/income-sources?category=gig").json["sources"],
+                              ["Preferred name","Historical source"])
+        self.assertEqual(client.post(root + "/records/income", json={
+            "person":str(pid),"date":"2026-01-03","category":"gig","amount":"1.00","note":"preferred NAME",
+        }).status_code, 201)
+        self.assertEqual(client.get(path).json["records"][0]["note"], "Preferred name")
 
     def test_history_months_require_records_and_keep_zero_totals(self):
         from datetime import date
@@ -250,7 +303,7 @@ class ExpoAPI(unittest.TestCase):
             ("mileage", {"date": "2026-03-05", "work_miles": "0", "total_miles": "0"}),
             ("income", {"date": "2026-04-27", "category": "paycheck", "amount": "10.00", "note": "After cutoff"}),
         ):
-            result = client.post(root + "/records/" + kind, json=base | body)
+            result = fixture_post(client, root + "/records/" + kind, json=base | body)
             self.assertEqual(result.status_code, 201, result.json)
 
         def summary(conn, household_id, end, rate):
@@ -279,7 +332,7 @@ class ExpoAPI(unittest.TestCase):
         pay = dict(person=str(person), date=current, category="paycheck", amount="100", note="Preserve")
         records = root + "/records/income"
         reminders = root + "/reminders"
-        self.assertEqual(client.post(records, json=pay).status_code, 201)
+        self.assertEqual(fixture_post(client, records, json=pay).status_code, 201)
         self.assertEqual(client.post(reminders, json=dict(person=str(person), label="Weekly",
             kind="expense", cadence="weekly", first_due=(today-timedelta(days=1)).isoformat())).status_code, 201)
         history = root + f"/history/{current[:7]}?kind=income&end={current}"
@@ -294,7 +347,7 @@ class ExpoAPI(unittest.TestCase):
         self.assertEqual(data["archived_people"], [{"id":person,"name":"Retain records"}])
         self.assertEqual(client.get(history).json["records"], [])
         self.assertEqual(client.get(reminders).json["reminders"], [])
-        self.assertEqual(client.post(records, json=pay).status_code, 400)
+        self.assertEqual(fixture_post(client, records, json=pay).status_code, 400)
         self.assertEqual(client.post(action + "restore", json={}).status_code, 200)
         self.assertEqual(client.get("/api/v1/dashboard" + query).json["income"][0]["note"], "Preserve")
         self.assertEqual(len(client.get(reminders).json["reminders"]), 1)
@@ -316,7 +369,7 @@ class ExpoAPI(unittest.TestCase):
         rows = lambda: client.get(root + "/reminders").json["reminders"]
         self.assertEqual([(r["status"],r["due"]) for r in rows()], [("overdue",due)])
         pay = dict(person=person, date=due, category="paycheck", amount="100", note="Another employer")
-        self.assertEqual(client.post(root + "/records/income", json=pay).status_code, 201)
+        self.assertEqual(fixture_post(client, root + "/records/income", json=pay).status_code, 201)
         self.assertEqual(rows()[0]["status"], "overdue")
         reminder = rows()[0]["id"]
         self.assertEqual(client.post(f"/api/v1/households/2/reminders/{reminder}/skip", json={"due":due}).status_code, 400)
@@ -325,7 +378,7 @@ class ExpoAPI(unittest.TestCase):
         self.assertEqual(rows()[0]["status"], "upcoming")
         self.assertEqual(client.post(root + "/reminders", json=payload | {"label":"Matched reminder"}).status_code, 201)
         self.assertEqual(rows()[0]["status"], "overdue")
-        self.assertEqual(client.post(root + "/records/income", json=pay | {"note":"known EMPLOYER"}).status_code, 201)
+        self.assertEqual(fixture_post(client, root + "/records/income", json=pay | {"note":"known EMPLOYER"}).status_code, 201)
         self.assertTrue(all(r["status"] == "upcoming" for r in rows()))
         self.assertEqual(client.post(f"{root}/reminders/{reminder}/remove", json={"confirm":"yes"}).status_code, 200)
         self.assertEqual(len(rows()), 1)
@@ -359,7 +412,7 @@ class ExpoAPI(unittest.TestCase):
             ("mileage", {"work_miles": ".25", "total_miles": ".5"}),
         ):
             with self.subTest(kind=kind):
-                self.assertEqual(client.post(root + kind, json=basic | fields).status_code, 201)
+                self.assertEqual(fixture_post(client, root + kind, json=basic | fields).status_code, 201)
         data = client.get("/api/v1/dashboard?start=2026-02-21&end=2026-02-21&household=1").json
         self.assertEqual((data["gross"], data["business_expenses"], data["net"]), ("0.50", "0.25", "0.25"))
         self.assertEqual(next(row for row in data["mileage"] if row["week_ending"] == basic["date"])["business_use_pct"], "50.00")
@@ -368,7 +421,7 @@ class ExpoAPI(unittest.TestCase):
             ("expense", {"entry": str(next(row for row in data["expenses"] if row["note"] == "Fractional fixture")["id"])}),
             ("mileage", basic),
         ):
-            self.assertEqual(client.post(root + kind + "/remove", json=payload | {"confirm": "yes"}).status_code, 200)
+            self.assertEqual(fixture_post(client, root + kind + "/remove", json=payload | {"confirm": "yes"}).status_code, 200)
 
     def test_dashboard_and_record_changes(self):
         client = create_api().test_client()
@@ -384,10 +437,10 @@ class ExpoAPI(unittest.TestCase):
         self.assertEqual(result.headers["Cache-Control"], "no-store")
 
         income = dict(person="1", date="2026-02-14", category="gig", amount="20.15", note="Demo add")
-        self.assertEqual(client.post(route + "income", json=income, headers={"Origin": "https://elsewhere.test"}).status_code, 403)
-        self.assertEqual(client.post(route + "income", data=income).status_code, 415)
-        self.assertEqual(client.post(route + "income", json=income | {"person": "5"}).status_code, 400)
-        self.assertEqual(client.post(route + "income", json=income).status_code, 201)
+        self.assertEqual(fixture_post(client, route + "income", json=income, headers={"Origin": "https://elsewhere.test"}).status_code, 403)
+        self.assertEqual(fixture_post(client, route + "income", data=income).status_code, 415)
+        self.assertEqual(fixture_post(client, route + "income", json=income | {"person": "5"}).status_code, 400)
+        self.assertEqual(fixture_post(client, route + "income", json=income).status_code, 201)
         rows = client.get(url + "1").json
         self.assertEqual(rows["gross"], "2525.15")
         entry_id = next(row["id"] for row in rows["income"] if row["note"] == "Demo add")
@@ -416,7 +469,7 @@ class ExpoAPI(unittest.TestCase):
         period = f"/api/v1/dashboard?start=2025-01-01&end=2025-04-30&household={household}"
         base = {"person": person, "date": "2025-04-03"}
         def post(path, data):
-            return client.post(root + "/records/" + path, json=base | data)
+            return fixture_post(client, root + "/records/" + path, json=base | data)
 
         gig = {"category": "gig", "amount": "90", "note": "Fictional payout"}
         self.assertEqual(post("income", gig | {"platform_fee": "10"}).status_code, 400)
@@ -477,7 +530,7 @@ class ExpoAPI(unittest.TestCase):
         for date_text, amount in (("2024-10-06", "30"), ("2024-11-06", "60"), ("2024-12-06", "90"),
                                   ("2025-01-07", "150"), ("2025-01-21", "999")):
             data = dict(person=person, date=date_text, amount=amount, note="Fictional", category="gig")
-            self.assertEqual(client.post(root + "/records/income", json=data).status_code, 201)
+            self.assertEqual(fixture_post(client, root + "/records/income", json=data).status_code, 201)
 
         def in_january(conn, household, end, rate):
             return time_summary(conn, household, end, rate, today=date(2025, 1, 9))
@@ -497,9 +550,9 @@ class ExpoAPI(unittest.TestCase):
         root = f"/api/v1/households/{household}"
         person = str(client.post(root + "/people", json={"name": "Fixture ledger owner"}).json["id"])
         income = dict(person=person, date="2026-01-01", category="gig", amount="10", note="Old entry")
-        self.assertEqual(client.post(root + "/records/income", json=income).status_code, 201)
+        self.assertEqual(fixture_post(client, root + "/records/income", json=income).status_code, 201)
         for _ in range(26):
-            self.assertEqual(client.post(root + "/records/income", json=income | {
+            self.assertEqual(fixture_post(client, root + "/records/income", json=income | {
                 "date": "2026-01-02", "note": "Newer entry",
             }).status_code, 201)
         report = f"/api/v1/dashboard?start=2026-01-01&end=2026-02-21&household={household}"
@@ -509,8 +562,8 @@ class ExpoAPI(unittest.TestCase):
         item = next(row for row in rows if row["note"] == "Old entry")
         payload = dict(entry=str(item["id"]), date="2026-02-02", category="other", amount=".75", note="Moved")
         update = root + "/records/income/update"
-        self.assertEqual(client.post(update, json=payload | {"amount": "0"}).status_code, 400)
-        self.assertEqual(client.post(update, json=payload).status_code, 200)
+        self.assertEqual(fixture_post(client, update, json=payload | {"amount": "0"}).status_code, 400)
+        self.assertEqual(fixture_post(client, update, json=payload).status_code, 200)
         self.assertNotIn("Old entry", str(client.get(path).json))
         feb = client.get(root + "/history/2026-02?end=2026-02-21&kind=income").json["records"]
         self.assertEqual([(r["id"], r["amount"], r["kind"]) for r in feb], [(item["id"], "0.75", "other")])
@@ -554,7 +607,7 @@ class ExpoAPI(unittest.TestCase):
         person = str(client.post(root + "/people", json={"name": "Sample Month"}).json["id"])
         for d in ["01"] * 26 + ["21"]:
             item = dict(person=person, date="2025-01-" + d, amount="10", note="Fixture", category="gig")
-            self.assertEqual(client.post(root + "/records/income", json=item).status_code, 201)
+            self.assertEqual(fixture_post(client, root + "/records/income", json=item).status_code, 201)
         path = root + "/history/2025-01?end=2025-01-15&kind=income"
         result = client.get(path)
         self.assertEqual(result.status_code, 200)
@@ -602,7 +655,7 @@ class ExpoAPI(unittest.TestCase):
         root = f"/api/v1/households/{household}"
         person = str(client.post(root + "/people", json={"name": "Sample worker"}).json["id"])
         def add(kind, **fields):
-            self.assertEqual(client.post(root + "/records/" + kind, json={"person": person, **fields}).status_code, 201)
+            self.assertEqual(fixture_post(client, root + "/records/" + kind, json={"person": person, **fields}).status_code, 201)
         add("income", date="2026-11-08", category="paycheck", amount="2000", note="Fake pay stub")
         add("income", date="2026-11-09", category="gig", amount="2200", note="Fake gigs")
         add("expense", date="2026-11-09", category="vehicle", amount="100", note="Fake vehicle")
