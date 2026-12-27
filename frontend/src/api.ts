@@ -192,3 +192,21 @@ export const skipReminder = (household: number, asOf: string, reminder: Reminder
   request<{ saved: boolean }>(`${reminderPath(household)}/${reminder.id}/skip` + reminderDate(asOf), { due: reminder.open_due ?? '' });
 export const removeReminder = (household: number, asOf: string, id: number) =>
   request<{ saved: boolean }>(`${reminderPath(household)}/${id}/remove` + reminderDate(asOf), { confirm: 'yes' });
+
+export type RecentSourceWeek = { week: string; total: string; count: number };
+export type RecentSource = { category: string; source: string; label: string; total: string; count: number; weeks: RecentSourceWeek[] };
+export type RecentSourceSummary = { start: string; end: string; groups: RecentSource[] };
+function recentSourcePath(household: number, kind: 'income' | 'expense', asOf: string) {
+  return { path: `/households/${household}/recent-source-weeks`, query: new URLSearchParams({ kind, as_of: asOf }) };
+}
+export function getRecentSourceWeeks(household: number, kind: 'income' | 'expense', asOf: string) {
+  const { path, query } = recentSourcePath(household, kind, asOf);
+  return request<RecentSourceSummary>(path + '?' + query);
+}
+export function getRecentWeekEntries(household: number, kind: 'income' | 'expense', asOf: string,
+    group: RecentSource, week: string, offset = 0) {
+  const { path, query } = recentSourcePath(household, kind, asOf);
+  query.set('category', group.category); query.set('source', group.source);
+  query.set('week', week); query.set('offset', String(offset));
+  return request<{ records: Entry[]; next_offset: number | null }>(path + '?' + query);
+}

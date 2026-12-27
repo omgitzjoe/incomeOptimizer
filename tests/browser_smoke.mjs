@@ -7,6 +7,7 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, 
   args: ['--no-sandbox'] });
 try {
   const page = await browser.newPage({ viewport: { width: 360, height: 790 }});
+  await page.clock.install({time:new Date('2026-01-26T12:00:00Z')});
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   const button = (name) => page.getByRole('button', {name, exact:true});
@@ -160,6 +161,8 @@ try {
   await button('Save changes').click();
   await see('Browser fuel fixture · Edited receipt · $12.50');
   await button('Recent records').click();
+  await page.getByRole('button',{name:'Newer fixture 25, Self-employment, $2.00, 1 entry',exact:true}).click();
+  await page.getByRole('button',{name:/Jan 19, 2026.*2.00, 1 entry/}).click();
   const record = page.getByText('Newer fixture 25 · $2.00',{exact:true}).locator('../..');
   await record.getByRole('button',{name:'Remove',exact:true}).click();
   await record.getByRole('button',{name:'Confirm removal',exact:true}).click();

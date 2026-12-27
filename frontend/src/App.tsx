@@ -3,7 +3,7 @@ import type { ComponentProps, ComponentRef } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
-  acceptPreviewNotice, getPreviewNotice, entryLabel, PossibleDuplicateExpense, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, changePerson, renamePerson, remove, update,
+  acceptPreviewNotice, getPreviewNotice, PossibleDuplicateExpense, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, changePerson, renamePerson, remove, update,
 } from './api';
 import type { Dashboard, Kind, Period, Person, Reminder, Totals, VehicleTotal } from './api';
 import { auth, createRecoveryAuth, emailCodeLength, existingAccountsOnly, socialProviders, takeSocialCallback } from './auth';
@@ -14,7 +14,8 @@ import { MonthSummary } from './MonthSummary';
 import { PrintableMonth } from './PrintableMonth';
 import { WeeklySheet } from './WeeklySheet';
 import { spreadsheetYear } from './reportDates';
-import { groupRecentRecords, recentRecordGroup } from './recentRecordGroups';
+import { groupRecentRecords } from './recentRecordGroups';
+import { WeeklyRecentRecords } from './WeeklyRecentRecords';
 import { FirstRunTutorial } from './FirstRunTutorial';
 import type { PracticeIncome } from './FirstRunTutorial';
 import { MedicaidCard, PreviewNoticeText } from './Benefits';
@@ -521,8 +522,11 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
       setHistoryMode('monthly');
       setHistoryFocus(saved);
     } else {
-      selectTab('Recent records');
-      setFilterKind(saved.kind);
+      // The recent view is bounded; old or future-dated entries are still
+      // findable through the spreadsheet for their actual ISO week-year.
+      selectTab('View History');
+      setHistoryMode('weekly');
+      setHistoryFocus(saved);
     }
   };
 
@@ -621,18 +625,12 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
     await committed('Person added.');
   });
 
-  const ledger: LedgerRow[] = filterKind === 'mileage'
-    ? (data?.mileage || []).map((row) => ({
+  const ledger: LedgerRow[] = (data?.mileage || []).map((row) => ({
       id: JSON.stringify([row.person_id, row.week_ending]),
       groupCategory: 'mileage', groupName: row.person, groupId: String(row.person_id),
       main: milesText(row.work_miles, row.total_miles, row.business_use_pct) + ' · Work / total miles',
       sub: row.person + ' · Week ending ' + row.week_ending,
       remove: { person: String(row.person_id), date: row.week_ending },
-    }))
-    : ((filterKind === 'income' ? data?.income : data?.expenses) || []).map((row) => ({
-      id: String(row.id), ...recentRecordGroup(filterKind, row), main: entryLabel(row) + ' · ' + dollars(row.amount),
-      sub: row.person + ' · ' + (labels[row.kind] || row.kind) + ' · ' + row.entry_date,
-      remove: { entry: String(row.id) },
     }));
 
   const ledgerGroups = groupRecentRecords(ledger);
@@ -683,7 +681,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
           <Text accessibilityRole="alert" style={message.error ? screen.errorText : styles.text}>{message.text}</Text>
           {message.saved && <><Text style={styles.mute}>{message.saved.detail}</Text>
             <View style={styles.row}><Button variant="line" disabled={busy}
-              text={canShowSavedMonth(message.saved) ? 'View saved month' : 'View recent records'}
+              text={canShowSavedMonth(message.saved) ? 'View saved month' : 'View saved year'}
               onPress={() => { if (message.saved) viewSaved(message.saved); }} /></View></>}
         </View>}
         {accountError && <Text accessibilityRole="alert" style={screen.errorText}>{accountError}</Text>}
@@ -854,7 +852,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
             <Button text="Spreadsheet view" variant="line" selected={historyMode === 'weekly'} onPress={() => setHistoryMode('weekly')} />
           </View>
           {historyMode === 'weekly' ? <WeeklySheet key={household.id} household={household.id}
-            people={people} initialYear={spreadsheetYear(initialPeriod.end)} revision={data} /> : <>
+            people={people} initialYear={spreadsheetYear(historyFocus?.date ?? initialPeriod.end)} revision={data} /> : <>
           <Heading>Monthly history</Heading>
           {historyMonths.length ? <Text style={styles.mute}>Monthly ledger figures through {data?.as_of}, using recorded expenses.</Text>
             : <Text style={styles.mute}>No records in this period.</Text>}
@@ -924,9 +922,12 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
 
         {household && tab === 'Recent records' && <Panel>
           <Heading>Recent records</Heading>
-          <Text style={styles.mute}>Latest 25 records per tab, grouped by income source, expense tag, or person for mileage. Regardless of report dates.</Text>
+          <Text style={styles.mute}>{filterKind === 'mileage' ? 'Latest 25 mileage records, grouped by person.' : 'Expand a source to see weekly totals, then expand a week for its individual records.'}</Text>
           <View style={styles.row}>{kinds.map((option) => <Button key={option} text={title[option]} variant="line"
             selected={filterKind === option} disabled={busy} onPress={() => { setFilterKind(option); setConfirm(undefined); }} />)}</View>
+          {filterKind !== 'mileage' ? <WeeklyRecentRecords key={household.id + ':' + filterKind}
+            household={household.id} kind={filterKind} asOf={currentDate()} revision={data} locked={busy}
+            onRemove={(id) => deleteRecord({ entry: String(id) })} /> : <>
           {!ledger.length && <Text style={styles.mute}>Nothing recorded yet.</Text>}
           {ledgerGroups.map((group) => <View key={group.key} style={screen.recordGroup}>
             <View style={screen.groupHeader}>
@@ -942,6 +943,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
               </View> : <Button text="Remove" variant="line" disabled={busy} onPress={() => setConfirm(row.id)} />}
             </View>)}
           </View>)}
+          </>}
         </Panel>}
         <Text style={screen.footer}>{signOut ? 'For recordkeeping, not tax or benefits advice.' : 'Fictional data only · For recordkeeping, not tax or benefits advice.'}</Text>
         {tab === 'Overview' && <AppearanceSwitch />}
