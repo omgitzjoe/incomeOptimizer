@@ -84,14 +84,17 @@ try {
   assert.equal(await head('Entry reminders').count(),0);
   assert.equal(await button('Manage reminders').count(),0);
   await button('Log a record').click();
-  await page.getByRole('textbox',{name:'Date',exact:true}).fill('2026-01-19');
+  await page.getByRole('button',{name:/^Date: 2026-01-/}).click();
+  await button('Date: select 2026-01-19').click();
   await page.getByRole('textbox',{name:'Income amount ($)',exact:true}).fill('.50');
-  await page.getByRole('textbox',{name:'Source',exact:true}).fill('Browser cents fixture');
-  await button('Save to source list').click();
+  await button('Choose income source ▾').click();
+  await button('Add a new source').click();
+  await page.getByRole('textbox',{name:'New income source',exact:true}).fill('Browser cents fixture');
+  await button('Add income source').click();
   await button('Browser cents fixture ▾').waitFor();
   await button('Save income').click();
   await see('Record saved.');
-  await button('Other (enter manually) ▾').click();
+  await button('Choose income source ▾').click();
   await button('Browser cents fixture').click();
   await button('Browser cents fixture ▾').waitFor();
   await button('View History').click();
@@ -99,12 +102,14 @@ try {
   assert.equal(await page.getByRole('button',{name:/February 2026.*Show details/i}).count(),0);
   await see('Browser cents fixture · $0.50');
   assert.equal(await page.getByRole('button',{name:/January 2026.*Hide details/i}).count(),1);
+  assert.ok((await page.request.post(base+'/api/v1/households/1/income-sources',{data:{category:'gig',name:'Refresh fixture'}})).ok());
   const external = await page.request.post(base+'/api/v1/households/1/records/income',{data:{person:'1',date:'2026-01-19',category:'gig',amount:'2.50',note:'Refresh fixture'}});
   assert.equal(external.status(),201);
   await button('Refresh').click();
   await see('Refresh fixture · $2.50');
   // Put the target past the first page and the global list of 25 recent records.
   for (let n = 0; n < 26; n++) {
+    assert.ok((await page.request.post(base+'/api/v1/households/1/income-sources',{data:{category:'gig',name:'Newer fixture '+n}})).ok());
     const put = await page.request.post(base + '/api/v1/households/1/records/income', {
       data: { person: '1', date: '2026-01-23', category: 'gig', amount: '2', note: 'Newer fixture ' + n },
     });
@@ -117,8 +122,12 @@ try {
   const old = page.getByText('Browser cents fixture · $0.50',{exact:true}).locator('..');
   await old.getByRole('button',{name:'Edit',exact:true}).click();
   await page.getByRole('textbox',{name:'Edit amount ($)',exact:true}).fill('.75');
-  await page.getByRole('textbox',{name:'Edit source',exact:true}).fill('Corrected fixture');
-  await page.getByRole('textbox',{name:'Edit source',exact:true}).press('Enter');
+  await button('Browser cents fixture ▾').click();
+  await button('Add a new source').click();
+  await page.getByRole('textbox',{name:'New income source',exact:true}).fill('Corrected fixture');
+  await button('Add income source').click();
+  await button('Corrected fixture ▾').waitFor();
+  await page.getByRole('textbox',{name:'Edit amount ($)',exact:true}).press('Enter');
   await see('Record updated.');
   const updated = page.getByText('Corrected fixture · $0.75',{exact:true}).locator('..');
   await updated.getByRole('button',{name:'Remove',exact:true}).click();
@@ -130,6 +139,7 @@ try {
   await updated.waitFor({ state:'detached' });
   await button('Log a record').click();
   await button('Business expense').click();
+  await button('Date: enter manually').click();
   await page.getByRole('textbox',{name:'Date',exact:true}).fill('2026-01-19');
   await page.getByRole('textbox',{name:'Expense amount ($)',exact:true}).fill('12.50');
   await page.getByRole('textbox',{name:'Tag',exact:true}).fill('Browser fuel fixture');
@@ -185,6 +195,7 @@ try {
   await button('Manual estimate').click(); await button('Choose your state').click();
   await page.getByRole('textbox',{name:'Search for a state'}).fill('Id');
   await button('Idaho').click();
+  await button('Month (YYYY-MM): enter manually').click();
   await page.getByRole('textbox',{name:'Month (YYYY-MM)'}).fill('2026-11');
   await page.getByRole('textbox',{name:'Medicaid household size'}).fill('1');
   const income = page.getByRole('textbox',{name:'Countable monthly income ($)'});
@@ -208,7 +219,8 @@ try {
   await button('Log a record').click(); await button('Mileage').click();
   await see('Enter one weekly total per person, across all vehicles.');
   assert.equal(await page.getByRole('textbox',{name:/vehicle/i}).count(), 0);
-  await page.getByRole('textbox',{name:'Week ending',exact:true}).fill('2026-01-24');
+  await page.getByRole('button',{name:/^Week ending: 2026-01-/}).click();
+  await button('Week ending: select 2026-01-24').click();
   await page.getByRole('textbox',{name:'Work miles',exact:true}).fill('30');
   await page.getByRole('textbox',{name:'Total miles',exact:true}).fill('60');
   const savedMileage = page.waitForResponse(r => r.url().endsWith('/records/mileage') && r.status() === 201);

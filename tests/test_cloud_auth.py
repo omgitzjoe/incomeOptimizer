@@ -112,7 +112,23 @@ class HouseholdIsolation(unittest.TestCase):
             self.assertEqual(dashboard("alice").json["mileage"][0]["work_miles"], "42.00")
 
             income = dict(person=str(pid), date="2026-05-10", category="gig", amount="50.00", note="Isolated payment")
+            self.assertEqual(call(f"/households/{aid}/records/income", "alice", income).status_code, 400)
+            self.assertEqual(call(f"/households/{aid}/income-sources", "alice", {"category":"gig","name":"Isolated payment"}).status_code, 201)
             self.assertEqual(call(f"/households/{aid}/records/income", "alice", income).status_code, 201)
+            # An older deployed client or direct restricted-role write must not bypass the list.
+            with closing(connect()) as runtime, runtime.transaction():
+                runtime.execute("SET LOCAL ROLE income_cloud")
+                runtime.execute("SELECT set_config('income.user_id', %s, true)", (str(USERS["alice"]),))
+                with self.assertRaises(psycopg.errors.CheckViolation), runtime.transaction():
+                    runtime.execute("""
+                        INSERT INTO income_optimizer.income_entries(person_id, received_on, kind, amount, source)
+                        VALUES (%s,'2026-05-10','gig',1,'Unregistered fixture')
+                    """, (pid,))
+                with self.assertRaises(psycopg.errors.CheckViolation), runtime.transaction():
+                    runtime.execute("""
+                        UPDATE income_optimizer.income_entries SET source='Unregistered fixture'
+                        WHERE person_id=%s
+                    """, (pid,))
             self.assertEqual(call(f"/households/{bid}/records/income", "bob", income).status_code, 400)
             entry = dashboard("alice").json["income"][0]["id"]
             response = call(f"/households/{bid}/records/income/remove", "bob", {"entry": str(entry), "confirm": "yes"})
@@ -167,6 +183,7 @@ class HouseholdIsolation(unittest.TestCase):
             member = call(f"/households/{aid}/people", "alice", {"name":"Test member"}).json["id"]
             member_path = f"/households/{aid}/people/{member}"
             self.assertEqual(call(member_path + "/rename", "alice", {"name":"Renamed member"}).status_code, 200)
+            self.assertEqual(call(f"/households/{aid}/income-sources", "alice", {"category":"gig","name":"Member record"}).status_code, 201)
             self.assertEqual(call(f"/households/{aid}/records/income", "alice",
                                   income | {"person":str(member), "note":"Member record"}).status_code, 201)
             archive = member_path + "/archive"
@@ -262,6 +279,7 @@ class HouseholdIsolation(unittest.TestCase):
             records = f"/households/{household}/records/income"
             payment = dict(person=str(person), date="2026-06-01", category="gig", amount="20.00", note="Sample only")
             self.assertEqual(request(client, records, "other", payment).status_code, 403)
+            self.assertEqual(request(client, f"/households/{household}/income-sources", "owner", {"category":"gig","name":"Sample only"}).status_code, 201)
             self.assertEqual(request(client, records, "owner", payment).status_code, 201)
 
             reopened = create_owner_preview().test_client()

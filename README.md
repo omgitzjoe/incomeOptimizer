@@ -77,7 +77,7 @@ Open the local Expo Go development URL on the connected phone. In Bash, set the 
 
 Use a dedicated Supabase project with MFA on its owner account. The app has ordinary user sessions and no app-wide administrator role.
 
-1. On an empty project, apply `db/schema.sql` as the database owner. Create a dedicated `income_cloud` login with a unique generated password, no privileged role memberships and no ownership of application objects. Then apply `db/cloud_auth.sql`, `db/ledger_record_updates.sql`, `db/entry_reminders.sql`, `db/sunday_reminder_check.sql`, `db/household_person_archive.sql`, `db/profile_member_names.sql`, `db/income_sources.sql`, `db/expense_tags.sql`, `db/expected_entry_matching.sql`, `db/sunday_rolling_lookback.sql`, `db/mileage_vehicle_labels.sql`, and `db/weekly_mileage_totals.sql` in that order as the database owner. Skip the demo seed. Keep `income_optimizer` out of Supabase's exposed Data API schemas.
+1. On an empty project, apply `db/schema.sql` as the database owner. Create a dedicated `income_cloud` login with a unique generated password, no privileged role memberships and no ownership of application objects. Then apply `db/cloud_auth.sql`, `db/ledger_record_updates.sql`, `db/entry_reminders.sql`, `db/sunday_reminder_check.sql`, `db/household_person_archive.sql`, `db/profile_member_names.sql`, `db/income_sources.sql`, `db/expense_tags.sql`, `db/expected_entry_matching.sql`, `db/sunday_rolling_lookback.sql`, `db/mileage_vehicle_labels.sql`, `db/weekly_mileage_totals.sql`, and `db/income_source_backfill.sql` in that order as the database owner. Skip the demo seed. Keep `income_optimizer` out of Supabase's exposed Data API schemas.
 2. Enable email confirmation, configure production SMTP, and put `{{ .Token }}` in both the **Confirm sign up** and **Magic link or OTP** templates so first-time and returning users receive a code. Set the email OTP lifetime to 600 seconds and configure Auth rate limits. Match the project’s Email OTP length with `EXPO_PUBLIC_SUPABASE_EMAIL_CODE_LENGTH` at build time (default: 6; for the UrbanHustler project use 8). Disable anonymous Auth. The app verifies sessions against Supabase Auth and creates the user's private household on first sign-in. Household invites are reserved for a later release.
 3. Set the API environment below. Supply the database connection string from your host's secret store, and use the Supabase database CA and a hostname that matches the certificate. Enable SSL enforcement for PostgreSQL in Supabase. The API requires certificate-verified TLS and checks that it is using the restricted role with row-level security active.
 
@@ -98,7 +98,7 @@ Use a separate test ledger or the empty project with fictional data only. Do not
 
 1. Build with `EXPO_PUBLIC_EXISTING_ACCOUNTS_ONLY=1` in addition to the cloud settings above. This is a user-interface setting, not the access restriction.
 2. Set `INCOME_PREVIEW_OWNER_ID` to the UUID of the existing, confirmed Supabase test account. Only store it in the host’s environment, not in Git or the frontend. Start the **owner-preview** factory, not the regular cloud factory. Locally run `waitress-serve --listen=127.0.0.1:5051 --call expo_api:create_owner_preview` behind a private HTTPS proxy preserving the trusted host. A hosted preview should additionally require access at the host before presenting the sign-in page.
-3. `/healthz` is liveness only. Verify that signed-out ledger requests get 401 and a different valid account gets 403. Sign in as the owner, enter a fictional $20 gig payment, then close the tab and sign in again. Confirm a single $20 entry and remove it. Verify it stays removed after another reload. A real Postgres connection must use the restricted role and certificate verification.
+3. `/healthz` is liveness only. Verify that signed-out ledger requests get 401 and a different valid account gets 403. Sign in as the owner, first add a fictional gig source, then enter a fictional $20 gig payment, then close the tab and sign in again. Confirm a single $20 entry and remove it. Verify it stays removed after another reload. A real Postgres connection must use the restricted role and certificate verification.
 
 Keep production credentials and data out of GitHub and CI. Run the suite locally against a **disposable** PostgreSQL instance with a user allowed to create test databases and roles:
 
@@ -138,7 +138,7 @@ Open **http://127.0.0.1:5050** on the same computer. Create a household and add 
 
 ### Log a gig payment
 
-Use Paycheck (W-2), Self-employment (including gig work), or Other income. In the Expo app, each category has its own saved source list and allows a one-time source. For self-employment, enter the single amount you want to report after accounting for any withheld fees yourself. Reports use the existing recorded amount for older payments; this update does not rewrite existing records or subtract a platform fee again.
+Use Paycheck (W-2), Self-employment (including gig work), or Other income. In the Expo app, each category has its own required saved source list. Add a new source once and select it for subsequent entries. Dates default to a calendar picker, with an optional manual-entry toggle; weekly summaries preserve the selected actual day. For self-employment, enter the single amount you want to report after accounting for any withheld fees yourself. Reports use the existing recorded amount for older payments; this update does not rewrite existing records or subtract a platform fee again.
 
 Gross Income is the sum of the three categories. Business Expenses include nonvehicle business costs and **one** vehicle calculation: actual vehicle costs times the business-use percentage, or work miles times a rate you enter (up to four decimals). Net Income subtracts Business Expenses once. Net self-employment starts from self-employment income instead of total household income. When recorded vehicle costs cannot be allocated because mileage is missing or total miles are zero, net is unavailable. The app does not resolve which expenses qualify as deductions.
 
@@ -153,7 +153,7 @@ Use PostgreSQL 17 and Python 3.10 or newer. On a local installation, run these a
 ```sh
 createdb income_optimizer_demo
 psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/schema.sql -f db/entry_reminders.sql -f db/sunday_reminder_check.sql -f db/household_person_archive.sql -f db/profile_member_names.sql -f db/income_sources.sql -f db/expense_tags.sql -f db/expected_entry_matching.sql -f db/sunday_rolling_lookback.sql -f db/mileage_vehicle_labels.sql -f db/weekly_mileage_totals.sql
-psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/demo.sql
+psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/demo.sql -f db/income_source_backfill.sql
 python -m pip install -r requirements.txt
 ```
 

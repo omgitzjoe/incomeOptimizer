@@ -462,6 +462,24 @@ def create_api(*, owner_preview=False):
         """, (household, g.user_id)).fetchone():
             raise InputError("That household was not found.")
 
+    def saved_income_fields(conn, household_id, fields):
+        """Require a registered source in the same household and income category."""
+        category = fields.get("category")
+        if category not in ENTRY_TABLES["income"][3]:
+            raise InputError("Choose an income category.")
+        name = label(fields.get("note", ""), "a saved income source")
+        if cloud and not conn.execute("""
+            SELECT row_security_active(to_regclass('income_optimizer.income_sources')) AS safe
+        """).fetchone()["safe"]:
+            raise AuthUnavailable
+        source = conn.execute("""
+            SELECT name FROM income_optimizer.income_sources
+            WHERE household_id=%s AND category=%s AND lower(name)=lower(%s)
+        """, (household_id, category, name)).fetchone()
+        if source is None:
+            raise InputError("Choose a saved income source or add it to your source list first.")
+        return fields | {"note": source["name"]}
+
     @app.post("/api/v1/households/<household>/records/<kind>")
     def add(household, kind):
         if kind not in (*ENTRY_TABLES, "mileage"):
@@ -469,7 +487,10 @@ def create_api(*, owner_preview=False):
         household_id = key(household)
         with ledger() as conn:
             expense_write_scope(conn, household_id, kind)
-            add_record(conn, body(), household_id, kind, warn_duplicate=True)
+            fields = body()
+            if kind == "income":
+                fields = saved_income_fields(conn, household_id, fields)
+            add_record(conn, fields, household_id, kind, warn_duplicate=True)
         return jsonify(saved=True), 201
 
     @app.post("/api/v1/households/<household>/records/<kind>/update")
@@ -479,7 +500,10 @@ def create_api(*, owner_preview=False):
         household_id = key(household)
         with ledger() as conn:
             expense_write_scope(conn, household_id, kind)
-            update_record(conn, body(), household_id, kind, warn_duplicate=True)
+            fields = body()
+            if kind == "income":
+                fields = saved_income_fields(conn, household_id, fields)
+            update_record(conn, fields, household_id, kind, warn_duplicate=True)
         return jsonify(updated=True)
 
     @app.post("/api/v1/households/<household>/records/<kind>/remove")

@@ -1,3 +1,4 @@
+import { CalendarDateField } from './CalendarDateField';
 import { useEffect, useRef, useState } from 'react';
 import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { compareMedicaid, dollars, getAutomaticBenefits, getMedicaidReference, readBenefitsHousehold } from './api';
@@ -302,7 +303,7 @@ export function MedicaidCard({ asOf, householdId, refreshToken, openProfile, ope
       <Text style={styles.mute}>These inputs are only for this estimate. To update your saved household, go to Profile.</Text>
       <Text style={styles.mute}>Use gross pay before withholding. Manual estimates are optional.</Text>
       <View style={styles.row}>
-        {state && !unsupported && <Field label="Month (YYYY-MM)" value={month} change={(v) => {setMonth(v); setManual(undefined);}} maxLength={7} onSubmit={() => void compare()} submitDisabled={compareDisabled} />}
+        {state && !unsupported && <CalendarDateField monthOnly rowLayout label="Month (YYYY-MM)" value={month} disabled={busy} change={(v) => {setMonth(v); setManual(undefined);}} onSubmit={() => void compare()} submitDisabled={compareDisabled} />}
         <Field label="Medicaid household size" value={size} change={(v) => {setSize(v); setManual(undefined);}} keyboardType="number-pad" maxLength={3} onSubmit={() => void compare()} submitDisabled={compareDisabled} />
         {state && !unsupported && <Field label="Countable monthly income ($)" value={income} change={(v) => {setIncome(v); setManual(undefined);}} keyboardType="decimal-pad" maxLength={16} onSubmit={() => void compare()} submitDisabled={compareDisabled} />}
       </View>

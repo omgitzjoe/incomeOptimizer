@@ -13,11 +13,15 @@ try {
     let income = [incomeRecord(4, 'DoorDash', '24', '20.00'), incomeRecord(3, 'Spark', '23', '15.00'), incomeRecord(2, 'doordash', '15', '10.00')];
     const expenses = [expenseRecord(44, 'Gas', 'Receipt one', '24'), expenseRecord(43, 'Gas', 'Receipt two', '23'), expenseRecord(42, 'gas', 'Receipt three', '22'), expenseRecord(41, 'Gas', 'Receipt four', '21'), expenseRecord(33, 'Car insurance', 'December', '23')];
     const mileage = [{person_id: 1, person:'Fixture', week_ending:'2026-12-20', work_miles:'5', total_miles:'10', business_use_pct:'50.00'}];
-    const removed = [], errors = [], unexpected = [];
+    const removed = [], edited = [], errors = [], unexpected = [];
     const page = await browser.newPage({ viewport:{width,height:840} });
     await page.clock.install({time:new Date('2026-12-27T12:00:00Z')});
     page.on('pageerror', error => errors.push(error.message));
-    const money = { gross:'45.00', business_expenses:'20.00', net:'25.00' };
+    const money = () => {
+      const gross=income.reduce((sum,row)=>sum+Number(row.amount),0);
+      const cost=expenses.reduce((sum,row)=>sum+Number(row.amount),0);
+      return {gross:gross.toFixed(2), business_expenses:cost.toFixed(2), net:(gross-cost).toFixed(2)};
+    };
     await page.route('**/*', async route => {
       const request = route.request();
       const url = new URL(request.url());
@@ -29,10 +33,35 @@ try {
         income = income.filter(row => row.id !== Number(request.postDataJSON().entry));
         return route.fulfill({ json:{removed:true} });
       }
+      const editKind = path.match(/^\/households\/1\/records\/(income|expense|mileage)\/update$/)?.[1];
+      if (request.method() === 'POST' && editKind) {
+        const fields=request.postDataJSON();
+        edited.push([editKind,fields]);
+        if(editKind==='mileage'){
+          const index=mileage.findIndex(row=>String(row.person_id)===fields.person&&row.week_ending===fields.original_date);
+          assert.notEqual(index,-1);
+          mileage[index]={...mileage[index], week_ending:fields.date, work_miles:fields.work_miles, total_miles:fields.total_miles,
+            business_use_pct:(Number(fields.work_miles)/Number(fields.total_miles)*100).toFixed(2)};
+        }else{
+          const rows=editKind==='income'?income:expenses;
+          const index=rows.findIndex(row=>String(row.id)===fields.entry);
+          assert.notEqual(index,-1);
+          if(editKind==='income' && !['DoorDash','Spark'].includes(fields.note)) {
+            return route.fulfill({status:400,json:{error:'Choose a saved source.'}});
+          }
+          if(editKind==='expense'&&rows.some(row=>row.id!==Number(fields.entry)&&row.entry_date===fields.date&&row.kind===fields.category
+            &&row.tag.toLowerCase()===fields.tag.toLowerCase()&&Number(row.amount)===Number(fields.amount))&&fields.confirm_duplicate!=='yes'){
+            return route.fulfill({status:409,json:{code:'POSSIBLE_DUPLICATE_EXPENSE',error:'Another gas receipt matches.'}});
+          }
+          rows[index]={...rows[index],entry_date:fields.date,kind:fields.category,amount:Number(fields.amount).toFixed(2),note:fields.note,
+            ...(editKind==='expense'?{tag:fields.tag}:{})};
+        }
+        return route.fulfill({json:{updated:true}});
+      }
       if (request.method() === 'GET') {
         if (path === '/dashboard') return route.fulfill({ json:{
-          ...money, households:[{id:1,name:'Synthetic'}], selected:{id:1,name:'Synthetic'},
-          rows:[{...money, person_id:1, person_name:'Fixture', paycheck_income:'0.00', gig_income:'45.00', other_income:'0.00'}],
+          ...money(), households:[{id:1,name:'Synthetic'}], selected:{id:1,name:'Synthetic'},
+          rows:[{...money(), person_id:1, person_name:'Fixture', paycheck_income:'0.00', gig_income:money().gross, other_income:'0.00'}],
           income, expenses, mileage, as_of:'2026-12-25', monthly:[], history_months:[],
         } });
         if (path === '/households/1/recent-source-weeks') {
@@ -53,6 +82,8 @@ try {
           });
           return route.fulfill({json:{start:weeks[12],end:'2026-12-27',groups}});
         }
+        if (path === '/households/1/income-sources') return route.fulfill({json:{sources:['DoorDash','Spark']}});
+        if (path === '/households/1/expense-tags') return route.fulfill({json:{sources:['Gas','Car insurance']}});
         if (path === '/benefits/household') return route.fulfill({json:{enabled:true,state:'ID',household_size:1}});
         if (path === '/households/1/benefits/summary') return route.fulfill({json:{configured:false,periods:[]}});
         if (path === '/households/1/reminders') return route.fulfill({json:{reminders:[]}});
@@ -74,10 +105,29 @@ try {
     await page.getByRole('button',{name:/Dec 14, 2026.*10.00, 1 entry/}).click();
     await page.getByText('doordash · $10.00',{exact:true}).waitFor();
     assert.equal(await page.getByText('DoorDash · $20.00',{exact:true}).count(),0);
-    await button('Remove').click();
+    // Edit an actual older income entry. Moving its date and saved source
+    // must update both groups, and keep the original ID instead of inserting.
+    await button('Edit').click();
+    await button('Edit date: 2026-12-15').click();
+    await button('Edit date: select 2026-12-24').click();
+    await button('DoorDash ▾').click();
+    await button('Spark').click();
+    await page.getByRole('textbox',{name:'Edit amount ($)',exact:true}).fill('12.50');
+    await button('Save changes').click();
+    const remainingDoor=button('DoorDash, Self-employment, $20.00, 1 entry');
+    await remainingDoor.waitFor();
+    assert.equal(await remainingDoor.getAttribute('aria-expanded'),'true');
+    await button('Spark, Self-employment, $27.50, 2 entries').waitFor();
+    assert.deepEqual(edited[0],['income',{entry:'2',date:'2026-12-24',category:'gig',amount:'12.50',note:'Spark'}]);
+    assert.equal(income.length,3);
+    await button('Spark, Self-employment, $27.50, 2 entries').click();
+    await page.getByRole('button',{name:/Dec 21, 2026.*27.50, 2 entries/}).click();
+    const corrected=page.getByText('Spark · $12.50',{exact:true});
+    await corrected.waitFor();
+    await corrected.locator('../..').getByRole('button',{name:'Remove',exact:true}).click();
     await button('Confirm removal').click();
-    await page.getByText('Record removed.',{exact:true}).waitFor();
-    await button('DoorDash, Self-employment, $20.00, 1 entry').waitFor();
+    await page.getByText('Record removed.',{exact:true}).first().waitFor();
+    await button('Spark, Self-employment, $15.00, 1 entry').waitFor();
     assert.deepEqual(removed,[{entry:'2', confirm:'yes'}]);
     await button('Business expense').click();
     const gas=button('Gas, Vehicle, $40.00, 4 entries');
@@ -94,15 +144,58 @@ try {
     await page.getByText('gas · Receipt three · $10.00',{exact:true}).waitFor();
     await page.getByText('Gas · Receipt four · $10.00',{exact:true}).waitFor();
     await button('Car insurance, Vehicle, $10.00, 1 entry').waitFor();
+    // An expense from the second page remains editable, with the same
+    // explicit review/confirmation required when its new date duplicates.
+    const fourth=page.getByText('Gas · Receipt four · $10.00',{exact:true});
+    await fourth.locator('../..').getByRole('button',{name:'Edit',exact:true}).click();
+    await button('Edit date: 2026-12-21').click();
+    await button('Edit date: select 2026-12-23').click();
+    await page.getByRole('textbox',{name:'Edit description',exact:true}).fill('Corrected receipt four');
+    // A refresh of an unchanged row keeps this draft and re-reads the
+    // loaded page range without copying a previously appended page.
+    const refreshedSecondPage=page.waitForResponse(response=>{
+      const url=new URL(response.url());
+      return url.pathname.endsWith('/recent-source-weeks')&&url.searchParams.get('week')==='2026-12-21'
+        &&url.searchParams.get('offset')==='2'&&response.ok();
+    });
+    await button('Refresh').click();
+    await refreshedSecondPage;
+    assert.equal(await page.getByRole('textbox',{name:'Edit description',exact:true}).inputValue(),'Corrected receipt four');
+    assert.equal(await page.getByText('Gas · Receipt four · $10.00',{exact:true}).count(),1);
+    await button('Save changes').click();
+    await heading('Possible duplicate expense').waitFor();
+    await button('Review expense').click();
+    assert.equal(await page.getByRole('textbox',{name:'Edit description',exact:true}).inputValue(),'Corrected receipt four');
+    assert.equal(expenses.find(row=>row.id===41).entry_date,'2026-12-21');
+    await button('Save changes').click();
+    await heading('Possible duplicate expense').waitFor();
+    await button('Save anyway').click();
+    await page.getByText('Gas · Corrected receipt four · $10.00',{exact:true}).waitFor();
+    assert.equal(await page.getByText('Gas · Corrected receipt four · $10.00',{exact:true}).count(),1);
+    assert.deepEqual(edited.slice(1,4),[
+      ['expense',{entry:'41',date:'2026-12-23',category:'vehicle',amount:'10.00',note:'Corrected receipt four',tag:'Gas'}],
+      ['expense',{entry:'41',date:'2026-12-23',category:'vehicle',amount:'10.00',note:'Corrected receipt four',tag:'Gas'}],
+      ['expense',{entry:'41',date:'2026-12-23',category:'vehicle',amount:'10.00',note:'Corrected receipt four',tag:'Gas',confirm_duplicate:'yes'}],
+    ]);
+    assert.equal(expenses.length,5);
     await button('Mileage').click();
     await heading('Fixture').waitFor();
     await page.getByText('Fixture · Week ending 2026-12-20',{exact:true}).waitFor();
+    await button('Edit').click();
+    await button('Edit week ending: 2026-12-20').click();
+    await button('Edit week ending: select 2026-12-27').click();
+    await page.getByRole('textbox',{name:'Edit work miles',exact:true}).fill('6');
+    await page.getByRole('textbox',{name:'Edit total miles',exact:true}).fill('12');
+    await button('Save changes').click();
+    await page.getByText('Fixture · Week ending 2026-12-27',{exact:true}).waitFor();
+    assert.deepEqual(edited[4],['mileage',{person:'1',original_date:'2026-12-20',date:'2026-12-27',work_miles:'6',total_miles:'12'}]);
+    assert.equal(mileage.length,1);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
     assert.deepEqual(unexpected,[]);
     assert.deepEqual(errors,[]);
     await page.close();
   }
-  console.log('Recent groups: collapsed source totals, week totals and empty weeks, paged details, exact removal, mileage, and responsive layouts passed.');
+  console.log('Recent groups: collapsed source totals, week totals and empty weeks, paged details, exact removal, calendar/source/amount edits, duplicate expense confirmation, mileage edits, and responsive layouts passed.');
 } finally {
   await browser.close();
 }

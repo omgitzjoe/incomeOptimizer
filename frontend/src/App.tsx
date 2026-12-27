@@ -1,3 +1,4 @@
+import { CalendarDateField } from './CalendarDateField';
 import { useEffect, useRef, useState } from 'react';
 import type { ComponentProps, ComponentRef } from 'react';
 import { ActivityIndicator, AppState, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
@@ -5,7 +6,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
   acceptPreviewNotice, getPreviewNotice, PossibleDuplicateExpense, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, changePerson, renamePerson, remove, update,
 } from './api';
-import type { Dashboard, Kind, Period, Person, Reminder, Totals, VehicleTotal } from './api';
+import type { Dashboard, Kind, Mileage, Period, Person, Reminder, Totals, VehicleTotal } from './api';
 import { auth, createRecoveryAuth, emailCodeLength, existingAccountsOnly, socialProviders, takeSocialCallback } from './auth';
 import type { SocialProvider } from './auth';
 import { ExpenseTagField, IncomeSourceField } from './IncomeSourceField';
@@ -16,6 +17,8 @@ import { WeeklySheet } from './WeeklySheet';
 import { spreadsheetYear } from './reportDates';
 import { groupRecentRecords } from './recentRecordGroups';
 import { WeeklyRecentRecords } from './WeeklyRecentRecords';
+import { RecordEditor } from './RecordEditor';
+import type { RecordEditorMode } from './RecordEditor';
 import { FirstRunTutorial } from './FirstRunTutorial';
 import type { PracticeIncome } from './FirstRunTutorial';
 import { MedicaidCard, PreviewNoticeText } from './Benefits';
@@ -43,7 +46,7 @@ function tutorialSeen(key: string) {
 function rememberTutorial(key: string) {
   try { globalThis.localStorage?.setItem(key, '1'); } catch { /* Session-only fallback. */ }
 }
-type LedgerRow = { id: string; main: string; sub: string; groupCategory: string; groupName: string; groupId?: string; remove: Record<string, string> };
+type LedgerRow = { id: string; main: string; sub: string; groupCategory: string; groupName: string; groupId?: string; record: Mileage };
 
 function currentDate() {
   const now = new Date();
@@ -422,7 +425,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
   const [rateInput, setRateInput] = useState(federalMileageRate);
   const [byPerson, setByPerson] = useState(false);
   const [filterKind, setFilterKind] = useState<Kind>('income');
-  const [confirm, setConfirm] = useState<string>();
+  const [recentEditor, setRecentEditor] = useState<{ key: string; mode: RecordEditorMode }>();
   const [duplicateExpense, setDuplicateExpense] = useState<{ message: string; fields: Record<string, string> }>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<Message>();
@@ -517,7 +520,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
     return () => subscription.remove();
   }, [tab, household?.id, applied]);
   const selectTab = (next: Tab) => {
-    setTab(next); setHistoryFocus(undefined); setDuplicateExpense(undefined); setConfirm(undefined); setPendingPerson(undefined); setRenaming(undefined); setShowRemoved(false); setMessage(undefined);
+    setTab(next); setHistoryFocus(undefined); setDuplicateExpense(undefined); setRecentEditor(undefined); setPendingPerson(undefined); setRenaming(undefined); setShowRemoved(false); setMessage(undefined);
     scroll.current?.scrollTo({ y: 0, animated: false });
     if (['Overview', 'View History', 'Recent records'].includes(next)) refreshVisible();
   };
@@ -610,14 +613,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
     scroll.current?.scrollTo({ y: 0, animated: true });
   });
 
-  const deleteRecord = (record: Record<string, string>) => run(async () => {
-    if (!household) return;
-    await remove(household.id, filterKind, record);
-    setConfirm(undefined);
-    await committed('Record removed.');
-  });
-
-  const changeHistoryRecord = async (month: string, recordKind: Kind, action: 'update' | 'remove', fields: Record<string, string>) => {
+  const changeHistoryRecord = async (month: string | undefined, recordKind: Kind, action: 'update' | 'remove', fields: Record<string, string>) => {
     if (!household || lock.current) throw new Error('Wait for the current request to finish.');
     lock.current = true;
     loadGeneration.current++;
@@ -627,10 +623,12 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
       const notice = action === 'update' ? 'Record updated.' : 'Record removed.';
       try {
         const updated = await load(applied, household.id);
-        if (!updated.history_months?.includes(month)) tell(notice, false, false);
+        if ((month && !updated.history_months?.includes(month)) || (!month && recordKind === 'mileage')) tell(notice, false, false);
         return notice;
       } catch {
-        return notice + ' Use Refresh to reload your totals.';
+        const warning = notice + ' Use Refresh to reload your totals.';
+        if (!month && recordKind === 'mileage') tell(warning, true, false);
+        return warning;
       }
     } finally {
       lock.current = false;
@@ -682,7 +680,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
       groupCategory: 'mileage', groupName: row.person, groupId: String(row.person_id),
       main: milesText(row.work_miles, row.total_miles, row.business_use_pct) + ' · Work / total miles',
       sub: row.person + ' · Week ending ' + row.week_ending,
-      remove: { person: String(row.person_id), date: row.week_ending },
+      record: row,
     }));
 
   const ledgerGroups = groupRecentRecords(ledger);
@@ -848,9 +846,9 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
           {reportTools && <Panel>
             <Heading>Report settings</Heading>
             <View style={styles.row}>
-              <Field label="Start date" placeholder="YYYY-MM-DD" value={draft.start} maxLength={10}
+              <CalendarDateField label="Start date" value={draft.start} disabled={busy} rowLayout
                 change={(value) => setDraft({ ...draft, start: value })} onSubmit={runReport} submitDisabled={busy} />
-              <Field label="End date (inclusive)" placeholder="YYYY-MM-DD" value={draft.end} maxLength={10}
+              <CalendarDateField label="End date (inclusive)" value={draft.end} disabled={busy} rowLayout
                 change={(value) => setDraft({ ...draft, end: value })} onSubmit={runReport} submitDisabled={busy} />
             </View>
              <Button text="Run report" disabled={busy} onPress={runReport} />
@@ -936,8 +934,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
             <View style={styles.row}>{people.map((row) => <Button key={row.person_id} text={row.person_name}
               selected={person.person_id === row.person_id} variant="line" disabled={busy}
               onPress={() => setPersonId(row.person_id)} />)}</View>
-            <Field label={kind === 'mileage' ? 'Week ending' : 'Date'} value={date} change={setDate}
-              placeholder="YYYY-MM-DD" maxLength={10} />
+            <CalendarDateField label={kind === 'mileage' ? 'Week ending' : 'Date'} value={date} change={setDate} disabled={busy} />
             {kind === 'mileage' ? <>
               <Text style={styles.mute}>Enter one weekly total per person, across all vehicles.</Text>
               <View style={styles.row}>
@@ -973,12 +970,12 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
 
         {household && tab === 'Recent records' && <Panel>
           <Heading>Recent records</Heading>
-          <Text style={styles.mute}>{filterKind === 'mileage' ? 'Latest 25 mileage records, grouped by person.' : 'Expand a source to see weekly totals, then expand a week for its individual records.'}</Text>
+          <Text style={styles.mute}>{filterKind === 'mileage' ? 'Latest 25 mileage records, grouped by person.' : 'Expand a source and week to view, edit, or remove its individual records.'}</Text>
           <View style={styles.row}>{kinds.map((option) => <Button key={option} text={title[option]} variant="line"
-            selected={filterKind === option} disabled={busy} onPress={() => { setFilterKind(option); setConfirm(undefined); }} />)}</View>
+            selected={filterKind === option} disabled={busy} onPress={() => { setFilterKind(option); setRecentEditor(undefined); }} />)}</View>
           {filterKind !== 'mileage' ? <WeeklyRecentRecords key={household.id + ':' + filterKind}
             household={household.id} kind={filterKind} asOf={currentDate()} revision={data} locked={busy}
-            onRemove={(id) => deleteRecord({ entry: String(id) })} /> : <>
+            onChangeRecord={(recordKind, action, fields) => changeHistoryRecord(undefined, recordKind, action, fields)} /> : <>
           {!ledger.length && <Text style={styles.mute}>Nothing recorded yet.</Text>}
           {ledgerGroups.map((group) => <View key={group.key} style={screen.recordGroup}>
             <View style={screen.groupHeader}>
@@ -987,11 +984,11 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
             </View>
             {group.rows.map((row) => <View key={row.id} style={screen.record}>
               <View style={screen.recordText}><Text style={styles.label}>{row.main}</Text><Text style={styles.mute}>{row.sub}</Text></View>
-              {confirm === row.id ? <View style={styles.row}>
-                <Button text="Cancel" variant="line" disabled={busy} onPress={() => setConfirm(undefined)} />
-                <Button text="Confirm removal" variant="danger" disabled={busy}
-                  onPress={() => void deleteRecord(row.remove)} />
-              </View> : <Button text="Remove" variant="line" disabled={busy} onPress={() => setConfirm(row.id)} />}
+              <RecordEditor household={household.id} kind="mileage" row={row.record} locked={busy}
+                mode={recentEditor?.key === row.id ? recentEditor.mode : undefined}
+                onModeChange={next => setRecentEditor(next ? {key:row.id, mode:next} : undefined)}
+                onChangeRecord={(recordKind, action, fields) => changeHistoryRecord(undefined, recordKind, action, fields)} />
+
             </View>)}
           </View>)}
           </>}

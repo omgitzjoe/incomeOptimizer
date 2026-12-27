@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { addReminder, getReminders, removeReminder, skipReminder } from './api';
 import type { Kind, Reminder, ReminderList } from './api';
+import { IncomeSourceField } from './IncomeSourceField';
 import { Button, Field, Heading, Panel, useTheme } from './ui';
 
 const recordKinds: [Kind, string][] = [['income', 'Income'], ['expense', 'Business expense'], ['mileage', 'Mileage']];
@@ -149,10 +150,12 @@ export function ExpectedEntries({ household, people, asOf, revision, mode, onLog
         <Text style={styles.label}>Category</Text>
         <View style={styles.row}>{categories.map(([value, label]) => <Button key={value} text={label}
           variant="line" selected={category === value} disabled={disabled} onPress={() => { setCategory(value); setMatching(''); }} />)}</View>
-        <View style={styles.row}>
-          <Field label={kind === 'income' ? 'Expected income source' : 'Expected expense tag'} maxLength={120}
-            value={matching} change={setMatching} onSubmit={() => void save()} submitDisabled={saveDisabled} placeholder={kind === 'income' ? 'e.g. DoorDash' : 'e.g. Car insurance'} />
-        </View>
+        {kind === 'income' ? <IncomeSourceField key={household + ':' + category} household={household} category={category}
+          value={matching} change={setMatching} disabled={disabled} />
+          : <View style={styles.row}>
+            <Field label="Expected expense tag" maxLength={120}
+              value={matching} change={setMatching} onSubmit={() => void save()} submitDisabled={saveDisabled} placeholder="e.g. Car insurance" />
+          </View>}
         <Text style={styles.mute}>Use the same name you log on your records.</Text>
       </>}
       <Text style={styles.label}>How often?</Text>
