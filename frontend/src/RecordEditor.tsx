@@ -118,7 +118,7 @@ export function RecordEditor({ household, kind, row, locked, mode, onModeChange,
     </View>
   </View>;
 
-  return <View style={{ gap: 8, flexBasis: '100%', minWidth: 0 }}>
+  return <View style={{ gap: 8, width: '100%', minWidth: 0 }}>
     <SubmitFields submit={save} disabled={disabled || !!duplicate || missingSource}>
       <CalendarDateField label={kind === 'mileage' ? 'Edit week ending' : 'Edit date'} value={draft.date}
         change={value => change('date', value)} disabled={disabled || !!duplicate} />
