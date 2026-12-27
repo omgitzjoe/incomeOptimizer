@@ -37,6 +37,13 @@ class HouseholdRegressions(unittest.TestCase):
             saved = self.client.post("/api/v1" + self.root + "/income-sources",
                                      json={"category": payload["category"], "name": payload["note"]})
             self.assertIn(saved.status_code, (200, 201), saved.json)
+        if kind == "expense" and action != "/remove":
+            name = (payload.get("tag") or payload.get("note", "")).strip()
+            if name and payload.get("category") in ("vehicle","work"):
+                response = self.client.post("/api/v1" + self.root + "/expense-tags",
+                    json={"category":payload["category"],"name":name})
+                self.assertIn(response.status_code,(200,201),response.json)
+                payload["tag"] = name
         return self.request(self.root + f"/records/{kind}" + action, payload, status)
 
     def report(self, start="2024-02-01", end="2024-02-29", query=""):
@@ -257,7 +264,9 @@ class HouseholdRegressions(unittest.TestCase):
     def test_duplicate_fuel_alias_matches_legacy_untagged_refund(self):
         first = self.member("Recorded refund")
         second = self.member("Saw the same refund")
-        self.record("expense", first, category="vehicle", amount="-7.62", note="Gasoline")
+        with psycopg.connect() as conn:
+            conn.execute("""INSERT INTO income_optimizer.expense_entries(person_id,paid_on,kind,amount,description)
+                VALUES (%s,'2024-02-10','vehicle',-7.62,'Gasoline')""",(first,))
         warning = self.record("expense", second, category="vehicle", amount="-7.62",
                               tag=" FUEL ", note="Card credit", status=409)
         self.assertEqual(warning["code"], "POSSIBLE_DUPLICATE_EXPENSE")
@@ -285,15 +294,20 @@ class HouseholdRegressions(unittest.TestCase):
         self.assertEqual([r["entry_date"] for r in self.history(query="&kind=expense")["records"]],
                          ["2024-02-09", "2024-02-09"])
 
-    def test_legacy_expense_edit_keeps_tag_until_category_changes(self):
-        person = self.member("Editing from an older client")
+    def test_expense_edit_requires_saved_source_in_new_category(self):
+        person = self.member("Editing an older expense")
         self.record("expense", person, amount="62.25", tag="Insurance")
         entry = str(self.report()["expenses"][0]["id"])
-        self.record("expense", person, action="/update", status=200, entry=entry, amount="58")
+        fields = dict(entry=entry,date="2024-02-10",category="work",amount="58",note="Optional receipt")
+        path = self.root + "/records/expense/update"
+        self.request(path, fields, 400)
+        self.request(path, fields | {"tag":"Insurance"}, 200)
         self.assertEqual(self.report()["expenses"][0]["tag"], "Insurance")
-        self.record("expense", person, action="/update", status=200, entry=entry,
-                    category="vehicle", amount="58")
-        self.assertIsNone(self.report()["expenses"][0]["tag"])
+        self.request(path, fields | {"category":"vehicle","tag":"Insurance"}, 400)
+        self.request(self.root+"/expense-tags",{"category":"vehicle","name":"Insurance"},201)
+        self.request(path, fields | {"category":"vehicle","tag":"Insurance"}, 200)
+        updated = self.report()["expenses"][0]
+        self.assertEqual((updated["tag"],updated["kind"],updated["amount"]),("Insurance","vehicle","58.00"))
 
     def test_same_day_history_pagination_has_no_missing_or_repeated_receipts(self):
         person = self.member("High-volume receipt day")
@@ -337,7 +351,10 @@ class HouseholdRegressions(unittest.TestCase):
         other_root = f"/households/{other}"
         other_person = self.request(other_root + "/people", {"name": "Alex"}, 201)["id"]
         receipt = dict(date="2024-02-10", category="work", amount="18.25", tag="Rent", note="Studio")
+        self.request(self.root + "/expense-tags", {"category":"work","name":"Rent"},201)
         self.request(self.root + "/records/expense", receipt | {"person": person}, 201)
+        self.request(other_root + "/records/expense", receipt | {"person": str(other_person)}, 400)
+        self.request(other_root + "/expense-tags", {"category":"work","name":"Rent"},201)
         self.request(other_root + "/records/expense", receipt | {"person": str(other_person)}, 201)
         entry = self.report()["expenses"][0]["id"]
         self.request(other_root + "/records/expense/remove", {"entry": str(entry), "confirm": "yes"}, 400)
@@ -382,6 +399,7 @@ class HouseholdRegressions(unittest.TestCase):
                     matching_note="Car insurance", first_due=due, cadence="monthly")
         self.request(path, rule | {"record_category": "gig"}, 400)
         self.request(path, rule | {"matching_note": ""}, 400)
+        self.request(self.root+"/expense-tags",{"category":"vehicle","name":"Car insurance"},201)
         self.request(path, rule, 201)
         self.request(path, rule, 201)  # Retried request must not duplicate the rule.
         rows = self.request(path)
@@ -399,11 +417,15 @@ class HouseholdRegressions(unittest.TestCase):
         self.record("expense", person, due, category="vehicle", tag="car INSURANCE", note="Policy payment", amount="9")
         self.assertEqual(self.request(path)["reminders"][0]["status"], "upcoming")
 
+        self.request(self.root+"/expense-tags",{"category":"vehicle","name":"Fuel"},201)
         self.request(path, rule | {"label": "Old record", "matching_note": "Fuel"}, 201)
-        self.record("expense", person, due, category="vehicle", note="Fuel", amount="10")
+        with psycopg.connect() as conn:
+            conn.execute("""INSERT INTO income_optimizer.expense_entries(person_id,paid_on,kind,amount,description)
+                VALUES (%s,%s,'vehicle',10,'Fuel')""",(person,due))
         self.assertTrue(all(row["status"] == "upcoming" for row in self.request(path)["reminders"]))
 
         # Clearing this occurrence never marks future periods complete.
+        self.request(self.root+"/expense-tags",{"category":"vehicle","name":"Service"},201)
         self.request(path, rule | {"label": "Service", "matching_note": "Service"}, 201)
         service = next(row for row in self.request(path)["reminders"] if row["label"] == "Service")
         self.request(path + f"/{service['id']}/skip", {"due": today.isoformat()}, 400)
@@ -424,6 +446,7 @@ class HouseholdRegressions(unittest.TestCase):
         path = self.root + "/reminders"
         base = dict(person=person, cadence="weekly", first_due="2024-02-03")
         self.request(path, base | dict(label="Gig", kind="income", record_category="gig", matching_note="Orchard"), 201)
+        self.request(self.root+"/expense-tags",{"category":"vehicle","name":"Gas"},201)
         self.request(path, base | dict(label="Gas", kind="expense", record_category="vehicle", matching_note="Gas"), 201)
         self.record("income", person, "2024-02-03", category="paycheck", note="Orchard", amount="10")
         self.record("expense", person, "2024-02-03", category="vehicle", tag="Repairs", note="Gas", amount="12")
@@ -490,7 +513,12 @@ class HouseholdRegressions(unittest.TestCase):
             ("2026-12-23", "15.00", "", " GAS "),
             ("2026-12-24", "-2.50", "Gas", "Refund"),
         ]:
-            self.record("expense", person, on, category="vehicle", amount=amount, tag=tag, note=note)
+            if tag:
+                self.record("expense", person, on, category="vehicle", amount=amount, tag=tag, note=note)
+            else:
+                with psycopg.connect() as conn:
+                    conn.execute("""INSERT INTO income_optimizer.expense_entries(person_id,paid_on,kind,amount,description)
+                        VALUES (%s,%s,'vehicle',%s,%s)""",(person,on,amount,note))
         base = self.root + "/recent-source-weeks?kind=expense&as_of=2026-12-27"
         row, = self.request(base)["groups"]
         self.assertEqual((row["label"], row["total"], row["count"]), ("Gas", "35.00",4))
@@ -605,6 +633,7 @@ class HouseholdRegressions(unittest.TestCase):
                 person = str(self.request(root + "/people", {"name": "Fixture"}, 201)["id"])
                 rule = dict(person=person, kind="expense", record_category="vehicle", matching_note="Insurance",
                             label="Insurance", first_due=anchor, cadence=cadence)
+                self.request(root + "/expense-tags", {"category":"vehicle","name":"Insurance"},201)
                 self.request(root + "/reminders", rule, 201)
                 self.request(root + "/records/expense", dict(person=person, date=anchor, category="vehicle",
                              tag="Insurance", note="", amount="100"), 201)

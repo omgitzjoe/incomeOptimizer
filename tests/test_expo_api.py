@@ -9,7 +9,7 @@ from expo_api import create_api
 
 
 def fixture_post(client, path, **kwargs):
-    """Register each fictional income source before sending the original fixture write."""
+    """Register fictional record sources before sending the original fixture write."""
     data = kwargs.get("json")
     if isinstance(data, dict) and not kwargs.get("headers") and (
         path.endswith("/records/income") or path.endswith("/records/income/update")
@@ -17,6 +17,15 @@ def fixture_post(client, path, **kwargs):
         root = path.split("/records/income")[0]
         response = client.post(root + "/income-sources", json={"category": data["category"], "name": data["note"]})
         assert response.status_code in (200, 201), response.json
+    if isinstance(data, dict) and not kwargs.get("headers") and (
+        path.endswith("/records/expense") or path.endswith("/records/expense/update")
+    ) and data.get("category") in ("vehicle", "work"):
+        name = (data.get("tag") or data.get("note", "")).strip()
+        if name:
+            root = path.split("/records/expense")[0]
+            response = client.post(root + "/expense-tags", json={"category": data["category"], "name": name})
+            assert response.status_code in (200, 201), response.json
+            kwargs["json"] = data | {"tag": name}
     return client.post(path, **kwargs)
 
 
@@ -162,8 +171,10 @@ class ExpoAPI(unittest.TestCase):
         p2 = str(client.post(root + "/people", json={"name": "Two"}).json["id"])
         base = dict(person=p1, date="2026-02-12", category="vehicle", amount="11.49", tag="Gas", note="First receipt")
         duplicate = base | {"person": p2, "tag": "  fUeL ", "amount": "11.49", "note": "Second receipt"}
+        for category, tag in (("vehicle", "Gas"), ("vehicle", "Fuel"), ("vehicle", "Repairs"), ("work", "Fuel"), ("vehicle", "Gasoline"), ("vehicle", "Test toll plaza")):
+            self.assertEqual(client.post(root + "/expense-tags", json={"category": category, "name":tag}).status_code, 201)
         self.assertEqual(client.post(expense, json=base).status_code, 201)
-        for item in (duplicate, base, duplicate | {"tag": "", "note": "  gasoline  "}):
+        for item in (duplicate, base, duplicate | {"tag": "gasoline", "note": "Receipt"}):
             warning = client.post(expense, json=item)
             self.assertEqual(warning.status_code, 409)
             self.assertEqual(warning.json["code"], "POSSIBLE_DUPLICATE_EXPENSE")
@@ -181,14 +192,17 @@ class ExpoAPI(unittest.TestCase):
         self.assertEqual(client.post(expense + "/update", json=edit | {"confirm_duplicate": "yes"}).status_code, 200)
         self.assertEqual(client.post(expense + "/update", json=edit | {"note": "Corrected receipt"}).status_code, 200)
 
-        isolated = base | {"date": "2026-02-19", "tag": "", "note": "Test toll   plaza"}
-        self.assertEqual(client.post(expense, json=isolated).status_code, 201)
-        self.assertEqual(client.post(expense, json=isolated | {"person": p2, "note": "test toll plaza"}).status_code, 409)
+        isolated = base | {"date": "2026-02-19", "tag": "Test toll plaza", "note": "Test toll receipt"}
+        # Historical untagged records retain their original descriptions.
+        with psycopg.connect() as conn:
+            conn.execute("""INSERT INTO income_optimizer.expense_entries(person_id,paid_on,kind,amount,description)
+                VALUES (%s,%s,'vehicle',11.49,'Test toll   plaza')""", (p1, isolated["date"]))
+        self.assertEqual(client.post(expense, json=isolated | {"person": p2}).status_code, 409)
         self.assertEqual(client.post(root + f"/people/{p1}/archive", json={"confirm": "yes"}).status_code, 200)
         self.assertEqual(client.post(expense, json=isolated | {"person": p2}).status_code, 201)
 
         # The same expense in another household never triggers this warning.
-        self.assertEqual(client.post("/api/v1/households/1/records/expense",
+        self.assertEqual(fixture_post(client, "/api/v1/households/1/records/expense",
             json=isolated | {"person": "1"}).status_code, 201)
 
         # Two first writes racing through separate database sessions cannot both
@@ -218,13 +232,53 @@ class ExpoAPI(unittest.TestCase):
         found = next(row for row in client.get(history).json["records"] if row["tag"] == "Fixture gas")
         self.assertEqual(found["note"], "")
         edited = {**record, "entry": str(found["id"]), "tag": "Fixture repair", "note": "Receipt note"}
-        self.assertEqual(client.post(expenses + "/update", json=edited).status_code, 200)
+        self.assertEqual(client.post(expenses + "/update", json=edited).status_code, 400)
+        self.assertEqual(post("vehicle", "Fixture repair").status_code, 201)
+        self.assertEqual(client.post(expenses + "/update", json=edited | {"tag":"FIXTURE REPAIR"}).status_code, 200)
         row = next(row for row in client.get(history).json["records"] if row["id"] == found["id"])
         self.assertEqual((row["tag"], row["note"], row["amount"]), ("Fixture repair", "Receipt note", "12.50"))
-        self.assertEqual(client.post(expenses + "/update", json=edited | {"tag": ""}).status_code, 200)
+        self.assertEqual(client.post(expenses + "/update", json=edited | {"tag": ""}).status_code, 400)
+        self.assertEqual(client.post(expenses + "/update", json=edited | {"tag":"Fixture rent"}).status_code, 400)
+        self.assertEqual(client.post(expenses, json=record | {"tag":"Unregistered", "note":"Receipt"}).status_code, 400)
         row = next(row for row in client.get(history).json["records"] if row["id"] == found["id"])
-        self.assertIsNone(row["tag"])
+        self.assertEqual(row["tag"], "Fixture repair")
         self.assertEqual(row["note"], "Receipt note")
+
+    def test_expense_source_backfill_and_recurring_rules(self):
+        from pathlib import Path
+        client = create_api().test_client()
+        hid = client.post("/api/v1/households", json={"name":"Expense source migration fixture"}).json["id"]
+        root = f"/api/v1/households/{hid}"
+        pid = client.post(root + "/people", json={"name":"Fixture payer"}).json["id"]
+        tags = root + "/expense-tags"
+        self.assertEqual(client.post(tags, json={"category":"vehicle","name":"Gas"}).status_code,201)
+        with psycopg.connect() as conn:
+            conn.execute("""INSERT INTO income_optimizer.expense_entries(person_id,paid_on,kind,amount,description,tag)
+                VALUES (%s,'2026-01-02','vehicle',12.34,'Receipt detail','GAS'),
+                       (%s,'2026-01-03','vehicle',34.56,'Another receipt','Repairs'),
+                       (%s,'2026-01-04','vehicle',-5.25,'Private legacy description',NULL)""",(pid,pid,pid))
+            conn.execute("""INSERT INTO income_optimizer.entry_reminders
+                (person_id,label,kind,matching_note,cadence,first_due,record_category)
+                VALUES (%s,'Expected service','expense','Service','monthly','2026-01-04','vehicle')""",(pid,))
+        history = root + "/history/2026-01?kind=expense&end=2026-01-31"
+        before = client.get(history).json
+        for _ in range(2):
+            with psycopg.connect(autocommit=True) as conn:
+                conn.execute(Path("db/expense_source_backfill.sql").read_text())
+        self.assertEqual(client.get(history).json,before)
+        self.assertCountEqual(client.get(tags+"?category=vehicle").json["sources"],["Gas","Repairs","Service"])
+        self.assertEqual(client.get(tags+"?category=work").json["sources"],[])
+        rule = dict(person=str(pid),kind="expense",record_category="vehicle",matching_note="Unregistered source",
+                    label="Expected payment",cadence="weekly")
+        self.assertEqual(client.post(root+"/reminders",json=rule).status_code,400)
+        self.assertEqual(client.post(root+"/reminders",json=rule | {"matching_note":"sErViCe"}).status_code,201)
+        self.assertTrue(any(r["matching_note"]=="Service" and r["rolling"] for r in client.get(root+"/reminders").json["reminders"]))
+        legacy = next(row for row in before["records"] if row["tag"] is None)
+        edit = dict(entry=str(legacy["id"]), date=legacy["entry_date"], category="vehicle",amount=legacy["amount"],note=legacy["note"])
+        self.assertEqual(client.post(root+"/records/expense/update",json=edit).status_code,400)
+        self.assertEqual(client.post(root+"/records/expense/update",json=edit|{"tag":"Gas"}).status_code,200)
+        fixed = next(row for row in client.get(history).json["records"] if row["id"]==legacy["id"])
+        self.assertEqual((fixed["amount"],fixed["note"],fixed["entry_date"],fixed["tag"]),(legacy["amount"],legacy["note"],legacy["entry_date"],"Gas"))
 
     def test_saved_income_sources_are_reusable_and_category_scoped(self):
         client = create_api().test_client()
@@ -578,11 +632,11 @@ class ExpoAPI(unittest.TestCase):
         root = f"/api/v1/households/{household}"
         person = str(client.post(root + "/people", json={"name": "Fixture driver"}).json["id"])
         expense = dict(person=person, date="2026-01-03", category="work", amount="20", note="Tools")
-        self.assertEqual(client.post(root + "/records/expense", json=expense).status_code, 201)
+        self.assertEqual(fixture_post(client, root + "/records/expense", json=expense).status_code, 201)
         report = f"/api/v1/dashboard?start=2026-01-01&end=2026-02-21&household={household}"
         entry = str(client.get(report).json["expenses"][0]["id"])
         self.assertEqual(client.post(root + "/records/expense/update", json=expense | {
-            "entry": entry, "amount": "25.50", "note": "Invoice",
+            "entry": entry, "amount": "25.50", "note": "Invoice", "tag": "Tools",
         }).status_code, 200)
         mile = dict(person=person, date="2026-01-03", work_miles="10", total_miles="20")
         for d in ("2026-01-03", "2026-01-10"):

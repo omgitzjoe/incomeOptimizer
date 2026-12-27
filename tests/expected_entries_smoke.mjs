@@ -50,7 +50,8 @@ try {
       if (path === '/benefits/household') return route.fulfill({json:{enabled:true,state:'ID',household_size:1,verified_states:['ID']}});
       if (path === '/households/1/benefits/summary') return route.fulfill({json:{configured:false,periods:[]}});
       if (path === '/households/1/reminders') return route.fulfill({json:{enabled:true,structured:true,rolling:true,reminders:warnings}});
-      if (path === '/households/1/expense-tags') return route.fulfill({json:{sources:[]}});
+      if (path === '/households/1/expense-tags') return route.fulfill({json:{sources:['Car insurance']}});
+      if (path === '/households/1/recent-source-weeks') return route.fulfill({json:{start:'2026-09-28',end:today,groups:[]}});
       if (path === '/households/1/income-sources') return route.fulfill({json:{sources:['Fixture payroll']}});
     }
     unexpected.push(path); return route.fulfill({status:404,json:{}});
@@ -64,10 +65,12 @@ try {
   await button('Profile').click();
   await heading('Recurring entries').waitFor();
   await button('Add expected entry').click();
-  await page.getByRole('textbox',{name:'Expected expense tag',exact:true}).fill('Car insurance');
+  assert.equal(await button('Save expected entry').isDisabled(),true);
+  await button('Choose expense source ▾').click();
+  await button('Car insurance').click();
   await button('Every 3 months').click();
   assert.equal(await page.getByRole('textbox',{name:'First expected date',exact:true}).count(),0);
-  await page.getByRole('textbox',{name:'Expected expense tag',exact:true}).press('Enter');
+  await button('Save expected entry').click();
   await see('Expected entry saved.');
   assert.deepEqual(mutations[0],['/households/1/reminders',{person:'1',kind:'expense',record_category:'vehicle',matching_note:'Car insurance',label:'Car insurance',cadence:'quarterly'}]);
   await button('Add expected entry').click();
