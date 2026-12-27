@@ -177,11 +177,11 @@ export function getMonthStatement(household: number, month: string, end: string)
 
 export type Reminder = {
   id: number; person_id: number; person: string; label: string; kind: Kind;
-  matching_note: string; record_category?: string | null;
+  matching_note: string; record_category?: string | null; rolling?: boolean;
   cadence: 'weekly' | 'biweekly' | 'monthly' | 'quarterly' | 'semiannual' | 'yearly'; first_due: string;
   status: 'upcoming' | 'due_today' | 'overdue'; due: string; open_due: string | null;
 };
-export type ReminderList = { enabled: boolean; structured?: boolean; reminders: Reminder[] };
+export type ReminderList = { enabled: boolean; structured?: boolean; rolling?: boolean; reminders: Reminder[] };
 const reminderPath = (household: number) => `/households/${household}/reminders`;
 const reminderDate = (asOf: string) => '?' + new URLSearchParams({ as_of: asOf });
 export const getReminders = (household: number, asOf: string) =>

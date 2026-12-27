@@ -488,7 +488,7 @@ def create_api(*, owner_preview=False):
                 return jsonify(list_reminders(conn, household_id, reminder_date()))
             if not reminders_configured(conn):
                 return jsonify(error="Reminders aren’t enabled."), 404
-            create_reminder(conn, household_id, body())
+            create_reminder(conn, household_id, body(), reminder_date())
         return jsonify(saved=True), 201
 
     @app.post("/api/v1/households/<household>/reminders/<reminder>/<action>")

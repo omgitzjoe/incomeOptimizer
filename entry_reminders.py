@@ -35,6 +35,32 @@ def deadline_window(anchor, cadence, as_of):
     return due, occurrence(anchor, cadence, count - 1) + timedelta(days=1), occurrence(anchor, cadence, count + 1)
 
 
+def sunday_on_or_before(value):
+    return value - timedelta(days=(value.weekday() + 1) % 7)
+
+
+def sunday_on_or_after(value):
+    return value + timedelta(days=(6 - value.weekday()) % 7)
+
+
+def sunday_lookback(row, as_of):
+    """Weekly review, looking back one frequency interval from Sunday.
+
+    The app can also recognize a real record logged after Sunday's cutoff.
+    A dismissal suppresses checks for one complete frequency interval.
+    """
+    sunday = sunday_on_or_before(as_of)
+    next_sunday = sunday + timedelta(days=7)
+    if sunday < row["first_due"]:
+        return None, None, row["first_due"]
+    skipped = row["skipped_through"]
+    if skipped:
+        resume = sunday_on_or_after(occurrence(skipped, row["cadence"], 1))
+        if sunday < resume:
+            return None, None, resume
+    return sunday, occurrence(sunday, row["cadence"], -1), next_sunday
+
+
 def configured(conn):
     return conn.execute("SELECT to_regclass('income_optimizer.entry_reminders') IS NOT NULL AS present").fetchone()["present"]
 
@@ -44,6 +70,14 @@ def structured_configured(conn):
         SELECT EXISTS (SELECT FROM information_schema.columns
           WHERE table_schema='income_optimizer' AND table_name='entry_reminders'
             AND column_name='record_category') AS present
+    """).fetchone()["present"]
+
+
+def rolling_configured(conn):
+    return conn.execute("""
+        SELECT EXISTS (SELECT FROM information_schema.columns
+          WHERE table_schema='income_optimizer' AND table_name='entry_reminders'
+            AND column_name='rolling') AS present
     """).fetchone()["present"]
 
 
@@ -87,10 +121,12 @@ def list_reminders(conn, household, as_of):
     """, (household,)).fetchall()
     result = []
     for row in rows:
-        due, start, next_due = deadline_window(row["first_due"], row["cadence"], as_of)
+        rolling = row.get("rolling", False)
+        due, start, next_due = (sunday_lookback(row, as_of) if rolling
+                                else deadline_window(row["first_due"], row["cadence"], as_of))
         status = "upcoming"
-        if due and (not row["skipped_through"] or row["skipped_through"] < due):
-            if not matching_record(conn, row, start, due):
+        if due and (rolling or not row["skipped_through"] or row["skipped_through"] < due):
+            if not matching_record(conn, row, start, as_of if rolling else due):
                 status, next_due = ("overdue" if due < as_of else "due_today"), due
         result.append(dict(row, status=status, due=next_due, open_due=due if status != "upcoming" else None))
     result.sort(key=lambda row: (row["status"] == "upcoming", row["due"], row["id"]))
@@ -102,10 +138,10 @@ def list_reminders(conn, household, as_of):
             SELECT checked_for, missing_count FROM income_optimizer.reminder_sunday_checks
             WHERE household_id=%s AND checked_for BETWEEN %s AND %s AND missing_count>0
         """, (household, as_of - timedelta(days=6), as_of)).fetchone()
-    return dict(enabled=True, structured=structured_configured(conn), reminders=result, sunday_check=sunday_check)
+    return dict(enabled=True, structured=structured_configured(conn), rolling=rolling_configured(conn), reminders=result, sunday_check=sunday_check)
 
 
-def create_reminder(conn, household, form):
+def create_reminder(conn, household, form, as_of=None):
     person = person_in_household(conn, form, household)
     title = label(form.get("label", ""), "a reminder name")
     if len(title) > 80:
@@ -113,7 +149,12 @@ def create_reminder(conn, household, form):
     kind, cadence = form.get("kind"), form.get("cadence")
     if kind not in (*ENTRY_TABLES, "mileage") or cadence not in CADENCES:
         raise InputError("Choose a record type and schedule.")
-    due = day(form.get("first_due", ""))
+    # Older API clients can still send a fixed first_due. New rule setup
+    # has no expected date; the next Sunday (including today) is automatic.
+    rolling = not form.get("first_due")
+    if rolling and not rolling_configured(conn):
+        raise InputError("Automatic Sunday checks are not available yet.")
+    due = sunday_on_or_after(as_of or date.today()) if rolling else day(form["first_due"])
     if not date(2000, 1, 1) <= due <= date(2099, 12, 31):
         raise InputError("Choose a deadline from 2000 through 2099.")
     matching = form.get("matching_note", "").strip() if kind != "mileage" else ""
@@ -127,14 +168,22 @@ def create_reminder(conn, household, form):
             raise InputError("Choose a category and enter the expected source or tag.")
         if not structured_configured(conn):
             raise InputError("Expected source and tag matching is not available yet.")
+    if rolling and kind != "mileage" and not category:
+        raise InputError("Choose a category and enter the expected source or tag.")
     conn.execute("SELECT pg_advisory_xact_lock(%s::bigint)", (household,))
-    if category and conn.execute("""
+    if rolling and conn.execute("""
+        SELECT 1 FROM income_optimizer.entry_reminders
+        WHERE person_id=%s AND kind=%s AND record_category IS NOT DISTINCT FROM %s
+          AND lower(matching_note)=lower(%s) AND cadence=%s AND rolling
+    """, (person, kind, category or None, matching, cadence)).fetchone():
+        return
+    if not rolling and category and conn.execute("""
         SELECT 1 FROM income_optimizer.entry_reminders
         WHERE person_id=%s AND kind=%s AND record_category=%s AND lower(matching_note)=lower(%s)
           AND cadence=%s AND first_due=%s
     """, (person, kind, category, matching, cadence, due)).fetchone():
         return
-    if kind == "mileage" and conn.execute("""
+    if not rolling and kind == "mileage" and conn.execute("""
         SELECT 1 FROM income_optimizer.entry_reminders
         WHERE person_id=%s AND kind='mileage' AND cadence=%s AND first_due=%s
     """, (person, cadence, due)).fetchone():
@@ -145,7 +194,12 @@ def create_reminder(conn, household, form):
     """, (household,)).fetchone()["count"]
     if count >= 20:
         raise InputError("Remove an existing reminder before adding another.")
-    if category:
+    if rolling:
+        conn.execute("""
+            INSERT INTO income_optimizer.entry_reminders(person_id,label,kind,matching_note,cadence,first_due,record_category,rolling)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,true)
+        """, (person, title, kind, matching, cadence, due, category or None))
+    elif category:
         conn.execute("""
             INSERT INTO income_optimizer.entry_reminders(person_id,label,kind,matching_note,cadence,first_due,record_category)
             VALUES (%s,%s,%s,%s,%s,%s,%s)
