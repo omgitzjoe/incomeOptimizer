@@ -66,7 +66,7 @@ try {
   await page.getByRole('textbox',{name:'Expected expense tag',exact:true}).fill('Car insurance');
   await button('Every 3 months').click();
   assert.equal(await page.getByRole('textbox',{name:'First expected date',exact:true}).count(),0);
-  await button('Save expected entry').click();
+  await page.getByRole('textbox',{name:'Expected expense tag',exact:true}).press('Enter');
   await see('Expected entry saved.');
   assert.deepEqual(mutations[0],['/households/1/reminders',{person:'1',kind:'expense',record_category:'vehicle',matching_note:'Car insurance',label:'Car insurance',cadence:'quarterly'}]);
   await button('Add expected entry').click();

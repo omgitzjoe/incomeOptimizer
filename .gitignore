@@ -14,3 +14,5 @@ frontend/node_modules/
 frontend/.expo/
 frontend/dist/
 frontend/dist-android/
+
+frontend/dist-auth-test/

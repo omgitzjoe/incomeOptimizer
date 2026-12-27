@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { compareMedicaid, dollars, getAutomaticBenefits, getMedicaidReference, readBenefitsHousehold } from './api';
 import type { BenefitsPeriod, MedicaidComparison, MedicaidReference } from './api';
@@ -40,14 +40,16 @@ export function StatePicker({ value, onChange, disabled, onOpen, label }: {
   const queryText = query.trim().toLowerCase();
   const matches = queryText ? states.filter(([code, name]) =>
     code.toLowerCase() === queryText || name.toLowerCase().startsWith(queryText)).slice(0, 8) : [];
+  const choose = (code: string) => { onChange(code); setOpen(false); onOpen?.(false); };
   return <>
     <Button text={label ?? (current ? 'Change state' : 'Choose your state')} variant="line" disabled={disabled} expanded={open}
       onPress={() => { setOpen(!open); setQuery(''); onOpen?.(!open); }} />
     {open && <>
-      <Field label="Search for a state" value={query} change={setQuery} placeholder="State name or postal code" maxLength={24} />
+      <Field label="Search for a state" value={query} change={setQuery} placeholder="State name or postal code" maxLength={24}
+        onSubmit={() => choose(matches[0][0])} submitDisabled={disabled || matches.length !== 1} />
       {queryText && !matches.length && <Text style={styles.mute}>No matching state.</Text>}
       <View style={styles.row}>{matches.map(([code, name]) => <Button key={code} text={name} variant="line" disabled={disabled}
-        onPress={() => { onChange(code); setOpen(false); onOpen?.(false); }} />)}</View>
+        onPress={() => choose(code)} />)}</View>
     </>}
   </>;
 }
@@ -237,7 +239,11 @@ export function MedicaidCard({ asOf, householdId, refreshToken, openProfile, ope
   const result = manual?.key === estimateKey ? manual.comparison : undefined;
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const compareDisabled = busy || choosing || !state || unsupported || !month.trim() || !size.trim() || !income.trim();
+  const compareLock = useRef(false);
   const compare = async () => {
+    if (compareDisabled || compareLock.current) return;
+    compareLock.current = true;
     setBusy(true);
     setMessage('');
     setManual(undefined);
@@ -246,7 +252,7 @@ export function MedicaidCard({ asOf, householdId, refreshToken, openProfile, ope
       setManual({ key: estimateKey, comparison });
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not check the limit.');
-    } finally { setBusy(false); }
+    } finally { compareLock.current = false; setBusy(false); }
   };
   const referenceState = edit ? state : saved?.state;
   const detail = automatic.find((item) => item.month === expanded);
@@ -296,12 +302,12 @@ export function MedicaidCard({ asOf, householdId, refreshToken, openProfile, ope
       <Text style={styles.mute}>These inputs are only for this estimate. To update your saved household, go to Profile.</Text>
       <Text style={styles.mute}>Use gross pay before withholding. Manual estimates are optional.</Text>
       <View style={styles.row}>
-        {state && !unsupported && <Field label="Month (YYYY-MM)" value={month} change={(v) => {setMonth(v); setManual(undefined);}} maxLength={7} />}
-        <Field label="Medicaid household size" value={size} change={(v) => {setSize(v); setManual(undefined);}} keyboardType="number-pad" maxLength={3} />
-        {state && !unsupported && <Field label="Countable monthly income ($)" value={income} change={(v) => {setIncome(v); setManual(undefined);}} keyboardType="decimal-pad" maxLength={16} />}
+        {state && !unsupported && <Field label="Month (YYYY-MM)" value={month} change={(v) => {setMonth(v); setManual(undefined);}} maxLength={7} onSubmit={() => void compare()} submitDisabled={compareDisabled} />}
+        <Field label="Medicaid household size" value={size} change={(v) => {setSize(v); setManual(undefined);}} keyboardType="number-pad" maxLength={3} onSubmit={() => void compare()} submitDisabled={compareDisabled} />
+        {state && !unsupported && <Field label="Countable monthly income ($)" value={income} change={(v) => {setIncome(v); setManual(undefined);}} keyboardType="decimal-pad" maxLength={16} onSubmit={() => void compare()} submitDisabled={compareDisabled} />}
       </View>
       <View style={styles.row}>
-        <Button text="Compare manual estimate" disabled={busy || choosing || !state || unsupported || !month.trim() || !size.trim() || !income.trim()} onPress={() => void compare()} />
+        <Button text="Compare manual estimate" disabled={compareDisabled} onPress={() => void compare()} />
       </View>
       {message && <Text accessibilityRole="alert" style={styles.text}>{message}</Text>}
       <Button text="Hide manual estimate" variant="line" disabled={busy} onPress={() => {setEdit(false); setChoosing(false);}} />

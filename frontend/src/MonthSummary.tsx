@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { dollars, entryLabel, PossibleDuplicateExpense, kinds, monthRecords } from './api';
 import type { Kind, MonthlyRecord, Period, Totals } from './api';
 import { ExpenseTagField } from './IncomeSourceField';
-import { Button, ExpenseDuplicatePrompt, Field, palettes, useTheme } from './ui';
+import { Button, ExpenseDuplicatePrompt, Field, SubmitFields, palettes, useTheme } from './ui';
 import type { Palette } from './ui';
 
 const names: Record<Kind, string> = { income: 'Income', expense: 'Expenses', mileage: 'Mileage' };
@@ -147,7 +147,7 @@ export function MonthSummary({ title, month, totals, household, period, revision
             <Text style={styles.label}>{entryLabel(row)} · {dollars(row.amount)}</Text>
             <Text style={styles.mute}>{row.entry_date} · {row.person} · {category[row.kind] || row.kind}</Text>
           </>}
-          {draft ? <>
+          {draft ? <SubmitFields submit={() => void mutate('update', row, draft)} disabled={locked || mutating || !!duplicateExpense}>
             <Field label={kind === 'mileage' ? 'Edit week ending' : 'Edit date'} value={draft.date}
               change={(value) => change('date', value)} placeholder="YYYY-MM-DD" maxLength={10} />
             {kind === 'mileage' ? <View style={styles.row}>
@@ -166,10 +166,10 @@ export function MonthSummary({ title, month, totals, household, period, revision
               <Field label={kind === 'income' ? 'Edit source' : 'Edit description'} value={draft.note} change={(value) => change('note', value)} />
             </>}
             <View style={styles.row}>
-              <Button text="Save changes" disabled={locked || mutating} onPress={() => void mutate('update', row, draft)} />
+              <Button text="Save changes" disabled={locked || mutating || !!duplicateExpense} onPress={() => void mutate('update', row, draft)} />
               <Button text="Cancel" variant="line" disabled={locked || mutating} onPress={resetEditor} />
             </View>
-          </> : <View style={styles.row}>
+          </SubmitFields> : <View style={styles.row}>
             {confirm === key ? <>
               <Button text="Confirm removal" variant="danger" disabled={locked || mutating} onPress={() => void mutate('remove', row)} />
               <Button text="Cancel" variant="line" disabled={locked || mutating} onPress={resetEditor} />

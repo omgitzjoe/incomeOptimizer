@@ -79,7 +79,7 @@ function SavedLabelField({ household, category, value, change, disabled, expense
     </View>}
     {manual && <>
       <Field label={expense ? 'Tag' : 'Source'} value={value} maxLength={120} change={change}
-        placeholder={expense ? 'Enter a tag' : 'Employer, client, gift, reward…'} />
+        placeholder={expense ? 'Enter a tag' : 'Employer, client, gift, reward…'} submitDisabled={disabled || saving} />
       <View style={styles.row}>
         <Button text={saving ? `Saving ${term}…` : `Save to ${term} list`} variant="line"
           disabled={disabled || saving || loading || !value.trim()} onPress={() => void save()} />

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ComponentProps, ComponentRef } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
   acceptPreviewNotice, getPreviewNotice, PossibleDuplicateExpense, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, changePerson, renamePerson, remove, update,
@@ -21,7 +21,7 @@ import type { PracticeIncome } from './FirstRunTutorial';
 import { MedicaidCard, PreviewNoticeText } from './Benefits';
 import { ProfilePreferences } from './ProfilePreferences';
 import { ExpectedEntries } from './ExpectedEntries';
-import { ExpenseDuplicatePrompt, AppearanceSwitch, Button, Field, Heading, Panel, ThemeProvider, palettes, useTheme } from './ui';
+import { ExpenseDuplicatePrompt, AppearanceSwitch, Button, Field, Heading, Panel, SubmitFields, ThemeProvider, palettes, useTheme } from './ui';
 import type { Palette } from './ui';
 
 const federalMileageRate = '0.76';
@@ -320,6 +320,13 @@ function AccountGate() {
   const newPassword = step === 'signup' || step === 'new-password';
   const verifying = step === 'signup-code' || step === 'reset-code';
   const allowNew = password.length >= minPasswordLength && password === confirm;
+  const validAddress = validEmail.test(email.trim());
+  const authDisabled = busy || (step === 'login' ? !validAddress || !password
+    : step === 'signup' ? !validAddress || !allowNew || existingAccountsOnly
+    : step === 'reset' ? !validAddress || seconds > 0
+    : verifying ? code.length !== emailCodeLength : !allowNew);
+  const submitAuth = step === 'login' ? login : step === 'signup' ? signup
+    : step === 'reset' ? () => reset(email.trim()) : verifying ? verify : savePassword;
   return <SafeAreaView style={screen.root}>
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={screen.authScroll}>
       <View style={screen.authContent}>
@@ -332,7 +339,7 @@ function AccountGate() {
           {userId ? <>
             <Button text="Open my household" disabled={busy} onPress={() => void run(finish)} />
             <AuthAction label="Sign out" disabled={busy} onPress={signOut} />
-          </> : <>
+          </> : <SubmitFields submit={submitAuth} disabled={authDisabled}>
             {(step === 'login' || step === 'signup' || step === 'reset') &&
               <AuthField label="Email address" value={email} change={setEmail} keyboardType="email-address"
                 maxLength={254} autoComplete="email" />}
@@ -351,16 +358,16 @@ function AccountGate() {
               <AuthField label={`Email code (${emailCodeLength} digits)`} value={code}
                 change={(value) => setCode(value.replace(/\D/g, '').slice(0, emailCodeLength))}
                 maxLength={emailCodeLength} keyboardType="number-pad" autoComplete="one-time-code" />
-              <Button text="Verify code" disabled={busy || code.length !== emailCodeLength} onPress={verify} />
+              <Button text="Verify code" disabled={authDisabled} onPress={submitAuth} />
               <AuthAction label={seconds ? `Resend in ${seconds}s` : 'Resend code'}
                 disabled={busy || seconds > 0} onPress={step === 'reset-code' ? () => reset(target) : resendSignup} />
             </>}
-            {step === 'signup' && <Button text="Create account" disabled={busy || !validEmail.test(email.trim()) || !allowNew} onPress={signup} />}
-            {step === 'reset' && <Button text="Send reset code" disabled={busy || !validEmail.test(email.trim()) || seconds > 0}
-              onPress={() => reset(email.trim())} />}
-            {step === 'new-password' && <Button text="Save new password" disabled={busy || !allowNew} onPress={savePassword} />}
+            {step === 'signup' && <Button text="Create account" disabled={authDisabled} onPress={submitAuth} />}
+            {step === 'reset' && <Button text="Send reset code" disabled={authDisabled}
+              onPress={submitAuth} />}
+            {step === 'new-password' && <Button text="Save new password" disabled={authDisabled} onPress={submitAuth} />}
             {step === 'login' ? <>
-              <Button text="Sign in" disabled={busy || !validEmail.test(email.trim()) || !password} onPress={login} />
+              <Button text="Sign in" disabled={authDisabled} onPress={submitAuth} />
               <View style={screen.authActions}>
                 <AuthAction label="Forgot password?" disabled={busy} onPress={() => next('reset')} />
                 {!existingAccountsOnly && <AuthAction label="Create an account" disabled={busy} onPress={() => next('signup')} />}
@@ -371,7 +378,7 @@ function AccountGate() {
                   variant="line" disabled={busy} onPress={() => social(provider)} />)}
               </View>}
             </> : <AuthAction label="Back to sign in" disabled={busy} onPress={back} />}
-          </>}
+          </SubmitFields>}
           {busy && <ActivityIndicator accessibilityLabel="Working" color={color.accent} />}
           {notice && <Text accessibilityRole="alert" style={styles.text}>{notice}</Text>}
           {error && <Text accessibilityRole="alert" style={screen.errorText}>{error}</Text>}
@@ -421,6 +428,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
   const [message, setMessage] = useState<Message>();
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const lock = useRef(false);
+  const loadGeneration = useRef(0);
 
   const household = data?.selected;
   // Recent arrays are household-wide, not restricted by the selected report dates.
@@ -437,6 +445,10 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
     (actualExpenses == null || Number(mileageExpenses) > Number(actualExpenses));
   const sameEstimate = bothAvailable && Number(actualExpenses) === Number(mileageExpenses);
   const person = people.find((row) => row.person_id === personId) || people[0];
+  const recordDisabled = busy || !!duplicateExpense || !person || !date.trim() ||
+    (kind === 'mileage' ? !work.trim() || !total.trim()
+      : !amount.trim() || (kind === 'income' ? !note.trim() : !expenseTag.trim() && !note.trim()));
+
   const clear = () => { setAmount(''); setNote(''); setExpenseTag(''); setWork(''); setTotal(''); };
   const tell = (text: string, error = false, toTop = true) => {
     setMessage({ text, error });
@@ -444,15 +456,19 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
   };
 
   const load = async (period: Period, id?: number) => {
+    const generation = ++loadGeneration.current;
     const result = await getDashboard(period, id);
-    setData(result);
-    setApplied(period);
+    if (generation === loadGeneration.current) {
+      setData(result);
+      setApplied(period);
+    }
     return result;
   };
 
   const run = async (action: () => Promise<unknown>) => {
     if (lock.current) return;
     lock.current = true;
+    loadGeneration.current++;
     setBusy(true);
     setMessage(undefined);
     try {
@@ -475,9 +491,35 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
   };
 
   useEffect(() => { void run(() => load(initialPeriod)); }, []);
+  // A different device can save while this one is open. Refresh when a data
+  // view is revisited or the app comes back to the foreground, without
+  // resetting a draft or allowing an older read to overwrite a newer write.
+  const refreshVisible = () => {
+    if (!household || lock.current) return;
+    const nextGeneration = loadGeneration.current + 1;
+    void load(applied, household.id).catch(() => {
+      if (nextGeneration === loadGeneration.current) {
+        setMessage({ text: 'Could not refresh your totals. Use Refresh to try again.', error: true });
+      }
+    });
+  };
+  useEffect(() => {
+    if (!['Overview', 'View History', 'Recent records'].includes(tab)) return;
+    if (Platform.OS === 'web') {
+      const visible = () => { if (document.visibilityState === 'visible') refreshVisible(); };
+      window.addEventListener('focus', visible);
+      document.addEventListener('visibilitychange', visible);
+      return () => { window.removeEventListener('focus', visible); document.removeEventListener('visibilitychange', visible); };
+    }
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') refreshVisible();
+    });
+    return () => subscription.remove();
+  }, [tab, household?.id, applied]);
   const selectTab = (next: Tab) => {
     setTab(next); setHistoryFocus(undefined); setDuplicateExpense(undefined); setConfirm(undefined); setPendingPerson(undefined); setRenaming(undefined); setShowRemoved(false); setMessage(undefined);
     scroll.current?.scrollTo({ y: 0, animated: false });
+    if (['Overview', 'View History', 'Recent records'].includes(next)) refreshVisible();
   };
 
   const showTutorial = () => {
@@ -531,7 +573,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
   };
 
   const saveRecord = (confirmedFields?: Record<string, string>) => run(async () => {
-    if (!household || !person) return;
+    if (!household || !person || (!confirmedFields && recordDisabled)) return;
     const basic = { person: String(person.person_id), date };
     const fields: Record<string, string> = confirmedFields ? { ...confirmedFields, confirm_duplicate: 'yes' }
       : kind === 'mileage' ? { ...basic, work_miles: work, total_miles: total }
@@ -578,6 +620,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
   const changeHistoryRecord = async (month: string, recordKind: Kind, action: 'update' | 'remove', fields: Record<string, string>) => {
     if (!household || lock.current) throw new Error('Wait for the current request to finish.');
     lock.current = true;
+    loadGeneration.current++;
     setBusy(true);
     try {
       await (action === 'update' ? update : remove)(household.id, recordKind, fields);
@@ -625,6 +668,15 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
     await committed('Person added.');
   });
 
+  const runReport = () => void run(async () => {
+    if (!household) return;
+    await load({ ...draft, rate: applied.rate }, household.id); setReportTools(false);
+  });
+  const updateRate = () => void run(async () => {
+    if (!household) return;
+    await load({ ...applied, rate: rateInput.trim() }, household.id); setEditRate(false);
+  });
+
   const ledger: LedgerRow[] = (data?.mileage || []).map((row) => ({
       id: JSON.stringify([row.person_id, row.week_ending]),
       groupCategory: 'mileage', groupName: row.person, groupId: String(row.person_id),
@@ -665,7 +717,8 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
             {!tutorialDone && <Button text="Try the quick tutorial" variant="line" disabled={busy} onPress={showTutorial} />}
           </View>
         </Panel>}
-        {tab === 'Overview' && <MedicaidCard key={household?.id ?? 'default'} asOf={currentDate()} householdId={household?.id} refreshToken={data}
+        {tab === 'Overview' && <>
+        <MedicaidCard key={'medicaid:' + (household?.id ?? 'default')} asOf={currentDate()} householdId={household?.id} refreshToken={data}
           openProfile={() => selectTab('Profile')} openRecord={(recordKind) => {
             if (!amount && !note && !expenseTag && !work && !total) {
               setKind(recordKind);
@@ -673,9 +726,10 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
               setDate(currentDate());
             }
             startRealRecord();
-          }} />}
-        {household && tab === 'Overview' && <ExpectedEntries key={household.id} household={household.id}
+          }} />
+        {household && <ExpectedEntries key={'overview-reminders:' + household.id} household={household.id}
           people={people} asOf={currentDate()} revision={data} mode="overview" onLog={openReminderRecord} />}
+        </>}
         {busy && <ActivityIndicator accessibilityLabel="Working" color={color.accent} />}
         {message && <View style={[screen.message, message.error && screen.error]}>
           <Text accessibilityRole="alert" style={message.error ? screen.errorText : styles.text}>{message.text}</Text>
@@ -720,7 +774,8 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
                 <Text style={styles.label}>{member.person_name}{self ? ' (you)' : ''}</Text>
                 {renaming?.id === member.person_id ? <>
                   <Field label={self ? 'Your display name' : 'Member display name'} value={renaming.name}
-                    change={(name) => setRenaming({ id: member.person_id, name })} maxLength={100} />
+                    change={(name) => setRenaming({ id: member.person_id, name })} maxLength={100}
+                    onSubmit={() => void savePersonName()} submitDisabled={busy || !renaming.name.trim()} />
                   <View style={styles.row}>
                     <Button text="Save name" disabled={busy || !renaming.name.trim()}
                       onPress={() => void savePersonName()} />
@@ -742,7 +797,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
               </View>;
             })}
             {household && <View style={styles.row}>
-              <Field label="New member name" value={personName} change={setPersonName} maxLength={100} />
+              <Field label="New member name" value={personName} change={setPersonName} maxLength={100} onSubmit={() => void savePerson()} submitDisabled={busy || !personName.trim()} />
               <Button text="Add member" disabled={busy || !personName.trim()} onPress={() => void savePerson()} />
             </View>}
             {!!data.archived_people?.length && <>
@@ -755,7 +810,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
               </View>)}
             </>}
             {!signOut && <>
-              <Field label="New household name" value={householdName} change={setHouseholdName} />
+              <Field label="New household name" value={householdName} change={setHouseholdName} onSubmit={() => void saveHousehold()} submitDisabled={busy || !householdName.trim()} />
               <Button text="Create household" disabled={busy || !householdName.trim()} onPress={() => void saveHousehold()} />
             </>}
           </Panel>
@@ -794,13 +849,11 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
             <Heading>Report settings</Heading>
             <View style={styles.row}>
               <Field label="Start date" placeholder="YYYY-MM-DD" value={draft.start} maxLength={10}
-                change={(value) => setDraft({ ...draft, start: value })} />
+                change={(value) => setDraft({ ...draft, start: value })} onSubmit={runReport} submitDisabled={busy} />
               <Field label="End date (inclusive)" placeholder="YYYY-MM-DD" value={draft.end} maxLength={10}
-                change={(value) => setDraft({ ...draft, end: value })} />
+                change={(value) => setDraft({ ...draft, end: value })} onSubmit={runReport} submitDisabled={busy} />
             </View>
-             <Button text="Run report" disabled={busy} onPress={() => void run(async () => {
-               await load({ ...draft, rate: applied.rate }, household.id); setReportTools(false);
-             })} />
+             <Button text="Run report" disabled={busy} onPress={runReport} />
            </Panel>}
            {comparison && <Panel>
              <Heading>Vehicle deduction comparison</Heading>
@@ -825,12 +878,10 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
              </View>
              {editRate && <>
                <Field label="Mileage rate for comparison" placeholder="0.76" value={rateInput} maxLength={8}
-                 keyboardType="decimal-pad" change={setRateInput} />
+                 keyboardType="decimal-pad" change={setRateInput} onSubmit={updateRate} submitDisabled={busy || !rateInput.trim()} />
                <View style={styles.row}>
                  <Button text="Update comparison" disabled={busy || !rateInput.trim()}
-                   onPress={() => void run(async () => {
-                     await load({ ...applied, rate: rateInput.trim() }, household.id); setEditRate(false);
-                   })} />
+                   onPress={updateRate} />
                </View>
              </>}
            </Panel>}
@@ -877,7 +928,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
           {!person ? <>
             <Text style={styles.mute}>Add a member in Profile to start logging records.</Text>
             <Button text="Open Profile" variant="line" onPress={() => selectTab('Profile')} />
-          </> : <>
+          </> : <SubmitFields submit={() => void saveRecord()} disabled={recordDisabled}>
             <View style={styles.row}>{kinds.map((option) => <Button key={option} text={title[option]}
               variant="line" selected={kind === option} disabled={busy}
               onPress={() => { setKind(option); if (option !== 'mileage') setCategory(categories[option][0]); clear(); }} />)}</View>
@@ -913,11 +964,11 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
                 Enter the amount you want counted. The app does not subtract platform fees.
               </Text>}
             </>}
-            <Button text={'Save ' + title[kind].toLowerCase()} onPress={() => void saveRecord()} disabled={busy} />
+            <Button text={'Save ' + title[kind].toLowerCase()} onPress={() => void saveRecord()} disabled={recordDisabled} />
             <ExpenseDuplicatePrompt message={duplicateExpense?.message} busy={busy}
               cancel={() => { if (!busy) setDuplicateExpense(undefined); }}
               confirm={() => { if (duplicateExpense) void saveRecord(duplicateExpense.fields); }} />
-          </>}
+          </SubmitFields>}
         </Panel>}
 
         {household && tab === 'Recent records' && <Panel>

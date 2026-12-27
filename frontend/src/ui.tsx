@@ -113,14 +113,23 @@ export function Button({ text, onPress, disabled, variant = 'solid', selected, e
   </Pressable>;
 }
 
-export function Field({ label, value, change, placeholder, keyboardType, autoComplete, secure = false, maxLength = 120 }: {
+// A keyboard submission invokes the same primary action as the visible button.
+const SubmitContext = createContext<(() => void) | undefined>(undefined);
+export function SubmitFields({ children, submit, disabled }: PropsWithChildren<{ submit: () => void; disabled?: boolean }>) {
+  return <SubmitContext.Provider value={disabled ? undefined : submit}>{children}</SubmitContext.Provider>;
+}
+
+export function Field({ label, value, change, placeholder, keyboardType, autoComplete, secure = false, maxLength = 120, onSubmit, submitDisabled }: {
   label: string; value: string; change: (v: string) => void; placeholder?: string;
-  keyboardType?: KeyboardTypeOptions; autoComplete?: 'email' | 'one-time-code' | 'current-password' | 'new-password'; secure?: boolean; maxLength?: number;
+  keyboardType?: KeyboardTypeOptions; autoComplete?: 'email' | 'one-time-code' | 'current-password' | 'new-password'; secure?: boolean; maxLength?: number; onSubmit?: () => void; submitDisabled?: boolean;
 }) {
   const { color, styles } = useTheme();
+  const primary = useContext(SubmitContext);
+  const submit = submitDisabled ? undefined : onSubmit ?? primary;
   return <View style={styles.field}>
     <Text style={styles.label}>{label}</Text>
     <TextInput accessibilityLabel={label} value={value} onChangeText={change} placeholder={placeholder}
+      onSubmitEditing={submit ? () => submit() : undefined} returnKeyType={submit ? 'done' : undefined}
       placeholderTextColor={color.mute} keyboardType={keyboardType} maxLength={maxLength}
       secureTextEntry={secure} autoCorrect={false} autoCapitalize={autoComplete || secure ? "none" : "sentences"} autoComplete={autoComplete} style={styles.input} />
   </View>;

@@ -71,8 +71,9 @@ export function ExpectedEntries({ household, people, asOf, revision, mode, onLog
       locked.current = false;
     }
   };
+  const saveDisabled = busy || loading || !person || (kind !== 'mileage' && !matching.trim());
   const save = () => {
-    if (!person) return;
+    if (!person || saveDisabled) return;
     const name = matching.trim();
     return run(() => addReminder(household, asOf, {
       person: String(person.person_id), kind, record_category: kind === 'mileage' ? '' : category,
@@ -150,7 +151,7 @@ export function ExpectedEntries({ household, people, asOf, revision, mode, onLog
           variant="line" selected={category === value} disabled={disabled} onPress={() => { setCategory(value); setMatching(''); }} />)}</View>
         <View style={styles.row}>
           <Field label={kind === 'income' ? 'Expected income source' : 'Expected expense tag'} maxLength={120}
-            value={matching} change={setMatching} placeholder={kind === 'income' ? 'e.g. DoorDash' : 'e.g. Car insurance'} />
+            value={matching} change={setMatching} onSubmit={() => void save()} submitDisabled={saveDisabled} placeholder={kind === 'income' ? 'e.g. DoorDash' : 'e.g. Car insurance'} />
         </View>
         <Text style={styles.mute}>Use the same name you log on your records.</Text>
       </>}
@@ -158,7 +159,7 @@ export function ExpectedEntries({ household, people, asOf, revision, mode, onLog
       <View style={styles.row}>{(Object.entries(cadenceLabels) as [Reminder['cadence'], string][]).map(([value, label]) =>
         <Button key={value} text={label} variant="line" selected={cadence === value} disabled={disabled} onPress={() => setCadence(value)} />)}</View>
       <View style={styles.row}>
-        <Button text="Save expected entry" disabled={disabled || !person || (kind !== 'mileage' && !matching.trim())}
+        <Button text="Save expected entry" disabled={saveDisabled}
           onPress={() => void save()} />
         <Button text="Cancel" variant="line" disabled={disabled} onPress={() => setOpen(false)} />
       </View>
