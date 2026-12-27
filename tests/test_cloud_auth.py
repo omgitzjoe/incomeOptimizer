@@ -145,6 +145,13 @@ class HouseholdIsolation(unittest.TestCase):
                                   {"confirm":"yes"}).status_code, 400)
 
 
+            recent = f"/households/{aid}/recent-source-weeks?kind=income&as_of=2026-05-10"
+            self.assertEqual(call(recent, "alice").status_code, 200)
+            self.assertEqual(call(recent, "bob").status_code, 400)
+            self.assertEqual(call(recent, "").status_code, 401)
+            detail = recent + "&week=2026-05-04&category=gig&source=isolated+payment"
+            self.assertEqual(call(detail, "bob").status_code, 400)
+
             source_path = f"/households/{aid}/income-sources"
             source = {"category": "paycheck", "name": "Private employer fixture"}
             self.assertEqual(call(source_path, "alice", source).status_code, 201)

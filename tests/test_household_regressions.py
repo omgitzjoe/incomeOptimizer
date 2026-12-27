@@ -408,6 +408,63 @@ class HouseholdRegressions(unittest.TestCase):
             self.assertEqual(check(conn, date(2024, 2, 4)), (0, 0))
             conn.rollback()
 
+    def test_recent_source_weeks_exact_totals_empty_weeks_and_paged_details(self):
+        person = self.member("Recent fixture")
+        base = self.root + "/recent-source-weeks?as_of=2027-01-03"
+        for i in range(45):
+            self.record("income", person, "2026-12-29" if i < 44 else "2027-01-01",
+                        category="gig", amount="1.01", note="DoorDash" if i % 2 else " doordash ")
+        # Out of range and future entries must not affect totals.
+        self.record("income", person, "2026-10-04", amount="900", note="DoorDash")
+        self.record("income", person, "2027-01-04", amount="900", note="DoorDash")
+        self.record("income", person, "2026-12-21", category="other", amount="2", note="DoorDash")
+        self.record("income", person, "2026-12-31", category="other", amount="-2", note="DoorDash")
+        self.request(self.root + "/income-sources", {"category":"paycheck","name":"Inactive employer"},201)
+        self.request(self.root + "/reminders", {"person":person,"label":"Missing payout","kind":"income",
+            "record_category":"gig","matching_note":"Missing payout","cadence":"weekly"},201)
+        report = self.request(base + "&kind=income")
+        for name in ("inactive employer", "missing payout"):
+            empty=next(row for row in report["groups"] if row["source"]==name)
+            self.assertEqual((empty["total"],empty["count"]),("0.00",0))
+            self.assertEqual(len(empty["weeks"]),13)
+            self.assertTrue(all(row["count"]==0 for row in empty["weeks"]))
+        self.assertEqual((report["start"], report["end"]), ("2026-10-05", "2027-01-03"))
+        gig = next(row for row in report["groups"] if row["category"] == "gig" and row["source"]=="doordash")
+        self.assertEqual((gig["source"], gig["total"], gig["count"]), ("doordash", "45.45", 45))
+        self.assertEqual(len(gig["weeks"]), 13)
+        self.assertEqual(gig["weeks"][0], {"week":"2026-12-28", "total":"45.45", "count":45})
+        self.assertEqual(gig["weeks"][1], {"week":"2026-12-21", "total":"0.00", "count":0})
+        other = next(row for row in report["groups"] if row["category"] == "other")
+        self.assertEqual((other["total"], other["count"]), ("0.00", 2))
+        path = base + "&kind=income&week=2026-12-28&category=gig&source=doordash"
+        page1 = self.request(path)
+        page2 = self.request(path + "&offset=40")
+        self.assertEqual((len(page1["records"]), page1["next_offset"], len(page2["records"]), page2["next_offset"]), (40, 40, 5, None))
+        self.assertEqual(len({row["id"] for row in page1["records"] + page2["records"]}), 45)
+        self.assertEqual(sum(Decimal(row["amount"]) for row in page1["records"] + page2["records"]), Decimal("45.45"))
+        self.request(base + "&kind=income&week=2026-12-29&category=gig&source=doordash", status=400)
+        self.request(base + "&kind=income&week=2026-09-28&category=gig&source=doordash", status=400)
+
+    def test_recent_expense_tags_combine_legacy_descriptions_and_keep_refunds(self):
+        person = self.member("Fuel fixture")
+        for on, amount, tag, note in [
+            ("2026-12-21", "10.00", "Gas", "Receipt 1"),
+            ("2026-12-22", "12.50", "gas", "Receipt 2"),
+            ("2026-12-23", "15.00", "", " GAS "),
+            ("2026-12-24", "-2.50", "Gas", "Refund"),
+        ]:
+            self.record("expense", person, on, category="vehicle", amount=amount, tag=tag, note=note)
+        base = self.root + "/recent-source-weeks?kind=expense&as_of=2026-12-27"
+        row, = self.request(base)["groups"]
+        self.assertEqual((row["label"], row["total"], row["count"]), ("Gas", "35.00",4))
+        self.assertEqual(row["weeks"][0], {"week":"2026-12-21","total":"35.00","count":4})
+        records = self.request(base + "&week=2026-12-21&category=vehicle&source=gas")["records"]
+        self.assertEqual(len(records),4)
+        self.assertEqual(sum(Decimal(record["amount"]) for record in records),Decimal("35.00"))
+        target=records[0]["id"]
+        self.request(self.root + "/records/expense/remove", {"entry":str(target), "confirm":"yes"})
+        self.assertEqual(self.request(base)["groups"][0]["count"],3)
+
     def test_sunday_lookback_reuses_prior_payments_without_fixed_due_dates(self):
         from datetime import date
         from psycopg.rows import dict_row

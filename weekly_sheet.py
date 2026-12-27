@@ -1,7 +1,9 @@
 """Read-only spreadsheet view of recorded money and miles, grouped by ISO week."""
 
 from datetime import date, timedelta
-from web_app import InputError
+from decimal import Decimal
+from psycopg import sql
+from web_app import ENTRY_TABLES, InputError
 
 PAGE_SIZE = 40
 
@@ -64,3 +66,97 @@ def get_weekly_sheet(conn, household, person, year, week=None, offset=0, owner=N
         FROM records GROUP BY 1 ORDER BY 1 DESC
     """, args).fetchall()
     return dict(weeks=rows)
+
+
+def recent_source_weeks(conn, household, kind, as_of, week=None, category=None, source=None,
+                        offset=0, owner=None):
+    """Last 13 ISO weeks: exact sums for a source and paged entries on demand."""
+    if kind not in ENTRY_TABLES or not 2000 <= as_of.year <= 2099:
+        raise InputError("Choose a valid record type and date.")
+    lookup = "SELECT 1 FROM income_optimizer.households WHERE id=%s"
+    params = (household,)
+    if owner is not None:
+        lookup += " AND owner_id=%s"
+        params += (owner,)
+    if not conn.execute(lookup, params).fetchone():
+        raise InputError("That household was not found.")
+
+    latest = as_of - timedelta(days=as_of.weekday())
+    first = latest - timedelta(weeks=12)
+    if week is not None and (week.weekday() != 0 or not first <= week <= latest):
+        raise InputError("Choose a week in the recent period.")
+    table, dated, note, categories = ENTRY_TABLES[kind]
+    if week is not None and (category not in categories or not source or len(source) > 120):
+        raise InputError("Choose a source in this period.")
+
+    # The SQL normalization is used for both summary and drill-down so a
+    # case/spacing variation cannot disappear from totals or detail.
+    label_expr = sql.SQL("coalesce(nullif(btrim(e.tag),''), e.description)") if kind == "expense" else sql.SQL("e.source")
+    fallback = "Untagged expense" if kind == "expense" else "Unspecified source"
+    tag_field = sql.SQL(", e.tag") if kind == "expense" else sql.SQL("")
+    cte = sql.SQL("""
+        WITH entries AS (
+            SELECT e.id, e.{dated} AS entry_date, e.{note} AS note, e.kind, e.amount,
+                p.name AS person{tag_field}, date_trunc('week', e.{dated}::timestamp)::date AS week,
+                coalesce(nullif(btrim(regexp_replace({label}, '[[:space:]]+', ' ', 'g')),''), %(fallback)s) AS display_label
+            FROM income_optimizer.{table} e
+            JOIN income_optimizer.people p ON p.id=e.person_id
+            WHERE p.household_id=%(household)s AND NOT p.archived
+              AND e.{dated} BETWEEN %(first)s AND %(end)s
+        ), grouped AS (
+            SELECT *, lower(display_label) AS source FROM entries
+        )
+    """).format(dated=sql.Identifier(dated), note=sql.Identifier(note), table=sql.Identifier(table),
+                tag_field=tag_field, label=label_expr)
+    args = dict(household=household, first=first, end=as_of, fallback=fallback)
+    if week is not None:
+        args.update(week=week, category=category, source=source, offset=offset, limit=PAGE_SIZE+1)
+        rows = conn.execute(cte + sql.SQL("""
+            SELECT id, entry_date, note, kind, amount, person{tag_field}
+            FROM grouped WHERE week=%(week)s AND kind=%(category)s AND source=%(source)s
+            ORDER BY entry_date DESC, id DESC LIMIT %(limit)s OFFSET %(offset)s
+        """).format(tag_field=sql.SQL(", tag") if kind == "expense" else sql.SQL("")), args).fetchall()
+        return dict(records=rows[:PAGE_SIZE], next_offset=offset + PAGE_SIZE if len(rows)>PAGE_SIZE else None)
+
+    rows = conn.execute(cte + sql.SQL("""
+        SELECT week, kind, source,
+            (array_agg(display_label ORDER BY entry_date DESC,id DESC))[1] AS label,
+            sum(amount) AS total, count(*)::int AS count
+        FROM grouped GROUP BY week,kind,source ORDER BY week DESC, lower(source),kind
+    """), args).fetchall()
+    weeks = [latest - timedelta(weeks=index) for index in range(13)]
+    groups = {}
+    for row in rows:
+        group = groups.setdefault((row["kind"], row["source"]), dict(
+            category=row["kind"], source=row["source"], label=row["label"],
+            total=Decimal("0.00"), count=0, by_week={},
+        ))
+        group["total"] += row["total"]
+        group["count"] += row["count"]
+        group["by_week"][row["week"]] = dict(week=row["week"], total=row["total"], count=row["count"])
+    # Saved sources and active recurring definitions must remain visible
+    # even when they have no recent records at all.
+    source_table = "income_sources" if kind == "income" else "expense_tags"
+    labels = conn.execute(sql.SQL("""
+        WITH names AS (
+            SELECT category, name FROM income_optimizer.{source_table}
+            WHERE household_id=%s
+            UNION
+            SELECT r.record_category, r.matching_note FROM income_optimizer.entry_reminders r
+            JOIN income_optimizer.people p ON p.id=r.person_id
+            WHERE p.household_id=%s AND NOT p.archived AND r.kind=%s
+              AND r.record_category IS NOT NULL AND btrim(r.matching_note)<>''
+        )
+        SELECT category, btrim(regexp_replace(name,'[[:space:]]+',' ','g')) AS label,
+            lower(btrim(regexp_replace(name,'[[:space:]]+',' ','g'))) AS source
+        FROM names ORDER BY source,category,label
+    """).format(source_table=sql.Identifier(source_table)), (household, household, kind)).fetchall()
+    for row in labels:
+        groups.setdefault((row["category"], row["source"]), dict(
+            category=row["category"], source=row["source"], label=row["label"],
+            total=Decimal("0.00"), count=0, by_week={},
+        ))
+    for group in groups.values():
+        by_week = group.pop("by_week")
+        group["weeks"] = [by_week.get(w, dict(week=w, total=Decimal("0.00"), count=0)) for w in weeks]
+    return dict(start=first, end=as_of, groups=list(groups.values()))

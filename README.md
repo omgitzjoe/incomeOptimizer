@@ -35,11 +35,14 @@ To run the fictional first-run browser smoke test, build the web frontend withou
 
 ### Recent records
 
-The Recent records tab shows the latest 25 income, expense, or mileage records
-for the selected type, independently of report dates. Income is grouped by
-category and source; expenses by category and tag (or the original description
-for untagged records); mileage by household member. Each individual date,
-amount, and removal action is preserved. Use View History for older records.
+Recent records summarizes the current and previous 12 Monday–Sunday weeks
+through today, independently of report dates. Income sources and expense tags
+(or descriptions for untagged entries) with records in this interval, saved
+sources/tags, and active recurring sources start collapsed, with exact totals. Expand a source to see every week's total and
+record count, including empty weeks. Expand a populated week to load its
+individual records in pages, with removal available. A zero total with entries
+is distinct from an empty week. Mileage retains its latest 25 records grouped
+by member. Use View History for older records.
 
 ### Print a monthly summary
 

@@ -23,7 +23,7 @@ from web_app import (
 
 from monthly_details import get_month
 from monthly_statement import get_month_statement
-from weekly_sheet import get_weekly_sheet
+from weekly_sheet import get_weekly_sheet, recent_source_weeks
 from benefits_snapshot import snapshot
 from medicaid_limits import STATE_CODES, compare_monthly_income, supported_states
 from medicaid_reference import state_reference
@@ -288,6 +288,23 @@ def create_api(*, owner_preview=False):
             return jsonify(get_weekly_sheet(
                 conn, key(household), key(person) if person else None, int(year),
                 day(week) if week else None, int(offset), owner=g.user_id if cloud else None,
+            ))
+
+    @app.get("/api/v1/households/<household>/recent-source-weeks")
+    def recent_weeks(household):
+        kind = request.args.get("kind", "")
+        as_of = day(request.args.get("as_of", date.today().isoformat()))
+        week = request.args.get("week")
+        offset = request.args.get("offset", "0")
+        if not re.fullmatch(r"[0-9]{1,6}", offset):
+            raise InputError("Choose a valid page.")
+        with ledger() as conn:
+            if not cloud:
+                conn.read_only = True
+            return jsonify(recent_source_weeks(
+                conn, key(household), kind, as_of, day(week) if week else None,
+                request.args.get("category"), request.args.get("source"), int(offset),
+                owner=g.user_id if cloud else None,
             ))
 
     @app.get("/api/v1/households/<household>/history/<month>")
