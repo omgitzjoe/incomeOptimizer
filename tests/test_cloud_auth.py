@@ -5,7 +5,7 @@ from io import BytesIO
 import os
 import unittest
 from unittest.mock import patch
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from uuid import UUID
 
 import psycopg
@@ -47,6 +47,33 @@ class TokenVerification(unittest.TestCase):
             else:
                 with self.assertRaises(AuthUnavailable):
                     verify("Bearer signed.test.token")
+
+    @patch("cloud_auth.build_opener")
+    def test_invalid_auth_headers_are_rejected_before_provider_call(self, opener):
+        for header in ("", "Basic a.b.c", "Bearer", "Bearer a.b", "Bearer a.b.c.d",
+                       "Bearer a.b.é", "Bearer a.b. c", "Bearer a.b.c\n", "Bearer "+"a"*4097):
+            with self.subTest(header=header[:30]):
+                self.assertIsNone(verify_user(CLOUD_ENV["SUPABASE_URL"], CLOUD_ENV["SUPABASE_PUBLISHABLE_KEY"], header))
+        opener.assert_not_called()
+
+    @patch("cloud_auth.build_opener")
+    def test_unavailable_and_malformed_provider_responses_fail_closed(self, opener):
+        remote=opener.return_value.open
+        def invoke():
+            return verify_user(CLOUD_ENV["SUPABASE_URL"], CLOUD_ENV["SUPABASE_PUBLISHABLE_KEY"], "Bearer signed.test.token")
+        for payload in (b'{', b'null', b'[]', b'{}', b'{"id":"not-a-uuid"}', b'{"id":123}', b'{"id":null}'):
+            with self.subTest(payload=payload):
+                remote.return_value=BytesIO(payload)
+                with self.assertRaises(AuthUnavailable):
+                    invoke()
+        for error in (TimeoutError("provider delay"), URLError("provider connection lost"),
+                      HTTPError("https://test.supabase.co",429,"",{},None),
+                      HTTPError("https://test.supabase.co",302,"",{},None)):
+            with self.subTest(error=type(error).__name__):
+                remote.side_effect=error
+                with self.assertRaises(AuthUnavailable):
+                    invoke()
+
 
 
 @unittest.skipUnless(os.getenv("PGDATABASE", "").endswith("_cloud_test"), "requires disposable *_cloud_test database")

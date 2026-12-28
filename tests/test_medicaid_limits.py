@@ -1,4 +1,5 @@
 import re
+from decimal import Decimal
 import unittest
 
 from medicaid_limits import STATE_CODES, compare_monthly_income, supported_states
@@ -102,6 +103,32 @@ class MonthlyMedicaidLimitTest(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(self.compare(household_size=value)["reason"], "invalid_household_size")
         self.assertEqual(self.compare(monthly_income="0")["status"], "under_limit")
+
+    def test_every_jurisdiction_month_and_household_boundary(self):
+        # Exhaustively exercise shipped reference data (not an independent
+        # re-verification of legal tables). All supported months, all 51
+        # jurisdictions, representative sizes including the maximum.
+        for state in sorted(STATE_CODES):
+            for month in [f"2026-{m:02}" for m in range(1,13)] + ["2025-12","2027-01"]:
+                previous_limit = None
+                for size in (1,2,3,4,7,8,9,10,12,13,50,999):
+                    with self.subTest(state=state, month=month, size=size):
+                        result = self.compare(state=state, month=month, household_size=size, monthly_income="0")
+                        if result["monthly_limit"] is None:
+                            self.assertEqual(result["status"], "not_enough_info")
+                            self.assertIsNone(result["amount_over"])
+                            continue
+                        threshold = Decimal(result["monthly_limit"])
+                        self.assertGreater(threshold, 0)
+                        if previous_limit is not None:
+                            self.assertGreater(threshold, previous_limit)
+                        previous_limit = threshold
+                        for delta,status in ((Decimal("-.01"),"under_limit"),(Decimal("0"),"at_limit"),(Decimal(".01"),"over_limit")):
+                            comparison=self.compare(state=state,month=month,household_size=size,monthly_income=f"{threshold+delta:.2f}")
+                            self.assertEqual(comparison["status"],status)
+                            self.assertEqual(Decimal(comparison["amount_over"]),max(delta,0))
+                            self.assertEqual(comparison["monthly_limit"],result["monthly_limit"])
+
 
 
 if __name__ == "__main__":

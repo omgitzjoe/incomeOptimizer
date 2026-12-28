@@ -12,6 +12,12 @@ from psycopg import sql
 
 
 def main():
+    loopback = ("", "localhost", "127.0.0.1", "::1")
+    if (os.getenv("PGHOST", "") not in loopback
+            or os.getenv("PGHOSTADDR", "") not in loopback
+            or os.getenv("PGSERVICE") or os.getenv("PGSERVICEFILE")):
+        raise RuntimeError("Tests require an isolated local PostgreSQL server.")
+    failed = False
     prefix = "income_ci_" + uuid.uuid4().hex[:12]
     with closing(psycopg.connect(dbname="postgres", autocommit=True)) as admin:
         admin.execute("""
@@ -34,17 +40,21 @@ def main():
                 with closing(psycopg.connect(dbname=database, autocommit=True)) as db:
                     for path in test_files:
                         db.execute(Path(path).read_text())
-                env = os.environ | {"PGDATABASE": database, "INCOME_EXPO_DEMO": "1"}
+                env = os.environ | {"PGDATABASE": database, "INCOME_EXPO_DEMO": "1", "INCOME_EXPO_CLOUD": ""}
                 modules = {
                     "web": ("test_web.py",),
-                    "expo": ("test_expo_api.py", "test_household_regressions.py"),
+                    "expo": ("test_expo_api.py", "test_household_regressions.py", "test_release_edges.py"),
                     "cloud": ("test_cloud_auth.py",),
                 }
                 for pattern in modules[target]:
-                    subprocess.run([sys.executable, "-m", "unittest", "discover", "-v", "-s", "tests", "-p", pattern],
-                                   check=True, env=env)
+                    result = subprocess.run([sys.executable, "-m", "unittest", "discover", "-v", "-s", "tests", "-p", pattern],
+                                   check=False, env=env)
+                    failed |= result.returncode != 0
             finally:
                 admin.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(database)))
+
+    if failed:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
