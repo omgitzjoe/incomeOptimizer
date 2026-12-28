@@ -34,9 +34,30 @@ if (auth && Platform.OS !== 'web' && !base.startsWith('https://')) {
 
 export class PossibleDuplicateExpense extends Error {}
 
+export type AccountDeletionStatus = {
+  enabled: boolean; status: 'none' | 'pending' | 'completed'; requested_at: string | null;
+};
+export const deletionConfirmation = 'DELETE MY ACCOUNT';
+const deletionListeners = new Set<(accountId: string) => void>();
+// An old request may settle after switching accounts. Carry the original
+// identity so the gate never locks the newly signed-in user's ledger.
+export function onAccountDeletionPending(listener: (accountId: string) => void) {
+  deletionListeners.add(listener);
+  return () => { deletionListeners.delete(listener); };
+}
+
 // Only record mutations receive operation IDs. The pending identity stays in
 // memory while the outcome is unknown; never persist financial form content.
 const pendingRecords = new Map<string, string>();
+let activeApiAccount: string | undefined;
+let accountGeneration = 0;
+export function setApiAccountIdentity(accountId?: string) {
+  if (activeApiAccount !== accountId) {
+    pendingRecords.clear();
+    accountGeneration++;
+  }
+  activeApiAccount = accountId;
+}
 function recordKey(): string {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
   // Older native runtimes lack Web Crypto. IDs are collision safeguards, not
@@ -46,15 +67,21 @@ function recordKey(): string {
 }
 
 async function request<T>(path: string, data?: Record<string, string>): Promise<T> {
+  const intendedAccount = activeApiAccount;
+  const intendedGeneration = accountGeneration;
+  const currentAccount = () => intendedGeneration === accountGeneration;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {
     let response: Response;
     let pendingKey: string | undefined;
     let operationId: string | undefined;
+    let accountId: string | undefined;
     try {
       const session = auth ? (await auth.getSession()).data.session : null;
-      if (auth && !session) throw new Error('Sign in to continue.');
+      accountId = session?.user?.id;
+      if (auth && (!session || !intendedAccount || session.user.id !== intendedAccount ||
+          !currentAccount())) throw new Error('Sign in again before continuing.');
       if (data && /^\/households\/\d+\/records\/(income|expense|mileage)(\/(update|remove))?$/.test(path)) {
         const canonical = Object.keys(data).sort().map((key) => [key, data[key]]);
         pendingKey = JSON.stringify([session?.user?.id ?? 'demo', path, canonical]);
@@ -70,12 +97,16 @@ async function request<T>(path: string, data?: Record<string, string>): Promise<
       if (operationId) throw new Error('The write outcome is uncertain. Retry the same record before changing its fields.');
       throw new Error(auth ? 'Could not connect. Sign in again if your session has ended.' : 'Could not reach the demo server. Make sure expo_api.py is running.');
     }
+    if (auth && !currentAccount()) {
+      throw new Error('The signed-in account changed. Open the ledger again.');
+    }
     if (!response.headers.get('content-type')?.includes('application/json')) {
       throw new Error(operationId ? 'The write outcome is uncertain. Retry the same record.' : 'The server returned an unexpected response.');
     }
     let json;
     try { json = await response.json(); }
     catch { throw new Error(operationId ? 'The write outcome is uncertain. Retry the same record.' : 'The server returned an unreadable response.'); }
+    if (auth && !currentAccount()) throw new Error('The signed-in account changed. Open the ledger again.');
     if (pendingKey && response.ok) {
       const successField = path.endsWith('/remove') ? 'removed' : path.endsWith('/update') ? 'updated' : 'saved';
       if (json?.[successField] !== true) throw new Error('The write outcome is uncertain. Retry the same record.');
@@ -84,6 +115,9 @@ async function request<T>(path: string, data?: Record<string, string>): Promise<
       // A definite success or rejection ends this action. Network/5xx and
       // authentication interruptions leave the key available for retry.
       pendingRecords.delete(pendingKey);
+    }
+    if (response.status === 423 && json?.code === 'ACCOUNT_DELETION_PENDING' && accountId) {
+      deletionListeners.forEach(listener => listener(accountId!));
     }
     if (response.status === 409 && json.code === 'POSSIBLE_DUPLICATE_EXPENSE') {
       throw new PossibleDuplicateExpense(json.error);
@@ -102,6 +136,24 @@ export function getDashboard(period: Period, household?: number) {
   return request<Dashboard>('/dashboard?' + query.toString());
 }
 export const initializeAccount = () => request<{ ready: boolean }>('/account', {});
+function checkedDeletionStatus(value: unknown): AccountDeletionStatus {
+  const result = value as Partial<AccountDeletionStatus> | null;
+  if (!result || typeof result.enabled !== 'boolean' ||
+      (result.status !== 'none' && result.status !== 'pending' && result.status !== 'completed') ||
+      ((result.status === 'none' || result.status === 'completed') && result.requested_at !== null) ||
+      (result.status === 'pending' && (typeof result.requested_at !== 'string' ||
+        !Number.isFinite(Date.parse(result.requested_at))))) {
+    throw new Error('Could not verify account deletion status. Try again.');
+  }
+  return result as AccountDeletionStatus;
+}
+export const getAccountDeletionStatus = async () =>
+  checkedDeletionStatus(await request<unknown>('/account/deletion'));
+export const requestAccountDeletion = async (confirmation: string) => {
+  const status = checkedDeletionStatus(await request<unknown>('/account/deletion', { confirmation }));
+  if (status.status === 'none') throw new Error('Could not confirm that your request was saved. Check the status and retry if necessary.');
+  return status;
+};
 export const newHousehold = (name: string) => request<{ id: number }>('/households', { name });
 export const changePerson = (household: number, person: number, action: 'archive' | 'restore') =>
   request<{ saved: boolean }>(`/households/${household}/people/${person}/${action}`, { confirm: 'yes' });

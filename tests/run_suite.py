@@ -32,7 +32,7 @@ def main():
         for target, test_files in (
             ("web", ["db/schema.sql", "db/entry_reminders.sql", "db/sunday_reminder_check.sql", "db/household_person_archive.sql", "db/profile_member_names.sql", "db/expense_tags.sql", "db/expected_entry_matching.sql", "db/sunday_rolling_lookback.sql", "db/mileage_vehicle_labels.sql", "db/weekly_mileage_totals.sql"]),
             ("expo", ["db/schema.sql", "db/demo.sql", "tests/demo_checks.sql", "db/entry_reminders.sql", "db/income_sources.sql", "db/sunday_reminder_check.sql", "db/household_person_archive.sql", "db/profile_member_names.sql", "db/expense_tags.sql", "db/expected_entry_matching.sql", "tests/sunday_rolling_fixture.sql", "db/sunday_rolling_lookback.sql", "tests/sunday_rolling_migration_checks.sql", "db/mileage_vehicle_labels.sql", "tests/weekly_mileage_fixture.sql", "db/weekly_mileage_totals.sql", "db/income_source_backfill.sql", "db/expense_source_backfill.sql", "db/canonical_saved_sources.sql", "db/record_request_receipts.sql", "tests/sunday_reminder_checks.sql"]),
-            ("cloud", ["db/schema.sql", "db/cloud_auth.sql", "db/preview_consent.sql", "db/benefits_household_state.sql", "db/ledger_record_updates.sql", "db/entry_reminders.sql", "db/income_sources.sql", "db/sunday_reminder_check.sql", "db/household_person_archive.sql", "db/profile_member_names.sql", "db/expense_tags.sql", "db/expected_entry_matching.sql", "db/sunday_rolling_lookback.sql", "db/mileage_vehicle_labels.sql", "db/weekly_mileage_totals.sql", "db/income_source_backfill.sql", "db/expense_source_backfill.sql", "db/canonical_saved_sources.sql", "db/private_household_ownership.sql", "db/record_request_receipts.sql"]),
+            ("cloud", ["db/schema.sql", "db/cloud_auth.sql", "db/preview_consent.sql", "db/benefits_household_state.sql", "db/ledger_record_updates.sql", "db/entry_reminders.sql", "db/income_sources.sql", "db/sunday_reminder_check.sql", "db/household_person_archive.sql", "db/profile_member_names.sql", "db/expense_tags.sql", "db/expected_entry_matching.sql", "db/sunday_rolling_lookback.sql", "db/mileage_vehicle_labels.sql", "db/weekly_mileage_totals.sql", "db/income_source_backfill.sql", "db/expense_source_backfill.sql", "db/canonical_saved_sources.sql", "db/private_household_ownership.sql", "db/record_request_receipts.sql", "db/account_deletion_requests.sql"]),
         ):
             database = f"{prefix}_{target}_test"
             admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database)))
@@ -44,7 +44,7 @@ def main():
                 modules = {
                     "web": ("test_web.py",),
                     "expo": ("test_expo_api.py", "test_household_regressions.py", "test_release_edges.py", "test_record_requests.py"),
-                    "cloud": ("test_cloud_auth.py", "test_source_cloud.py", "test_receipt_cloud.py"),
+                    "cloud": ("test_cloud_auth.py", "test_source_cloud.py", "test_receipt_cloud.py", "test_account_deletion.py", "test_security_headers.py"),
                 }
                 for pattern in modules[target]:
                     result = subprocess.run([sys.executable, "-m", "unittest", "discover", "-v", "-s", "tests", "-p", pattern],

@@ -4,13 +4,14 @@ import type { ComponentProps, ComponentRef } from 'react';
 import { ActivityIndicator, AppState, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
-  acceptPreviewNotice, getPreviewNotice, PossibleDuplicateExpense, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, changePerson, renamePerson, remove, update,
+  acceptPreviewNotice, getPreviewNotice, getAccountDeletionStatus, onAccountDeletionPending, setApiAccountIdentity, PossibleDuplicateExpense, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, changePerson, renamePerson, remove, update,
 } from './api';
-import type { Dashboard, Kind, Mileage, Period, Person, Reminder, Totals, VehicleTotal } from './api';
+import type { AccountDeletionStatus, Dashboard, Kind, Mileage, Period, Person, Reminder, Totals, VehicleTotal } from './api';
 import { auth, createRecoveryAuth, emailCodeLength, existingAccountsOnly, socialProviders, takeSocialCallback } from './auth';
 import type { SocialProvider } from './auth';
 import { ExpenseTagField, IncomeSourceField } from './IncomeSourceField';
 import { DocumentResources } from './DocumentResources';
+import { AccountDataControl, PrivacyLinks } from './AccountPrivacy';
 import { MonthSummary } from './MonthSummary';
 import { PrintableMonth } from './PrintableMonth';
 import { WeeklySheet } from './WeeklySheet';
@@ -173,6 +174,9 @@ function AccountGate() {
   const [ready, setReady] = useState(false);
   const [noticeVersion, setNoticeVersion] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [deletionStatus, setDeletionStatus] = useState<AccountDeletionStatus>();
+  const identity = useRef<string | undefined>(undefined);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [resendAt, setResendAt] = useState(0);
@@ -180,14 +184,31 @@ function AccountGate() {
   const lock = useRef(false);
   const recovery = useRef<ReturnType<typeof createRecoveryAuth> | null>(null);
 
+  const applyDeletionStatus = (status: AccountDeletionStatus) => {
+    setDeletionStatus(status);
+    if (status.status !== 'none') {
+      setReady(false);
+      setNoticeVersion(undefined);
+    }
+  };
   const finish = async () => {
+    // Query before opening the consent prompt or creating/loading a ledger.
+    // A blocked or unverified account must never appear ready.
+    const owner = identity.current;
+    if (!owner) throw new Error('Sign in again to continue.');
+    const status = await getAccountDeletionStatus();
+    if (identity.current !== owner) return;
+    applyDeletionStatus(status);
+    if (status.status !== 'none') return;
     const agreement = await getPreviewNotice();
+    if (identity.current !== owner) return;
     if (agreement.enabled && !agreement.accepted) {
       if (!agreement.version) throw new Error('The preview notice could not load.');
       setNoticeVersion(agreement.version);
       return;
     }
     await initializeAccount();
+    if (identity.current !== owner) return;
     setNoticeVersion(undefined);
     setReady(true);
   };
@@ -207,8 +228,23 @@ function AccountGate() {
   };
   useEffect(() => {
     const subscription = auth!.onAuthStateChange((_event, session) => {
-      setUserId(session?.user.id);
-      if (!session) { setReady(false); setNoticeVersion(undefined); }
+      const nextId = session?.user.id;
+      if (identity.current !== nextId) {
+        setReady(false); setNoticeVersion(undefined); setDeletionStatus(undefined);
+      }
+      identity.current = nextId;
+      setApiAccountIdentity(nextId);
+      setUserId(nextId);
+    });
+    const stopDeletionListener = onAccountDeletionPending((accountId) => {
+      if (identity.current !== accountId) return;
+      // Another device may request deletion while this ledger is open.
+      // Close it immediately on the server's lock response, then obtain
+      // the confirmed timestamp/status without permitting stale accounts.
+      applyDeletionStatus({ enabled: true, status: 'pending', requested_at: null });
+      void getAccountDeletionStatus().then(status => {
+        if (identity.current === accountId && status.status !== 'none') applyDeletionStatus(status);
+      }).catch(() => { /* Remain locked; the user can check status again. */ });
     });
     const callback = takeSocialCallback();
     if (callback) void run(async () => {
@@ -217,7 +253,7 @@ function AccountGate() {
       if (result.error || !result.data.session) throw new Error('Social sign-in did not finish. Start again.');
       await finish();
     });
-    return () => subscription.data.subscription.unsubscribe();
+    return () => { subscription.data.subscription.unsubscribe(); stopDeletionListener(); };
   }, []);
 
   useEffect(() => {
@@ -301,12 +337,53 @@ function AccountGate() {
     if (result.error) throw new Error('Could not start social sign-in. Try signing in with your password.');
   });
   const signOut = () => void run(async () => {
-    const result = await auth!.signOut({ scope: 'local' });
-    if (result.error) throw new Error('Could not sign out. Close the app or tab to clear this session.');
-    next('login'); setReady(false); setUserId(undefined);
+    // Supabase can emit SIGNED_OUT before its promise settles. Do not mount
+    // the next login form while this transition still owns the action lock.
+    setSigningOut(true);
+    setReady(false);
+    setNoticeVersion(undefined);
+    clearPasswords();
+    try {
+      const result = await auth!.signOut({ scope: 'local' });
+      if (result.error) throw new Error('Could not sign out. Close the app or tab to clear this session.');
+      next('login'); identity.current = undefined; setApiAccountIdentity(undefined); setUserId(undefined); setDeletionStatus(undefined);
+    } finally {
+      setSigningOut(false);
+    }
   });
 
-  if (ready && userId) return <AppShell key={userId} accountId={userId} signOut={signOut} accountError={error} />;
+  if (signingOut) return <SafeAreaView style={screen.root}>
+    <ScrollView contentContainerStyle={screen.authScroll}><View style={screen.authContent}><Panel>
+      <Heading>Signing out</Heading>
+      <ActivityIndicator accessibilityLabel="Working" color={color.accent} />
+      <Text style={styles.mute}>Please wait before signing in again.</Text>
+    </Panel></View></ScrollView>
+  </SafeAreaView>;
+  if (userId && deletionStatus && deletionStatus.status !== 'none') return <SafeAreaView style={screen.root}>
+    <ScrollView contentContainerStyle={screen.authScroll}><View style={screen.authContent}><Panel>
+      <Heading>{deletionStatus.status === 'completed' ? 'Account deletion completed' : 'Account deletion pending'}</Heading>
+      <Text style={styles.text}>{deletionStatus.status === 'completed'
+        ? 'Your account deletion has been completed. Sign out to clear this session.'
+        : 'Your request has been recorded. Your app data is locked while the request is processed. This does not mean that your account or its data has already been erased.'}</Text>
+      {deletionStatus.requested_at && <Text style={styles.mute}>Requested {new Date(deletionStatus.requested_at).toLocaleString()}</Text>}
+      <Button text="Check request status" variant="line" disabled={busy} onPress={() => void run(async () => {
+        const owner = identity.current;
+        const status = await getAccountDeletionStatus();
+        if (identity.current === owner && status.status !== 'none') applyDeletionStatus(status);
+      })} />
+      <Button text="Sign out" disabled={busy} onPress={signOut} />
+      {error && <Text accessibilityRole="alert" style={screen.errorText}>{error}</Text>}
+      <PrivacyLinks />
+    </Panel></View></ScrollView>
+  </SafeAreaView>;
+  if (ready && userId && deletionStatus?.status === 'none') return <AppShell key={userId} accountId={userId} signOut={signOut} accountError={error}
+    deletionEnabled={deletionStatus.enabled} onDeletionPending={status => {
+      if (identity.current === userId) applyDeletionStatus(status);
+    }} onDeletionUncertain={() => {
+      if (identity.current !== userId) return;
+      setReady(false); setNoticeVersion(undefined); setDeletionStatus(undefined);
+      setError('Could not confirm your deletion request. Check account status before continuing.');
+    }} />;
   if (noticeVersion && userId) return <SafeAreaView style={screen.root}>
     <ScrollView contentContainerStyle={screen.scroll}><View style={screen.content}><Panel>
       <Heading>Before using the preview</Heading>
@@ -341,17 +418,17 @@ function AccountGate() {
             reset: 'Reset your password', 'reset-code': 'Enter your reset code', 'new-password': 'Choose a new password',
           })[step]}</Heading>
           {userId ? <>
-            <Button text="Open my household" disabled={busy} onPress={() => void run(finish)} />
+            <Button text={deletionStatus ? "Open my household" : "Check account status"} disabled={busy} onPress={() => void run(finish)} />
             <AuthAction label="Sign out" disabled={busy} onPress={signOut} />
           </> : <SubmitFields submit={submitAuth} disabled={authDisabled}>
             {(step === 'login' || step === 'signup' || step === 'reset') &&
-              <AuthField label="Email address" value={email} change={setEmail} keyboardType="email-address"
+              <AuthField disabled={busy} label="Email address" value={email} change={setEmail} keyboardType="email-address"
                 maxLength={254} autoComplete="email" />}
-            {(step === 'login' || newPassword) && <AuthField label={newPassword ? 'New password' : 'Password'}
+            {(step === 'login' || newPassword) && <AuthField disabled={busy} label={newPassword ? 'New password' : 'Password'}
               value={password} change={setPassword} secure maxLength={newPassword ? 72 : 256}
               autoComplete={newPassword ? 'new-password' : 'current-password'} />}
             {newPassword && <>
-              <AuthField label="Confirm new password" value={confirm} change={setConfirm} secure maxLength={72}
+              <AuthField disabled={busy} label="Confirm new password" value={confirm} change={setConfirm} secure maxLength={72}
                 autoComplete="new-password" />
               <Text style={styles.mute}>Use at least {minPasswordLength} characters.</Text>
             </>}
@@ -359,7 +436,7 @@ function AccountGate() {
               <Text style={styles.text}>{step === 'reset-code'
                 ? 'If that address has an account, a reset code was sent.'
                 : 'Check your email for a verification code.'}</Text>
-              <AuthField label={`Email code (${emailCodeLength} digits)`} value={code}
+              <AuthField disabled={busy} label={`Email code (${emailCodeLength} digits)`} value={code}
                 change={(value) => setCode(value.replace(/\D/g, '').slice(0, emailCodeLength))}
                 maxLength={emailCodeLength} keyboardType="number-pad" autoComplete="one-time-code" />
               <Button text="Verify code" disabled={authDisabled} onPress={submitAuth} />
@@ -386,13 +463,17 @@ function AccountGate() {
           {busy && <ActivityIndicator accessibilityLabel="Working" color={color.accent} />}
           {notice && <Text accessibilityRole="alert" style={styles.text}>{notice}</Text>}
           {error && <Text accessibilityRole="alert" style={screen.errorText}>{error}</Text>}
+          <PrivacyLinks />
         </Panel>
       </View>
     </ScrollView>
   </SafeAreaView>;
 }
 
-function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; accountError?: string; accountId?: string }) {
+function AppShell({ signOut, accountError, accountId, deletionEnabled, onDeletionPending, onDeletionUncertain }: {
+  signOut?: () => void; accountError?: string; accountId?: string;
+  deletionEnabled?: boolean; onDeletionPending?: (status: AccountDeletionStatus) => void; onDeletionUncertain?: () => void;
+}) {
   const { styles, color, mode } = useTheme();
   const screen = screens[mode];
   const year = currentDate().slice(0, 4);
@@ -818,6 +899,10 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
             </>}
           </Panel>
           <DocumentResources />
+        </>}
+        {signOut && tab === 'Profile' && <>
+          {deletionEnabled && onDeletionPending && onDeletionUncertain && <AccountDataControl onPending={onDeletionPending} onUncertain={onDeletionUncertain} />}
+          <PrivacyLinks />
         </>}
 
         {household && tab === 'Overview' && !emptyLedger && <>

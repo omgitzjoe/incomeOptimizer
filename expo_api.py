@@ -29,10 +29,18 @@ from weekly_sheet import get_weekly_sheet, recent_source_weeks
 from benefits_snapshot import snapshot
 from medicaid_limits import STATE_CODES, compare_monthly_income, supported_states
 from medicaid_reference import state_reference
+from security_headers import apply_security_headers
 
 PREVIEW_NOTICE = "owner-preview-2026-12-v1"
 
 DIST = Path(__file__).resolve().parent / "frontend" / "dist"
+PUBLIC_STATIC = Path(__file__).resolve().parent / "static"
+DELETION_PATH = "/api/v1/account/deletion"
+DELETION_CONFIRMATION = "DELETE MY ACCOUNT"
+
+
+class AccountDeletionPending(Exception):
+    """An account cannot access personal data after requesting deletion."""
 
 
 class ISOJSONProvider(DefaultJSONProvider):
@@ -45,6 +53,7 @@ class ISOJSONProvider(DefaultJSONProvider):
 
 def create_api(*, owner_preview=False):
     cloud = os.getenv("INCOME_EXPO_CLOUD") == "1"
+    deletion_enabled = cloud and os.getenv("INCOME_ACCOUNT_DELETION") == "1"
     trusted_hosts = ["localhost", "127.0.0.1", "10.0.2.2"]
     owner_id = None
     consent_enabled = owner_preview and os.getenv("INCOME_PREVIEW_CONSENT") == "1"
@@ -82,7 +91,7 @@ def create_api(*, owner_preview=False):
     app.config.update(TRUSTED_HOSTS=trusted_hosts, MAX_CONTENT_LENGTH=8192)
 
     @contextmanager
-    def ledger():
+    def ledger(*, allow_deletion=False):
         if not cloud:
             with connection() as conn:
                 yield conn
@@ -102,6 +111,9 @@ def create_api(*, owner_preview=False):
             """).fetchone()["safe"] is not True:
                 raise AuthUnavailable
             conn.execute("SELECT set_config('income.user_id', %s, true)", (str(g.user_id),))
+            if deletion_enabled and not allow_deletion:
+                if deletion_status(conn) != "none":
+                    raise AccountDeletionPending
             # Every household-scoped route independently requires ownership.
             # A membership row is not an authorization grant. RLS enforces
             # the same rule even for direct restricted-role database writes.
@@ -113,6 +125,12 @@ def create_api(*, owner_preview=False):
                 raise InputError("That household was not found.")
             yield conn
 
+    def deletion_status(conn):
+        row = conn.execute(
+            "SELECT income_optimizer.current_account_deletion_status() AS status"
+        ).fetchone()
+        return row["status"]
+
     @app.before_request
     def authenticate():
         if cloud and request.path.startswith("/api/"):
@@ -121,6 +139,25 @@ def create_api(*, owner_preview=False):
                 return jsonify(error="Sign in to continue."), 401
             if owner_id is not None and g.user_id != owner_id:
                 return jsonify(error="This preview is only available to its owner."), 403
+
+    @app.before_request
+    def account_deletion_gate():
+        # Every route that reads/writes ledger data already checks deletion
+        # status in its own transaction (including the RLS lock). Notice-gated
+        # routes also check when consent is enabled. Only pure/disabled routes
+        # without that connection need this additional check; keep this set
+        # in sync when adding API routes that return without using ledger().
+        if deletion_enabled and not consent_enabled and request.endpoint in {
+            "preview_notice", "benefits_household", "benefits_summary",
+            "medicaid_reference", "medicaid_comparison", "add_household",
+        }:
+            with ledger():
+                pass
+
+    @app.errorhandler(AccountDeletionPending)
+    def deletion_pending(_error):
+        return jsonify(code="ACCOUNT_DELETION_PENDING",
+                       error="Account deletion has been requested. Access is locked while it is processed."), 423
 
     @app.errorhandler(AuthUnavailable)
     def auth_unavailable(_error):
@@ -138,12 +175,7 @@ def create_api(*, owner_preview=False):
 
     @app.after_request
     def response_headers(response):
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Referrer-Policy"] = "no-referrer"
-        if request.path.startswith("/api/"):
-            response.headers["Cache-Control"] = "no-store"
-        return response
+        return apply_security_headers(response, request, cloud=cloud, auth_url=url if cloud else None)
 
     def body():
         value = request.get_json(silent=True)
@@ -178,6 +210,37 @@ def create_api(*, owner_preview=False):
             return jsonify(error=error.description), error.code
         return error
 
+    @app.route(DELETION_PATH, methods=["GET", "POST"])
+    def account_deletion():
+        if not deletion_enabled:
+            if request.method == "POST":
+                return jsonify(error="Account deletion requests are not enabled on this deployment."), 404
+            return jsonify(enabled=False, status="none", requested_at=None)
+        if request.method == "POST" and body() != {"confirmation": DELETION_CONFIRMATION}:
+            raise InputError("Type DELETE MY ACCOUNT exactly to request account deletion.")
+        with ledger(allow_deletion=True) as conn:
+            status = deletion_status(conn)  # Locks the account until commit.
+            if status not in ("none", "pending", "completed"):
+                raise AuthUnavailable
+            created = False
+            if request.method == "POST" and status == "none":
+                row = conn.execute("""
+                    INSERT INTO income_optimizer.account_deletion_requests(user_id)
+                    VALUES (%s) ON CONFLICT DO NOTHING RETURNING requested_at
+                """, (g.user_id,)).fetchone()
+                created = row is not None
+                status = "pending"
+            requested_at = None
+            if status == "pending":
+                row = conn.execute("""
+                    SELECT requested_at FROM income_optimizer.account_deletion_requests
+                    WHERE user_id = %s
+                """, (g.user_id,)).fetchone()
+                if row is None:
+                    raise AuthUnavailable
+                requested_at = row["requested_at"].astimezone(timezone.utc).isoformat()
+        return jsonify(enabled=True, status=status, requested_at=requested_at), 202 if created else 200
+
     @app.post("/api/v1/account")
     def initialize_account():
         if not cloud:
@@ -201,7 +264,7 @@ def create_api(*, owner_preview=False):
     @app.before_request
     def require_preview_notice():
         if (consent_enabled and request.path.startswith("/api/")
-                and request.path not in ("/api/v1/account", "/api/v1/preview-notice")):
+                and request.path not in ("/api/v1/account", "/api/v1/preview-notice", DELETION_PATH)):
             with ledger() as conn:
                 if not notice_accepted(conn):
                     return jsonify(error="Accept the preview notice to continue."), 428
@@ -627,6 +690,14 @@ def create_api(*, owner_preview=False):
         if not (DIST / "index.html").is_file():
             return "The Expo website has not been built. Run npm run build:web in frontend.", 503
         return send_from_directory(DIST, "index.html")
+
+    @app.get("/privacy")
+    def public_privacy():
+        return send_from_directory(PUBLIC_STATIC, "privacy.html")
+
+    @app.get("/account-deletion")
+    def public_account_deletion():
+        return send_from_directory(PUBLIC_STATIC, "account-deletion.html")
 
     @app.get("/<path:asset>")
     def static_asset(asset):
