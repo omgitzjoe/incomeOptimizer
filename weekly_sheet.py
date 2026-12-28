@@ -91,14 +91,14 @@ def recent_source_weeks(conn, household, kind, as_of, week=None, category=None, 
 
     # The SQL normalization is used for both summary and drill-down so a
     # case/spacing variation cannot disappear from totals or detail.
-    label_expr = sql.SQL("coalesce(nullif(btrim(e.tag),''), e.description)") if kind == "expense" else sql.SQL("e.source")
+    label_expr = sql.SQL("coalesce(nullif(income_optimizer.normalize_source(e.tag),''), e.description)") if kind == "expense" else sql.SQL("e.source")
     fallback = "Untagged expense" if kind == "expense" else "Unspecified source"
     tag_field = sql.SQL(", e.tag") if kind == "expense" else sql.SQL("")
     cte = sql.SQL("""
         WITH entries AS (
             SELECT e.id, e.{dated} AS entry_date, e.{note} AS note, e.kind, e.amount,
                 p.name AS person{tag_field}, date_trunc('week', e.{dated}::timestamp)::date AS week,
-                coalesce(nullif(btrim(regexp_replace({label}, '[[:space:]]+', ' ', 'g')),''), %(fallback)s) AS display_label
+                coalesce(nullif(income_optimizer.normalize_source({label}),''), %(fallback)s) AS display_label
             FROM income_optimizer.{table} e
             JOIN income_optimizer.people p ON p.id=e.person_id
             WHERE p.household_id=%(household)s AND NOT p.archived
@@ -147,8 +147,8 @@ def recent_source_weeks(conn, household, kind, as_of, week=None, category=None, 
             WHERE p.household_id=%s AND NOT p.archived AND r.kind=%s
               AND r.record_category IS NOT NULL AND btrim(r.matching_note)<>''
         )
-        SELECT category, btrim(regexp_replace(name,'[[:space:]]+',' ','g')) AS label,
-            lower(btrim(regexp_replace(name,'[[:space:]]+',' ','g'))) AS source
+        SELECT category, income_optimizer.normalize_source(name) AS label,
+            lower(income_optimizer.normalize_source(name)) AS source
         FROM names ORDER BY source,category,label
     """).format(source_table=sql.Identifier(source_table)), (household, household, kind)).fetchall()
     for row in labels:

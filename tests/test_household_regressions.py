@@ -484,6 +484,7 @@ class HouseholdRegressions(unittest.TestCase):
         person = self.member("Weekend worker")
         path = self.root + "/reminders"
         base = dict(person=person, cadence="weekly", first_due="2024-02-03")
+        self.request(self.root+"/income-sources",{"category":"gig","name":"Orchard"},201)
         self.request(path, base | dict(label="Gig", kind="income", record_category="gig", matching_note="Orchard"), 201)
         self.request(self.root+"/expense-tags",{"category":"vehicle","name":"Gas"},201)
         self.request(path, base | dict(label="Gas", kind="expense", record_category="vehicle", matching_note="Gas"), 201)
@@ -519,6 +520,7 @@ class HouseholdRegressions(unittest.TestCase):
         self.record("income", person, "2026-12-21", category="other", amount="2", note="DoorDash")
         self.record("income", person, "2026-12-31", category="other", amount="-2", note="DoorDash")
         self.request(self.root + "/income-sources", {"category":"paycheck","name":"Inactive employer"},201)
+        self.request(self.root+"/income-sources",{"category":"gig","name":"Missing payout"},201)
         self.request(self.root + "/reminders", {"person":person,"label":"Missing payout","kind":"income",
             "record_category":"gig","matching_note":"Missing payout","cadence":"weekly"},201)
         report = self.request(base + "&kind=income")

@@ -109,8 +109,9 @@ def recent_entries(conn, household, kind):
     ).fetchall()
 
 
-def dashboard_data(conn, chosen, start, end, method, rate):
-    households = conn.execute("SELECT id, name FROM income_optimizer.households ORDER BY id").fetchall()
+def dashboard_data(conn, chosen, start, end, method, rate, *, owner=None):
+    query = "SELECT id, name FROM income_optimizer.households"
+    households = conn.execute(query + " WHERE owner_id=%s ORDER BY id", (owner,)).fetchall() if owner is not None else conn.execute(query + " ORDER BY id").fetchall()
     if not households:
         return {"households": []}
     selected = next((h for h in households if h["id"] == chosen), None) if chosen else households[0]

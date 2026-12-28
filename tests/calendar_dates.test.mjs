@@ -36,3 +36,27 @@ test('months and years wrap at December and January without changing selected da
   assert.deepEqual(moveCalendarMonth({year:9999,month:12},1),{year:9999,month:12});
   assert.equal(formatCalendarDay({year:2026,month:12,day:27}), '2026-12-27');
 });
+
+test('the complete Gregorian 400-year cycle has correct month layouts, boundaries and round trips', () => {
+  let days = 0;
+  for (let year=2000; year<2400; year++) {
+    for (let month=1; month<=12; month++) {
+      const actual = calendarWeeks({year,month});
+      // Independent native Date oracle for month length and weekday alignment.
+      const length = new Date(Date.UTC(year,month,0)).getUTCDate();
+      const leading = (new Date(Date.UTC(year,month-1,1)).getUTCDay()+6)%7;
+      assert.equal(actual.flat().indexOf(1),leading);
+      assert.equal(daysInMonth(year,month),length);
+      assert.equal(actual.flat().filter(x=>x!==null).length,length);
+      for(let day=1;day<=length;day++) {
+        const iso = new Date(Date.UTC(year,month-1,day)).toISOString().slice(0,10);
+        assert.equal(actual.flat()[leading+day-1],day);
+        assert.deepEqual(parseCalendarDay(iso),{year,month,day});
+        assert.equal(formatCalendarDay({year,month,day}),iso);
+        days++;
+      }
+      assert.equal(parseCalendarDay(formatCalendarDay({year,month,day:length+1})),undefined);
+    }
+  }
+  assert.equal(days,146097);
+});

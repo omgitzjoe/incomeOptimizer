@@ -26,15 +26,19 @@ def get_month_statement(conn, household, month, as_of, owner=None):
         WITH active_people AS (
             SELECT id FROM income_optimizer.people WHERE household_id = %(household)s AND NOT archived
         ), income AS (
-            SELECT i.kind, i.source AS label, sum(i.amount)::text AS amount
+            SELECT i.kind, coalesce(s.name, min(income_optimizer.normalize_source(i.source))) AS label, sum(i.amount)::text AS amount
             FROM income_optimizer.income_entries i JOIN active_people p ON i.person_id = p.id
+            LEFT JOIN income_optimizer.income_sources s ON s.household_id=%(household)s
+                AND s.category=i.kind AND lower(s.name)=lower(income_optimizer.normalize_source(i.source))
             WHERE i.received_on BETWEEN %(first)s AND %(last)s
-            GROUP BY i.kind, i.source
+            GROUP BY i.kind, lower(income_optimizer.normalize_source(i.source)), s.name
         ), expenses AS (
-            SELECT e.kind, nullif(e.tag, '') AS label, sum(e.amount)::text AS amount
+            SELECT e.kind, coalesce(s.name,min(nullif(income_optimizer.normalize_source(e.tag),''))) AS label, sum(e.amount)::text AS amount
             FROM income_optimizer.expense_entries e JOIN active_people p ON e.person_id = p.id
+            LEFT JOIN income_optimizer.expense_tags s ON s.household_id=%(household)s
+                AND s.category=e.kind AND lower(s.name)=lower(income_optimizer.normalize_source(e.tag))
             WHERE e.paid_on BETWEEN %(first)s AND %(last)s
-            GROUP BY e.kind, nullif(e.tag, '')
+            GROUP BY e.kind, lower(nullif(income_optimizer.normalize_source(e.tag),'')), s.name
         ), summary AS (
             SELECT coalesce(sum(paycheck_income + gig_income + other_income), 0) AS gross,
                    coalesce(sum(other_work_spending + coalesce(actual_vehicle_estimate, 0)), 0) AS business_expenses,

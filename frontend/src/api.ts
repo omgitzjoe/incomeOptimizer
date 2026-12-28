@@ -34,29 +34,61 @@ if (auth && Platform.OS !== 'web' && !base.startsWith('https://')) {
 
 export class PossibleDuplicateExpense extends Error {}
 
+// Only record mutations receive operation IDs. The pending identity stays in
+// memory while the outcome is unknown; never persist financial form content.
+const pendingRecords = new Map<string, string>();
+function recordKey(): string {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  // Older native runtimes lack Web Crypto. IDs are collision safeguards, not
+  // credentials; use time and four independent random 32-bit values.
+  return Date.now().toString(36) + '-' + Array.from({ length: 4 }, () =>
+    Math.floor(Math.random() * 2 ** 32).toString(16).padStart(8, '0')).join('');
+}
+
 async function request<T>(path: string, data?: Record<string, string>): Promise<T> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {
     let response: Response;
+    let pendingKey: string | undefined;
+    let operationId: string | undefined;
     try {
       const session = auth ? (await auth.getSession()).data.session : null;
       if (auth && !session) throw new Error('Sign in to continue.');
+      if (data && /^\/households\/\d+\/records\/(income|expense|mileage)(\/(update|remove))?$/.test(path)) {
+        const canonical = Object.keys(data).sort().map((key) => [key, data[key]]);
+        pendingKey = JSON.stringify([session?.user?.id ?? 'demo', path, canonical]);
+        operationId = pendingRecords.get(pendingKey) ?? recordKey();
+        pendingRecords.set(pendingKey, operationId);
+      }
       response = await fetch(base + '/api/v1' + path, {
-        headers: { Accept: 'application/json', ...(session ? { Authorization: 'Bearer ' + session.access_token } : {}), ...(data ? { 'Content-Type': 'application/json' } : {}) },
+        headers: { Accept: 'application/json', ...(session ? { Authorization: 'Bearer ' + session.access_token } : {}), ...(data ? { 'Content-Type': 'application/json' } : {}), ...(operationId ? { 'Idempotency-Key': operationId } : {}) },
         method: data ? 'POST' : 'GET', body: data ? JSON.stringify(data) : undefined,
         signal: controller.signal,
       });
     } catch {
+      if (operationId) throw new Error('The write outcome is uncertain. Retry the same record before changing its fields.');
       throw new Error(auth ? 'Could not connect. Sign in again if your session has ended.' : 'Could not reach the demo server. Make sure expo_api.py is running.');
     }
     if (!response.headers.get('content-type')?.includes('application/json')) {
-      throw new Error('The server returned an unexpected response.');
+      throw new Error(operationId ? 'The write outcome is uncertain. Retry the same record.' : 'The server returned an unexpected response.');
     }
-    const json = await response.json();
+    let json;
+    try { json = await response.json(); }
+    catch { throw new Error(operationId ? 'The write outcome is uncertain. Retry the same record.' : 'The server returned an unreadable response.'); }
+    if (pendingKey && response.ok) {
+      const successField = path.endsWith('/remove') ? 'removed' : path.endsWith('/update') ? 'updated' : 'saved';
+      if (json?.[successField] !== true) throw new Error('The write outcome is uncertain. Retry the same record.');
+    }
+    if (pendingKey && (response.ok || [400, 404, 409, 413, 415, 422].includes(response.status))) {
+      // A definite success or rejection ends this action. Network/5xx and
+      // authentication interruptions leave the key available for retry.
+      pendingRecords.delete(pendingKey);
+    }
     if (response.status === 409 && json.code === 'POSSIBLE_DUPLICATE_EXPENSE') {
       throw new PossibleDuplicateExpense(json.error);
     }
+    if (operationId && response.status >= 500) throw new Error('The write outcome is uncertain. Retry the same record before changing its fields.');
     if (!response.ok) throw new Error(json.error || 'That request could not be completed.');
     return json as T;
   } finally {
