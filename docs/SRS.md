@@ -1,0 +1,76 @@
+# Income Optimizer — Software Requirements Specification (SRS)
+
+**Scope:** Owner-preview ledger, web and Android launcher
+**Status:** Implementation baseline; public release is not yet approved
+**Companion document:** [Software Design Description](SDD.md)
+
+## 1. Purpose and scope
+
+Income Optimizer helps people with varied incomes, including wage earners and gig workers, keep track of money received, business expenses, and mileage. It gives households a useful record of income and an estimate of income against available adult Medicaid standards. It is a recordkeeping and planning tool, not a benefits application, tax return, or eligibility determination.
+
+The supported hosted experience is the Expo web application, also accessible through an Android launcher. A separate local demo, local Flask browser app and command-line report utility support development and experimentation.
+
+## 2. Users and access
+
+- **Ledger owner:** signs in to a private household ledger, manages its members and their entries, and reviews combined and person-level totals.
+- **Household member:** a named person in that ledger, not necessarily a separate account. The owner may add, rename, archive, and restore other members.
+- **Maintainer:** tests fictional fixtures and deploys approved code using restricted configuration.
+
+The hosted preview is restricted by both the hosting platform and application account checks. Independent account invitations and monthly-total-only sharing between linked accounts are desired future capabilities, not available preview features. A named ledger member does not have separate login credentials by virtue of being added to a household.
+
+## 3. Functional requirements
+
+| ID | Requirement | Acceptance condition |
+|---|---|---|
+| AUTH-01 | Support email/password sign-in and account recovery through Supabase Auth. | A valid account can enter; invalid credentials or an expired session do not reveal ledger data. Recovery updates the password without granting an ordinary ledger session. |
+| AUTH-02 | Support confirmation codes on signup when enabled and password reset; require at least eight characters for a new password. | Verification uses the configured code length and the appropriate confirmation or recovery flow. Google/GitHub sign-in is exposed only when configured; signup is disabled in the owner preview. |
+| AUTH-03 | Restrict preview access and require acceptance of a versioned preview notice where configured. | An unauthenticated user receives no ledger data; another authenticated user is denied; configured notice acceptance is checked server-side. |
+| HOUSE-01 | Manage household profile, state, household size and member display names. | Profile changes persist; removing a non-owner ledger member excludes their existing records from active reports and reminders without deleting them. Restoring the member reverses that exclusion. |
+| REC-01 | Provide one compact Log a record page for income, business expense and mileage. | The form includes member, category, actual date and category-specific fields. Calendar selection is the default, with manual entry available. The same page contains Recent records immediately beneath the form. |
+| REC-02 | Require reusable income sources by category (Paycheck, Self-employment, Other). | A user selects a saved source or adds it first; an unknown source is rejected by the hosted API. Other income supports one-time forms of income by saving a suitable source. |
+| REC-03 | Require reusable expense sources by category (Vehicle, Other business expense). | The source is saved separately and selected, rather than typed as an unregistered description. An optional description supplements the source. Unspecified historical sources remain readable; editing a legacy untagged expense requires a saved source. |
+| REC-04 | Record actual monetary amounts and work/total mileage without tracking individual vehicles. | USD amounts are stored as decimals; corrections/refunds may be negative. Mileage is one combined record per person per Monday–Sunday week. Work miles cannot exceed total miles. A different person may record the same week. |
+| REC-05 | Warn of a possible duplicate expense. | If a new or edited expense matches an existing date, amount and relevant label criteria, the application shows a review or save-anyway choice. Reviewing does not write the record. An explicitly confirmed distinct expense remains possible. |
+| REC-06 | Show recent activity grouped by saved income or expense source and week, collapsed initially. | Source groups show totals and counts; opening a source brings it into view beneath logging. The current and previous 12 weeks include explicit empty weeks. Opening a populated week reveals its individual records, with paging as needed. Mileage is grouped by person. |
+| REC-07 | Allow correction and removal of individual records without replacing unrelated records. | A record can be selected from Recent records or monthly history, edited with normal validation, or removed after confirmation. The change applies only to the selected entry, and relevant totals refresh. |
+| REC-08 | Submit forms with the primary submit button or supported Enter/keyboard action; immediately refresh data after a completed write. | Invalid forms cannot submit. Repeating Enter while a request is active does not submit twice. A failed refresh after a successful save is identified as such, rather than asking the user to repeat the write. |
+| REP-01 | Calculate gross income, business expenses, net income, self-employment net and business-use percentage. | Gross combines the three income categories. Reports allocate actual vehicle expenses using work/total miles, or calculate a standard-mileage estimate; they never combine both vehicle methods. Insufficient mileage is represented as unavailable rather than an invented deduction. |
+| REP-02 | Compare vehicle deduction estimates automatically. | Overview orders the available estimates by larger vehicle deduction first. The default comparison rate is $0.76/mile for July–December 2026, with a dated warning and user-editable rate (up to four decimals). It does not silently set a future-year rate. |
+| REP-03 | Show previous completed month, previous three completed months' average and year-to-date monthly average. | Current partial periods are marked; monthly History excludes months with no records but retains months with explicit zero/offsetting entries. Empty months still count in period averages. |
+| REP-04 | Let users inspect monthly totals and read-only weekly spreadsheet summaries. | History expands months into associated records, and spreadsheet view filters by year/member. Monthly statements show actual income/cost/mileage records and date cutoff, printable or savable as PDF via the browser. |
+| BEN-01 | Compare last month and current month-to-date income against applicable adult Medicaid income standards. | One expandable pair of comparison tiles is visible on Overview only. It reports amount under/over or insufficient information and labels the effective date, source, and published-state vs federal-benchmark basis. It does not interpret missing income as zero or infer eligibility. |
+| BEN-02 | Permit a separate manual income comparison and access to state-reference metrics. | All 50 states and DC are selectable. Adult-expansion estimates are limited to supported jurisdictions/months; unsupported data remains unavailable. A manual comparison does not modify ledger totals. |
+| REM-01 | Define recurring expected income, expense or mileage records for individual household members. | Profile accepts weekly, every two weeks, monthly, every three months, every six months or yearly expectations without requiring a due date. Income and expense rules identify category and source. |
+| REM-02 | Check opted-in expected entries on Sunday. | Review looks back one cadence through Saturday using real dates, including previously logged records. Later real records can clear a notice. “Not needed this time” skips one interval without creating fictitious records. Native push is not part of this preview. |
+| UI-01 | Provide a short, fictional first-use tutorial and replay in Profile. | Practice covers source selection, logging a fictional payment, opening source/week details, and reviewing summaries. It performs no source or financial mutations and opens the real entry form without sample amounts. |
+| UI-02 | Keep navigation focused and documentation guidance accessible. | Tabs are Overview, Log a record, View History and Profile; guidance and official form links appear at the bottom of Profile. There is no upload vault. Light/dark preference is available from Overview. |
+
+## 4. Calculation and data rules
+
+- Record the amount the user intends to report. Platform payment fees are not subtracted a second time.
+- Weekly mileage is attributed to its recorded week-ending date for monthly calculations; income and expense retain the actual day selected.
+- A period uses inclusive start/end dates. Actual vehicle expenditure is allocated per person using their business-use percentage in that period.
+- Standard-mileage estimate uses business miles multiplied by a chosen rate. A user must decide which costs and method are legally applicable; the app's ordering is only a comparison of estimates.
+- The previous-three-month average uses three completed months; year-to-date includes the current period through the report cutoff. Period averages use monthly calculations, not one annual business-use percentage.
+- Medicaid automatic comparison uses the household's recorded prior-month and current-month totals with actual allocated business costs, independently of custom report dates and mileage-rate selection. The tool cannot guarantee that recorded entries include every legally countable source. Missing evidence, unsupported limits, uncertain loss treatment and unresolved mileage can prevent a meaningful comparison.
+- Recurrence gaps are prompts to review a ledger, not proof that a payment happened or was missed.
+
+## 5. Nonfunctional requirements
+
+| ID | Requirement | Verification |
+|---|---|---|
+| SEC-01 | Keep credentials, personal financial data and signing keys out of the repository, test fixtures and client bundles. Use a restricted database role and verified TLS in cloud mode. | Configuration review, signed-out and unauthorized account tests, row-level security tests. |
+| SEC-02 | Authenticate API access and enforce household ownership and scoped data access on the server. | Stubbed Auth tests and disposable PostgreSQL isolation tests; reject cross-origin writes. |
+| SEC-03 | Passwords are managed by Supabase Auth; the ledger neither stores nor logs them. No document uploads or file storage. | Review Auth integration and API routes. |
+| REL-01 | Writes use the database transaction boundary; validation and duplicate safeguards must not silently corrupt or repeat a completed operation. | API/regression tests, including rollback, duplicates, edit/delete identity, source validation and refresh behavior. |
+| REL-02 | Migrations preserve monetary amounts, dates, people and valid historical records while adding reusable source choices. | Compare pre/post fixture data and verify permissions and constraints. |
+| UX-01 | Support phone and desktop browser layouts, actionable errors, accessible buttons/inputs and minimal visual clutter. | Browser tests at narrow and wide widths including date selection, form submission, source/week expansion and tutorial. No universal accessibility certification is claimed. |
+| PERF-01 | Keep initial recent activity compact; fetch individual populated-week and monthly records in bounded pages rather than materializing all transaction detail at once. | API and browser paging tests. |
+| MAINT-01 | Maintain reproducible tests with fictional data and CI for PRs and main updates. | Database/API suite, TypeScript checks, web/Android bundle builds and scripted browser regressions. |
+| DEP-01 | The Android launcher opens the same protected web application, using HTTPS and its normal login. | Verify APK signature, package ID, minimum SDK, exact intended deployment URL and owner-preview access controls. |
+
+## 6. Release acceptance and exclusions
+
+Before a preview release, run the regression suites in [SDD §8](SDD.md#8-verification-and-release), review migration effects against disposable records, verify protected hosted access and refresh the installable launcher if its target deployment URL changes. Account isolation tests use fixtures; a signed-in device smoke test is a separate release check.
+
+Out of scope for the current preview: public self-service onboarding, independent linked-household invites, native phone push, document storage or transmission, integration with benefits agencies, tax filing, automatic determination of Medicaid eligibility, and offline synchronization. Public distribution requires a separate privacy, security, verified email-delivery, policy and release review.

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const origin = 'http://127.0.0.1:5052';
+const origin = process.env.IO_TEST_ORIGIN || 'http://127.0.0.1:5052';
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true, args: ['--no-sandbox'] });
 const incomeRecord = (id, note, day, amount) => ({ id, note, entry_date: '2026-12-' + day, amount, kind: 'gig', person: 'Fixture' });
 const expenseRecord = (id, tag, note, day) => ({ id, tag, note, entry_date: '2026-12-' + day, amount: '10.00', kind: 'vehicle', person: 'Fixture' });
@@ -94,7 +94,15 @@ try {
     const heading = name => page.getByRole('heading',{name,exact:true});
     await page.goto(origin);
     await heading('Income summary').waitFor();
-    await button('Recent records').click();
+    await button('Log a record').click();
+    await heading('Recent records').waitFor();
+    assert.equal(await button('Recent records').count(),0);
+    assert.equal(await button('Documents').count(),0);
+    assert.equal(await heading('Log a record').count(),1);
+    assert.ok(await heading('Log a record').evaluate((el)=>el.compareDocumentPosition(
+      [...document.querySelectorAll('[role=heading],h1,h2,h3')].find(h=>h.textContent==='Recent records')) & Node.DOCUMENT_POSITION_FOLLOWING));
+    const logAmount=page.getByRole('textbox',{name:'Income amount ($)',exact:true});
+    await logAmount.fill('31.25');
     const door=button('DoorDash, Self-employment, $30.00, 2 entries');
     await door.waitFor();
     assert.equal(await door.getAttribute('aria-expanded'),'false');
@@ -120,7 +128,19 @@ try {
     await button('Spark, Self-employment, $27.50, 2 entries').waitFor();
     assert.deepEqual(edited[0],['income',{entry:'2',date:'2026-12-24',category:'gig',amount:'12.50',note:'Spark'}]);
     assert.equal(income.length,3);
-    await button('Spark, Self-employment, $27.50, 2 entries').click();
+    const selectedSpark=button('Spark, Self-employment, $27.50, 2 entries');
+    await selectedSpark.click();
+    // The selected source was second, but now precedes every other source.
+    await page.waitForFunction(()=>{
+      const headers=[...document.querySelectorAll('[role=button][aria-label]')].filter(el=>el.getAttribute('aria-label')?.includes('Self-employment, $'));
+      return headers[0]?.getAttribute('aria-label').startsWith('Spark,');
+    });
+    await page.waitForFunction(()=>{
+      const selected=document.querySelector('[aria-label="Spark, Self-employment, $27.50, 2 entries"]');
+      const rect=selected?.getBoundingClientRect();
+      return rect && rect.top>=0 && rect.bottom<=innerHeight;
+    });
+    assert.equal(await logAmount.inputValue(),'31.25','Inspecting activity must not reset the in-progress log form');
     await page.getByRole('button',{name:/Dec 21, 2026.*27.50, 2 entries/}).click();
     const corrected=page.getByText('Spark · $12.50',{exact:true});
     await corrected.waitFor();
@@ -129,7 +149,7 @@ try {
     await page.getByText('Record removed.',{exact:true}).first().waitFor();
     await button('Spark, Self-employment, $15.00, 1 entry').waitFor();
     assert.deepEqual(removed,[{entry:'2', confirm:'yes'}]);
-    await button('Business expense').click();
+    await button('Recent expenses').click();
     const gas=button('Gas, Vehicle, $40.00, 4 entries');
     await gas.waitFor();
     assert.equal(await gas.getAttribute('aria-expanded'),'false');
@@ -178,7 +198,7 @@ try {
       ['expense',{entry:'41',date:'2026-12-23',category:'vehicle',amount:'10.00',note:'Corrected receipt four',tag:'Gas',confirm_duplicate:'yes'}],
     ]);
     assert.equal(expenses.length,5);
-    await button('Mileage').click();
+    await button('Recent mileage').click();
     await heading('Fixture').waitFor();
     await page.getByText('Fixture · Week ending 2026-12-20',{exact:true}).waitFor();
     await button('Edit').click();
@@ -190,7 +210,15 @@ try {
     await page.getByText('Fixture · Week ending 2026-12-27',{exact:true}).waitFor();
     assert.deepEqual(edited[4],['mileage',{person:'1',original_date:'2026-12-20',date:'2026-12-27',work_miles:'6',total_miles:'12'}]);
     assert.equal(mileage.length,1);
+    assert.equal(await logAmount.inputValue(),'31.25','Browsing other record kinds must not reset the log form');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
+    await button('Profile').click();
+    await heading('Forms and documents').waitFor();
+    assert.ok(await heading('Household members').evaluate(el=>el.compareDocumentPosition(
+      [...document.querySelectorAll('[role=heading],h1,h2,h3')].find(h=>h.textContent==='Forms and documents')) & Node.DOCUMENT_POSITION_FOLLOWING));
+    await button('Log a record').click();
+    assert.equal(await heading('Forms and documents').count(),0);
+    assert.equal(await logAmount.inputValue(),'31.25');
     assert.deepEqual(unexpected,[]);
     assert.deepEqual(errors,[]);
     await page.close();

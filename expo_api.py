@@ -402,7 +402,7 @@ def create_api(*, owner_preview=False):
             ).fetchone():
                 raise InputError("That household was not found.")
             if request.method == "POST":
-                name = label(fields.get("name", ""), "a source name" if kind == "income" else "a tag name")
+                name = label(fields.get("name", ""), "a source name")
                 row = conn.execute(sql.SQL("""
                     INSERT INTO {} (household_id, category, name)
                     VALUES (%s, %s, %s)
@@ -462,23 +462,27 @@ def create_api(*, owner_preview=False):
         """, (household, g.user_id)).fetchone():
             raise InputError("That household was not found.")
 
-    def saved_income_fields(conn, household_id, fields):
-        """Require a registered source in the same household and income category."""
-        category = fields.get("category")
-        if category not in ENTRY_TABLES["income"][3]:
-            raise InputError("Choose an income category.")
-        name = label(fields.get("note", ""), "a saved income source")
+    def saved_source(conn, household_id, kind, category, value):
+        """Require a registered source in the same household and category."""
+        if category not in ENTRY_TABLES[kind][3]:
+            raise InputError(f"Choose an {kind} category.")
+        name = label(value, f"a saved {kind} source")
+        table = "income_sources" if kind == "income" else "expense_tags"
         if cloud and not conn.execute("""
-            SELECT row_security_active(to_regclass('income_optimizer.income_sources')) AS safe
-        """).fetchone()["safe"]:
+            SELECT row_security_active(to_regclass(%s)) AS safe
+        """, ("income_optimizer." + table,)).fetchone()["safe"]:
             raise AuthUnavailable
-        source = conn.execute("""
-            SELECT name FROM income_optimizer.income_sources
+        source = conn.execute(sql.SQL("""
+            SELECT name FROM {}
             WHERE household_id=%s AND category=%s AND lower(name)=lower(%s)
-        """, (household_id, category, name)).fetchone()
+        """).format(sql.Identifier("income_optimizer", table)), (household_id, category, name)).fetchone()
         if source is None:
-            raise InputError("Choose a saved income source or add it to your source list first.")
-        return fields | {"note": source["name"]}
+            raise InputError(f"Choose a saved {kind} source or add it to your source list first.")
+        return source["name"]
+
+    def saved_record_fields(conn, household_id, kind, fields):
+        field = "note" if kind == "income" else "tag"
+        return fields | {field: saved_source(conn, household_id, kind, fields.get("category"), fields.get(field, ""))}
 
     @app.post("/api/v1/households/<household>/records/<kind>")
     def add(household, kind):
@@ -488,8 +492,8 @@ def create_api(*, owner_preview=False):
         with ledger() as conn:
             expense_write_scope(conn, household_id, kind)
             fields = body()
-            if kind == "income":
-                fields = saved_income_fields(conn, household_id, fields)
+            if kind in ("income", "expense"):
+                fields = saved_record_fields(conn, household_id, kind, fields)
             add_record(conn, fields, household_id, kind, warn_duplicate=True)
         return jsonify(saved=True), 201
 
@@ -501,8 +505,8 @@ def create_api(*, owner_preview=False):
         with ledger() as conn:
             expense_write_scope(conn, household_id, kind)
             fields = body()
-            if kind == "income":
-                fields = saved_income_fields(conn, household_id, fields)
+            if kind in ("income", "expense"):
+                fields = saved_record_fields(conn, household_id, kind, fields)
             update_record(conn, fields, household_id, kind, warn_duplicate=True)
         return jsonify(updated=True)
 
@@ -529,7 +533,11 @@ def create_api(*, owner_preview=False):
                 return jsonify(list_reminders(conn, household_id, reminder_date()))
             if not reminders_configured(conn):
                 return jsonify(error="Reminders aren’t enabled."), 404
-            create_reminder(conn, household_id, body(), reminder_date())
+            fields = body()
+            if fields.get("kind") == "expense" and fields.get("record_category"):
+                fields["matching_note"] = saved_source(conn, household_id, "expense",
+                    fields["record_category"], fields.get("matching_note", ""))
+            create_reminder(conn, household_id, fields, reminder_date())
         return jsonify(saved=True), 201
 
     @app.post("/api/v1/households/<household>/reminders/<reminder>/<action>")

@@ -1,0 +1,183 @@
+# Income Optimizer — Software Design Description (SDD)
+
+**Scope:** Owner-preview ledger, web and Android launcher
+**Companion document:** [Software Requirements Specification](SRS.md)
+
+## 1. Architectural overview
+
+Income Optimizer is a small web application built around a PostgreSQL ledger. The user interface is React Native/Expo written in TypeScript, exported for browsers and Android development. The distributed Android preview APK is a thin launcher of the hosted web experience, not a separate native database or an offline copy. Python/Flask provides the API. Supabase provides PostgreSQL and account authentication; Vercel hosts the protected preview. The original Flask local browser and CLI remain useful for development and reports and are not deployed as public services.
+
+```mermaid
+flowchart LR
+  B[Desktop / phone browser] --> V[Vercel protected preview]
+  A[Android launcher] --> B
+  V --> UI[Expo web interface]
+  UI -->|Sign-in / recovery| AUTH[Supabase Auth]
+  UI -->|HTTPS / JSON / bearer token| API[Flask API]
+  API -->|Verify session| AUTH
+  API -->|Restricted role / TLS| DB[(Supabase PostgreSQL)]
+  DB --> JOB[Scheduled Sunday review]
+  DEMO[Local browser / CLI / tests] --> LOCAL[(Disposable local PostgreSQL)]
+```
+
+The application does not read from the database directly in client code. Server requests revalidate account identity, then execute ledger operations in a transaction. Period totals are derived from ledger records rather than saved as independent editable totals.
+
+## 2. Source layout and responsibilities
+
+| File or directory | Role |
+|---|---|
+| `frontend/src/App.tsx` | Application shell, account forms, selected household, entry form, tab navigation, dashboard refresh and coordination. |
+| `frontend/src/api.ts`, `auth.ts` | Typed JSON requests and Auth client, memory-only access sessions, optional OAuth callback handling. |
+| `frontend/src/ui.tsx`, `CalendarDateField.tsx`, `calendarDates.ts` | Shared theme and controls, keyboard submission, calendar and manual date input. |
+| `frontend/src/IncomeSourceField.tsx` | Category-specific saved income and expense source pickers. |
+| `frontend/src/WeeklyRecentRecords.tsx`, `RecordEditor.tsx` | Collapsed source/week groups, individual record details and shared exact-record editing. |
+| `frontend/src/MonthSummary.tsx`, `WeeklySheet.tsx`, `PrintableMonth*.tsx` | Monthly history, weekly spreadsheet view, and printable monthly report. |
+| `frontend/src/Benefits.tsx`, `ProfilePreferences.tsx`, `ExpectedEntries.tsx` | Income-limit comparison, preferences, and recurrence configuration/review. |
+| `frontend/src/FirstRunTutorial.tsx`, `DocumentResources.tsx` | Fictional onboarding practice and document guidance. |
+| `expo_api.py` | HTTP routes, authentication, preview gating, validation, database access and response mapping. |
+| `app.py`, `web_app.py`, `cloud_auth.py` | Vercel entry point, shared record operations/local Flask browser, external session verification. |
+| `ledger_report.py`, `monthly_details.py`, `monthly_statement.py`, `weekly_sheet.py` | Report calculations, monthly detail/print statements, grouped weekly queries and pages. |
+| `medicaid_limits.py`, `medicaid_reference.py`, `benefits_snapshot.py` | Dated income-standard reference and conservative comparison using ledger totals. |
+| `entry_reminders.py`, `db/schedule_sunday_reminder_check.sql` | Recurrence and Sunday review logic / scheduled job installer. |
+| `db/` | Schema, fictional demo seed and ordered migrations. |
+| `python_companion.py` | Local CLI reports using shared calculations. |
+| `android-preview/` | Launcher source/build script, manifest and signing/build instructions. |
+| `tests/`, `.github/workflows/` | Automated SQL, API, household isolation, dates, UI and bundle checks. |
+
+## 3. Presentation and data flow
+
+### 3.1 Navigation
+
+| View | Content |
+|---|---|
+| Overview | Medicaid comparison (and optional manual check), expected-entry notices, income summaries, vehicle-method estimates, optional report details, theme switch. |
+| Log a record | Compact income/expense/mileage form, then Recent records with income sources, expense sources, or per-person mileage. |
+| View History | Expandable monthly totals/records, printable summary, read-only weekly spreadsheet. |
+| Profile | Household preferences, member management, recurring entries, tutorial replay, and forms/document resources at the bottom. |
+
+The selected record kind controls the form. Recent activity may be inspected independently; opening a source expands it and positions it below the form without discarding the user's draft. Each expanded source displays weekly totals and counts (13 weeks); individual records load only on opening a populated week, using bounded pages. Historical dates and records are preserved rather than rewritten as weekly totals. A count distinguishes no entries from a net-zero total. Edit/remove actions shared with monthly History operate on specific original record IDs (mileage uses its original person/date).
+
+### 3.2 Record write
+
+```mermaid
+sequenceDiagram
+  participant U as User
+  participant F as Entry form
+  participant A as Flask API
+  participant D as PostgreSQL
+  U->>F: Select category, saved source, actual date, amount
+  F->>A: POST (authenticated JSON)
+  A->>A: Verify account and validate input
+  A->>D: Transaction: resolve saved source and check record
+  alt Possible duplicate expense
+    D-->>A: Matching expense
+    A-->>F: 409 review/confirm warning
+    F-->>U: Review expense or Save anyway
+  else Valid write
+    D-->>A: Commit
+    A-->>F: Success
+    F->>A: Refresh dashboard and grouped activity
+    A-->>F: Updated totals
+    F-->>U: Saved record + refreshed activity
+  end
+```
+
+Validation includes a real finite calendar date, category, decimal limits and non-archived person in the household. Income uses a required saved source; expense uses a required saved source (stored in the existing tag field) and optional description. Sources are created independently and can be reused. Backend validation resolves a case-insensitive match within household/category to the saved spelling. The restricted hosted runtime must use a registered source even if an older client attempts to bypass the picker.
+
+Mileage checks one combined weekly record per person, ISO week and year; database constraints and transaction locks prevent conflicting concurrent entries. Expense duplicate checks run inside the transaction with household-level write serialization. Repeated submit actions are disabled while a request is active. A confirmed duplicate is allowed to represent a real second expense. Editing an unchanged matching criterion does not manufacture a new duplicate alert.
+
+After successful changes, the client refreshes data instead of guessing updated totals. Tabs, focus and app foreground refresh applicable views. Generation checks prevent a late stale response from overriding later reads or writes. A refresh failure after a committed write is reported separately; the user should refresh instead of blindly submitting again. These protections do not claim a universal exactly-once guarantee for all network retries.
+
+### 3.3 Onboarding
+
+The tutorial is a separate component with local React state. The user selects a fictional paycheck or gig payment, adds a fictional source, logs a sample $120, expands a sample source/week, then reviews a sample monthly total and next steps. It does not call record or source mutation endpoints. The transition opens the real form with the category chosen only if there is no existing draft; the sample source/amount do not transfer. Web browser preferences remember tutorial completion/skipping by account and expose replay in Profile.
+
+## 4. Data model
+
+```mermaid
+erDiagram
+  HOUSEHOLDS ||--o{ PEOPLE : contains
+  HOUSEHOLDS ||--o{ INCOME_SOURCES : lists
+  HOUSEHOLDS ||--o{ EXPENSE_TAGS : lists
+  HOUSEHOLDS ||--o{ HOUSEHOLD_MEMBERS : reserved_membership
+  PEOPLE ||--o{ INCOME_ENTRIES : receives
+  PEOPLE ||--o{ EXPENSE_ENTRIES : pays
+  PEOPLE ||--o{ MILEAGE_WEEKS : drives
+  PEOPLE ||--o{ ENTRY_REMINDERS : expects
+```
+
+| Table | Key fields and constraints |
+|---|---|
+| `households` | Identity ID, name, unique Auth owner UUID in cloud. |
+| `people` | Identity ID, household reference, display name, archived status. Archive preserves attached records. |
+| `income_entries` | Identity ID, person, actual received date, paycheck/gig/other kind, exact USD amount, source label. Older optional gig breakdown columns are retained for historical compatibility; new records use the reported amount. |
+| `expense_entries` | Identity ID, person, actual paid date, vehicle/work kind, exact USD amount, optional supplemental description, saved source in `tag`. Legacy rows can have a null tag. |
+| `income_sources`, `expense_tags` | Reusable names, household and category; case-insensitive uniqueness per household/category. Historical entries and active expected sources provide choices. |
+| `mileage_weeks` | Person, week-ending date, work miles and total miles; one combined total per person/ISO week and year, with valid nonnegative mileage. |
+| `entry_reminders` | Person, kind, structured category/source match for income/expense, cadence and lookback/skip state. |
+| `household_members` | Membership relationship in schema; independent invitations/access sharing are not enabled in the owner preview. |
+| `preview_acknowledgments`, `benefits_household_setup` | Per-Auth-user notice acceptance (version, timestamp) and chosen household size/state; no automatic eligibility result stored. |
+
+Database migrations retain existing entry identifiers and historical monetary values. The saved-source backfill adds scoped source choices from historical income and explicit expense tags and matching structured reminders. It does not interpret private free-form historical expense descriptions as source labels or rewrite transactions. Historical untagged expense groups remain inspectable and may be corrected with a saved source. New and corrected hosted records must satisfy source selection; older administrative import paths must be managed deliberately. See [README — Run the demo](../README.md#run-the-demo) and [Cloud mode](../README.md#cloud-mode) for ordered setup.
+
+## 5. API and calculation design
+
+The API namespace is `/api/v1`; configured hosted routes require a valid Supabase session. A household route uses its ID, and validates that the authenticated owner may operate on it.
+
+| Route family | Purpose |
+|---|---|
+| `/account`, `/preview-notice` | Initialize private account ledger and obtain/accept versioned preview notice. |
+| `/dashboard`, `/households/:id/people` | Report totals, active/archived member data and household operations. |
+| `/households/:id/income-sources`, `/households/:id/expense-tags` | Read/add scoped saved labels, returning canonical name. |
+| `/households/:id/records/:kind`, `/update`, `/remove` suffixes | Add, edit, or remove exact income/expense/mileage records. |
+| `/households/:id/recent-source-weeks` | Source totals across a bounded recent interval; optional category/source/week/offset query for entries. |
+| `/households/:id/history/:month`, `/summary`, `/weekly-sheet` | Paged month records, printable statements and weekly spreadsheet with detail. |
+| `/benefits/household`, `/benefits/medicaid`, `/benefits/medicaid/reference/:state`, `/households/:id/benefits/summary` | Profile statistics, manual/automatic comparisons and state reference. |
+| `/households/:id/reminders` (+ `/:reminder/skip`, `/:reminder/remove`) | Read/create recurrence and skip/delete specific rule. |
+
+JSON money uses exact decimal representations. SQL function `income_optimizer.household_report` aggregates the three record families independently by person, then joins their totals. This avoids multiplying income by expenses or mileage rows. Python `ledger_report.calculate` performs method selection and derives net and percentage values.
+
+Per member and period:
+
+- Gross = paycheck + self-employment + other income.
+- Business-use proportion = work miles / total miles, if total miles are positive.
+- Actual method = vehicle spending × business-use proportion.
+- Mileage method = work miles × selected rate.
+- Business expenses = nonvehicle costs + **one** vehicle estimate.
+- Net = gross − business expenses; self-employment net = gig income − business expenses.
+
+Amounts are rounded to cents where allocated. Missing mileage can render estimates unavailable. The period comparison shows both methods without combining them; the higher estimate appears first rather than making a legal recommendation. Monthly averages compute each month's own business-use share, then average monthly totals.
+
+**Medicaid preview:** `benefits_snapshot.py` independently evaluates the previous full month and current month-to-date. It checks for income records, calculable expenses and potentially ambiguous losses. It passes an estimate to `medicaid_limits.py`, which distinguishes dated state dollar tables from federal poverty guideline benchmarks. Reference metrics for all jurisdictions are separate from supported adult-expansion comparisons. Automatic comparisons are not changed by the displayed report date or adjusted mileage rate and cannot establish coverage eligibility.
+
+**Sunday review:** A rule identifies an individual and kind, and category/source for income or expense. The rolling check uses date arithmetic based on the Sunday review; it searches the preceding interval through Saturday, including actual prior records. Month-based intervals clamp to calendar dates. Late records can satisfy an open gap without backdating. Rules can skip one cadence or be removed. The hosted scheduler at 9 a.m. Mountain time stores an aggregate; neither the database nor the APK sends native push notifications. The user sees review prompts in Overview.
+
+## 6. Security, privacy and error handling
+
+- Hosting protection is layered with `create_owner_preview` requiring the configured Auth UUID. Do not assume a public GitHub repository implies public application access.
+- Supabase Auth owns passwords, email confirmation/reset and configured provider authentication. Bearer tokens are verified via its user endpoint, not trusted by parsing unverified claims. The browser keeps normal ledger session information in memory; an enabled OAuth flow temporarily stores only its required verifier in session storage.
+- Cloud PostgreSQL connections use certificate-verified TLS and the restricted `income_cloud` login. API checks the role and RLS on core tables, sets request identity inside a transaction, and scopes operations to a permitted household. Saved-source tables have RLS and grants limited to their intended runtime operations.
+- The public client bundle uses only a project URL/publishable key, not service credentials; secrets, database passwords, personal data, and APK signing keys stay outside GitHub and CI.
+- Server rejects cross-origin writes, wrong content types, malformed JSON and unsafe host headers. API response bodies are not cacheable. Invalid inputs use readable errors; possible duplicate expenses return a distinct 409 code; Auth/database service failures are not passed through as raw database errors.
+- Profile document resources link to official forms and state agencies. Originals remain with the user in device/private storage; the service has no upload vault. No legal guarantee of confidentiality or immunity is implied.
+- The local development browser app/CLI use a trusted operator's local database grant rather than separate household authentication. Demo requires a designated disposable database and local connection. Never expose local development mode on the internet.
+
+## 7. Deployment
+
+The protected Vercel preview serves the exported Expo web bundle and Flask API. Supabase is the database/Auth service (not the website host); configuration and database credentials are injected from the host. Email code delivery is Auth-provider configuration, not a separate code path for saving records. Migration scripts run as database owner before deploying a client that depends on them; database/API and browser fixture checks should pass first.
+
+The signed Android launcher (Android 9+, unchanged package ID) contains an HTTPS deployment URL rather than access credentials. A browser or Custom Tab handles the same sign-in flow. An immutable preview URL change requires rebuilding the launcher; same package and signing identity permit in-place updates. Native Expo bundle builds are development/CI outputs and are not equivalent to the distributed launcher APK. Public release, stable public routing and linked-account invitation flows are separate work.
+
+## 8. Verification and release
+
+| Requirements | Tests and checks |
+|---|---|
+| AUTH-01–03, SEC-01–03 | `test_cloud_auth.py`, `test_expo_api.py`, disposable PostgreSQL isolation and notice tests, owner-preview protection check. |
+| HOUSE-01, REC-01–08, REL-01–02 | `test_expo_api.py`, `test_web.py`, `test_household_regressions.py`, `browser_smoke.mjs`, `form_submission_smoke.mjs`, `recent_groups_smoke.mjs`, date tests and source/migration checks. |
+| REP-01–04 | `tests/demo_checks.sql`, household regressions, `frontend_dates.test.mjs`, `recent_record_groups.test.mjs`, `printable_month_smoke.mjs`. |
+| BEN-01–02 | `test_medicaid_limits.py`, `test_expo_api.py`, browser/first-run checks (no records vs a genuine zero, refresh, navigation). |
+| REM-01–02 | `sunday_reminder_checks.sql`, rolling fixtures/migration checks, `expected_entries_smoke.mjs`. |
+| UI-01–02, UX-01, PERF-01 | `first_run_smoke.mjs`, `recent_groups_smoke.mjs`, `browser_smoke.mjs` plus TypeScript and calendar helper checks. |
+| MAINT-01, DEP-01 | GitHub Actions PR/main jobs, web and Android bundle export, separate signing and preview checks for the launcher. |
+
+Use [README](../README.md) for setup and commands. Run the database suite on disposable PostgreSQL, not the live ledger. CI's synthetic browser sessions intentionally stub Auth and ledger endpoints. For final preview verification, check signed-out protection, configuration and deployment identity, APK signature/version/target URL, then test sign-in and an authorized fictional record through the intended device if possible. Report any steps not verified. Do not mark a production release or full cross-account/device test successful solely on the basis of synthetic fixtures.

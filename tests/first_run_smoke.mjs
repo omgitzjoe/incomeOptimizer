@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const origin = 'http://127.0.0.1:5052';
+const origin = process.env.DEMO_TEST_ORIGIN || 'http://127.0.0.1:5052';
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true, args: ['--no-sandbox'] });
 const gross = (n = '0.00') => ({ gross: n, business_expenses: '0.00', net: n });
 const january = '2026-01';
@@ -51,6 +51,8 @@ async function setup(width) {
     if (path === '/benefits/household') return route.fulfill({ json: { enabled: true, state: 'ID', household_size: 1, verified_states: ['ID'] } });
     if (path === '/households/1/benefits/summary') return route.fulfill({ json: { configured: true, periods: benefits } });
     if (path === '/households/1/income-sources') return route.fulfill({ json: { sources: ['Fixture payout'] } });
+    if (path === '/households/1/expense-tags') return route.fulfill({ json: { sources: [] } });
+    if (path === '/households/1/recent-source-weeks') return route.fulfill({ json: { start: '2025-11-03', end: '2026-01-31', groups: [] } });
     if (path === '/households/1/history/' + january) return route.fulfill({ json: { records: recent, next_offset: null } });
     unexpected.push(path); return route.fulfill({ status: 404, json: {} });
   });
@@ -78,10 +80,21 @@ try {
     await visible('Sample record');
     await button('Back').click();
     await button('Continue').click();
+    assert.equal(await button('Log sample payment').isDisabled(), true);
+    const source = choice === 'Gig work' ? 'Sample delivery app' : 'Sample employer';
+    await button('Add ' + source).click();
+    await visible('Selected source: ' + source);
     await button('Log sample payment').click();
+    await heading('Check recent records').waitFor();
+    assert.equal(await button('Continue').isDisabled(), true);
+    await button(source + ' · $120.00').click();
+    await visible('Previous week · No entries');
+    await button('This week · $120.00 · 1 entry').click();
+    await visible(source + ' · $120.00 · Sample payment');
+    await button('Continue').click();
     await visible('Total income for this month: $120.00');
-    if (choice === 'Gig work') await page.getByText(/If you have business expenses or work miles/).waitFor();
-    else await page.getByText(/View History lets you open a month/).waitFor();
+    await page.getByText(/Business expenses use saved sources too/).waitFor();
+    await page.getByText(/View History lets you open a month/).waitFor();
     assert.deepEqual(mutations, []);
     await button('Log my first record').click();
     await heading('Log a record').waitFor();
@@ -128,7 +141,7 @@ try {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await page.close();
   }
-  console.log('First-run smoke: phones and desktop, both practice paths, replay and skip persistence, no practice writes, saved month, and missing-vs-zero Medicaid states passed.');
+  console.log('First-run smoke: phones and desktop, both practice paths, saved-source and source/week practice, replay and skip persistence, no practice writes, saved month, and missing-vs-zero Medicaid states passed.');
 } finally {
   await browser.close();
 }

@@ -12,7 +12,7 @@ const formatDay = (value: string) => new Intl.DateTimeFormat(undefined, { month:
 const countLabel = (count: number) => count + (count === 1 ? ' entry' : ' entries');
 const weekEnd = (week: string) => { const value=new Date(week+'T00:00:00Z'); value.setUTCDate(value.getUTCDate()+6); return value.toISOString().slice(0,10); };
 
-type Props = { household:number; kind:'income'|'expense'; asOf:string; revision:unknown; locked:boolean; onChangeRecord:RecordChangeHandler };
+type Props = { household:number; kind:'income'|'expense'; asOf:string; revision:unknown; locked:boolean; onChangeRecord:RecordChangeHandler; onSourceOpen?:()=>void };
 function WeekEntries({ household, kind, asOf, revision, locked, onChangeRecord, group, week, summaryRetry, onSaved }: Props & {group:RecentSource;week:string;summaryRetry:number;onSaved:(notice:string)=>void}) {
   const { styles, color } = useTheme();
   const [retry, setRetry] = useState(0);
@@ -94,17 +94,22 @@ export function WeeklyRecentRecords(props: Props) {
   if(error&&!summary)return <><Text accessibilityRole="alert" style={styles.mute}>Could not load recent totals.</Text><Button text="Retry recent totals" variant="line" onPress={()=>setRetry(n=>n+1)}/></>;
   if(!summary)return <ActivityIndicator accessibilityLabel="Loading recent totals" color={color.accent}/>;
   const locked = props.locked || refreshing || error;
+  // Pin the source being inspected immediately below the record form and
+  // recent controls instead of leaving an expanded group buried in the list.
+  const groups = selected
+    ? [...summary.groups.filter(group=>groupKey(group)===selected),
+      ...summary.groups.filter(group=>groupKey(group)!==selected)] : summary.groups;
   return <View style={{gap:10}}>
     {refreshing && <ActivityIndicator accessibilityLabel="Refreshing recent totals" color={color.accent}/>}
     {error && <><Text accessibilityRole="alert" style={styles.mute}>Could not refresh recent totals.</Text><Button text="Retry recent totals" variant="line" onPress={()=>setRetry(n=>n+1)}/></>}
     {notice && <Text style={styles.text} accessibilityRole="alert">{notice}</Text>}
     <Text style={styles.mute}>{formatDay(summary.start)} – {formatDay(summary.end)} · 13 weeks, including this week. Weeks run Monday–Sunday.</Text>
     {!summary.groups.length&&<Text style={styles.mute}>No entries in this period. Use View History for older records.</Text>}
-    {summary.groups.map(group=>{
+    {groups.map(group=>{
       const key=groupKey(group),expanded=selected===key;
       return <View key={key} style={{borderWidth:1,borderColor:color.border,borderRadius:12,padding:8,gap:8}}>
         <Pressable accessibilityRole="button" accessibilityState={{expanded}} aria-expanded={expanded} accessibilityLabel={group.label + ', ' + (categories[group.category]||group.category) + ', ' + dollars(group.total) + ', ' + countLabel(group.count)}
-          disabled={locked} onPress={()=>{setSelected(expanded?undefined:key);setSelectedWeek(undefined);setNotice(undefined);}}
+          disabled={locked} onPress={()=>{setSelected(expanded?undefined:key);setSelectedWeek(undefined);setNotice(undefined);if(!expanded)props.onSourceOpen?.();}}
           style={{padding:10,gap:4,backgroundColor:color.tint,borderRadius:8}}>
           <View style={{flexDirection:'row',alignItems:'center',gap:8}}>
             <Text style={[styles.label,{flex:1,flexShrink:1,fontSize:16}]}>{group.label}</Text>

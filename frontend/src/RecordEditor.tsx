@@ -53,7 +53,7 @@ export function RecordEditor({ household, kind, row, locked, mode, onModeChange,
   }, [identity, mode, snapshot]);
 
   const disabled = locked || busy;
-  const missingSource = kind === 'income' && !draft.note.trim();
+  const missingSource = kind === 'income' ? !draft.note.trim() : kind === 'expense' && !draft.tag.trim();
   const change = (field: keyof Draft, value: string) => {
     if (!disabled && !duplicate) setDraft(old => ({ ...old, [field]: value }));
   };

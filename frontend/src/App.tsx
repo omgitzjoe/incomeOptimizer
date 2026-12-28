@@ -34,7 +34,8 @@ const labels: Record<string, string> = {
   paycheck: 'Paycheck (W-2)', gig: 'Self-employment', other: 'Other income', work: 'Other business expense', vehicle: 'Vehicle',
 };
 const categories = { income: ['paycheck', 'gig', 'other'], expense: ['vehicle', 'work'] };
-const tabs = ['Overview', 'Log a record', 'Recent records', 'View History', 'Documents', 'Profile'] as const;
+const tabs = ['Overview', 'Log a record', 'View History', 'Profile'] as const;
+const recentTitle: Record<Kind, string> = { income: 'Recent income', expense: 'Recent expenses', mileage: 'Recent mileage' };
 type Tab = typeof tabs[number];
 type SavedRecord = { kind: Kind; date: string; detail: string };
 type Message = { text: string; error: boolean; saved?: SavedRecord };
@@ -430,6 +431,10 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<Message>();
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const recentStart = useRef(0);
+  // The selected source is moved to the first position in WeeklyRecentRecords.
+  // Keep the bottom of the entry form in view so it remains easy to return.
+  const showRecentTop = () => scroll.current?.scrollTo({ y: Math.max(0, recentStart.current - 72), animated: true });
   const lock = useRef(false);
   const loadGeneration = useRef(0);
 
@@ -450,7 +455,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
   const person = people.find((row) => row.person_id === personId) || people[0];
   const recordDisabled = busy || !!duplicateExpense || !person || !date.trim() ||
     (kind === 'mileage' ? !work.trim() || !total.trim()
-      : !amount.trim() || (kind === 'income' ? !note.trim() : !expenseTag.trim() && !note.trim()));
+      : !amount.trim() || (kind === 'income' ? !note.trim() : !expenseTag.trim()));
 
   const clear = () => { setAmount(''); setNote(''); setExpenseTag(''); setWork(''); setTotal(''); };
   const tell = (text: string, error = false, toTop = true) => {
@@ -507,7 +512,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
     });
   };
   useEffect(() => {
-    if (!['Overview', 'View History', 'Recent records'].includes(tab)) return;
+    if (!['Overview', 'View History', 'Log a record'].includes(tab)) return;
     if (Platform.OS === 'web') {
       const visible = () => { if (document.visibilityState === 'visible') refreshVisible(); };
       window.addEventListener('focus', visible);
@@ -522,7 +527,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
   const selectTab = (next: Tab) => {
     setTab(next); setHistoryFocus(undefined); setDuplicateExpense(undefined); setRecentEditor(undefined); setPendingPerson(undefined); setRenaming(undefined); setShowRemoved(false); setMessage(undefined);
     scroll.current?.scrollTo({ y: 0, animated: false });
-    if (['Overview', 'View History', 'Recent records'].includes(next)) refreshVisible();
+    if (['Overview', 'View History', 'Log a record'].includes(next)) refreshVisible();
   };
 
   const showTutorial = () => {
@@ -536,7 +541,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
   };
   const startRealRecord = (choice?: PracticeIncome) => {
     if (choice && !amount && !note && !expenseTag && !work && !total) {
-      setKind('income'); setCategory(choice); setDate(currentDate());
+      setKind('income'); setFilterKind('income'); setCategory(choice); setDate(currentDate());
     }
     selectTab(household && person ? 'Log a record' : 'Profile');
   };
@@ -548,7 +553,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
       return;
     }
     clear();
-    setKind(reminder.kind);
+    setKind(reminder.kind); setFilterKind(reminder.kind);
     setPersonId(reminder.person_id);
     setDate(currentDate());
     if (reminder.kind !== 'mileage') {
@@ -719,7 +724,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
         <MedicaidCard key={'medicaid:' + (household?.id ?? 'default')} asOf={currentDate()} householdId={household?.id} refreshToken={data}
           openProfile={() => selectTab('Profile')} openRecord={(recordKind) => {
             if (!amount && !note && !expenseTag && !work && !total) {
-              setKind(recordKind);
+              setKind(recordKind); setFilterKind(recordKind);
               if (recordKind === 'income') setCategory('paycheck');
               setDate(currentDate());
             }
@@ -741,7 +746,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
           {!signOut && <Text style={styles.mute}>Start the local Flask API, then retry.</Text>}
           <Button text="Retry" onPress={() => void run(() => load(applied))} /></Panel>}
 
-        {data && (tab === 'Overview' || tab === 'View History' || tab === 'Recent records') && <View style={styles.row}>
+        {data && (tab === 'Overview' || tab === 'View History' || tab === 'Log a record') && <View style={styles.row}>
           <Button text="Refresh" variant="line" disabled={busy}
             onPress={() => void run(() => load(applied, household?.id))} />
         </View>}
@@ -812,6 +817,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
               <Button text="Create household" disabled={busy || !householdName.trim()} onPress={() => void saveHousehold()} />
             </>}
           </Panel>
+          <DocumentResources />
         </>}
 
         {household && tab === 'Overview' && !emptyLedger && <>
@@ -919,25 +925,33 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
           </>}
         </Panel>}
 
-        {tab === 'Documents' && <DocumentResources />}
-
-        {household && tab === 'Log a record' && <Panel>
+        {household && tab === 'Log a record' && <View style={[styles.panel, {padding: 12, gap: 8}]}>
           <Heading>Log a record</Heading>
           {!person ? <>
             <Text style={styles.mute}>Add a member in Profile to start logging records.</Text>
             <Button text="Open Profile" variant="line" onPress={() => selectTab('Profile')} />
           </> : <SubmitFields submit={() => void saveRecord()} disabled={recordDisabled}>
-            <View style={styles.row}>{kinds.map((option) => <Button key={option} text={title[option]}
-              variant="line" selected={kind === option} disabled={busy}
-              onPress={() => { setKind(option); if (option !== 'mileage') setCategory(categories[option][0]); clear(); }} />)}</View>
-            <Text style={styles.label}>Person</Text>
-            <View style={styles.row}>{people.map((row) => <Button key={row.person_id} text={row.person_name}
-              selected={person.person_id === row.person_id} variant="line" disabled={busy}
-              onPress={() => setPersonId(row.person_id)} />)}</View>
-            <CalendarDateField label={kind === 'mileage' ? 'Week ending' : 'Date'} value={date} change={setDate} disabled={busy} />
+            <View style={styles.row}>
+              <View style={{gap: 4, flexGrow: 1, minWidth: 0, maxWidth: '100%'}}>
+                <Text style={styles.label}>Record type</Text>
+                <View style={styles.row}>{kinds.map((option) => <Button key={option} text={title[option]}
+                  variant="line" selected={kind === option} disabled={busy}
+                  onPress={() => {
+                    setFilterKind(option); setRecentEditor(undefined);
+                    if (kind !== option) { setKind(option); if (option !== 'mileage') setCategory(categories[option][0]); clear(); }
+                  }} />)}</View>
+              </View>
+              <View style={{gap: 4, flexGrow: 1, minWidth: 0, maxWidth: '100%'}}>
+                <Text style={styles.label}>Person</Text>
+                <View style={styles.row}>{people.map((row) => <Button key={row.person_id} text={row.person_name}
+                  selected={person.person_id === row.person_id} variant="line" disabled={busy}
+                  onPress={() => setPersonId(row.person_id)} />)}</View>
+              </View>
+            </View>
             {kind === 'mileage' ? <>
               <Text style={styles.mute}>Enter one weekly total per person, across all vehicles.</Text>
               <View style={styles.row}>
+              <CalendarDateField label="Week ending" value={date} change={setDate} disabled={busy} rowLayout />
               <Field label="Work miles" value={work} change={setWork} keyboardType="decimal-pad" maxLength={15} />
               <Field label="Total miles" value={total} change={setTotal} keyboardType="decimal-pad" maxLength={15} />
               </View>
@@ -947,15 +961,18 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
               <Text style={styles.label}>Category</Text>
               <View style={styles.row}>{categories[kind].map((option) => <Button key={option} text={labels[option]}
                 variant="line" selected={category === option} disabled={busy} onPress={() => { setCategory(option); setExpenseTag(''); if (kind === 'income') setNote(''); }} />)}</View>
-              <Field label={kind === 'income' ? 'Income amount ($)' : 'Expense amount ($)'}
-                value={amount} change={setAmount} keyboardType="numbers-and-punctuation" maxLength={16} />
+              <View style={styles.row}>
+                <CalendarDateField label="Date" value={date} change={setDate} disabled={busy} rowLayout />
+                <Field label={kind === 'income' ? 'Income amount ($)' : 'Expense amount ($)'}
+                  value={amount} change={setAmount} keyboardType="numbers-and-punctuation" maxLength={16} />
+              </View>
               {kind === 'income'
                 ? <IncomeSourceField key={household.id + '/' + category} household={household.id} category={category}
                   value={note} change={setNote} disabled={busy} />
                 : <>
                   <ExpenseTagField key={household.id + '/' + category} household={household.id} category={category}
                     value={expenseTag} change={setExpenseTag} disabled={busy} />
-                  <Field label={expenseTag.trim() ? 'Description (optional)' : 'Description'} value={note} change={setNote} />
+                  <Field label="Description (optional)" value={note} change={setNote} />
                 </>}
               {kind === 'income' && category === 'gig' && <Text style={styles.mute}>
                 Enter the amount you want counted. The app does not subtract platform fees.
@@ -966,16 +983,18 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
               cancel={() => { if (!busy) setDuplicateExpense(undefined); }}
               confirm={() => { if (duplicateExpense) void saveRecord(duplicateExpense.fields); }} />
           </SubmitFields>}
-        </Panel>}
+        </View>}
 
-        {household && tab === 'Recent records' && <Panel>
+        {household && tab === 'Log a record' && <View onLayout={event => { recentStart.current = event.nativeEvent.layout.y; }}><Panel>
           <Heading>Recent records</Heading>
           <Text style={styles.mute}>{filterKind === 'mileage' ? 'Latest 25 mileage records, grouped by person.' : 'Expand a source and week to view, edit, or remove its individual records.'}</Text>
-          <View style={styles.row}>{kinds.map((option) => <Button key={option} text={title[option]} variant="line"
-            selected={filterKind === option} disabled={busy} onPress={() => { setFilterKind(option); setRecentEditor(undefined); }} />)}</View>
+          <View style={styles.row}>{kinds.map((option) => <Button key={option} text={recentTitle[option]} variant="line"
+            selected={filterKind === option} disabled={busy} onPress={() => {
+              if (filterKind !== option) { setFilterKind(option); setRecentEditor(undefined); }
+            }} />)}</View>
           {filterKind !== 'mileage' ? <WeeklyRecentRecords key={household.id + ':' + filterKind}
             household={household.id} kind={filterKind} asOf={currentDate()} revision={data} locked={busy}
-            onChangeRecord={(recordKind, action, fields) => changeHistoryRecord(undefined, recordKind, action, fields)} /> : <>
+            onSourceOpen={showRecentTop} onChangeRecord={(recordKind, action, fields) => changeHistoryRecord(undefined, recordKind, action, fields)} /> : <>
           {!ledger.length && <Text style={styles.mute}>Nothing recorded yet.</Text>}
           {ledgerGroups.map((group) => <View key={group.key} style={screen.recordGroup}>
             <View style={screen.groupHeader}>
@@ -992,7 +1011,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
             </View>)}
           </View>)}
           </>}
-        </Panel>}
+        </Panel></View>}
         <Text style={screen.footer}>{signOut ? 'For recordkeeping, not tax or benefits advice.' : 'Fictional data only · For recordkeeping, not tax or benefits advice.'}</Text>
         {tab === 'Overview' && <AppearanceSwitch />}
         </>}

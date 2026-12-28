@@ -79,6 +79,7 @@ async function ledgerTest() {
   const page = await browser.newPage({viewport:{width:360,height:840}});
   await page.clock.install({time:new Date(today+'T12:00Z')});
   const { button, field, see } = controls(page);
+  const savedExpenses = {vehicle:[],work:[]};
   let income = [baseRecord], expenses = [], mileage = [], nextId = 2, profile = {enabled:true,state:'ID',household_size:1,verified_states:['ID','OR']};
   const mutations = [], errors = [], unexpected = [];
   const savedSources = {paycheck:['Starting income'],gig:[],other:[]};
@@ -98,6 +99,8 @@ async function ledgerTest() {
         const [,kind,action] = match;
         if (kind==='income' && action!=='remove' && !savedSources[f.category]?.includes(f.note))
           return route.fulfill({status:400,json:{error:'Choose a saved income source.'}});
+        if (kind==='expense' && action!=='remove' && !savedExpenses[f.category]?.includes(f.tag))
+          return route.fulfill({status:400,json:{error:'Choose a saved expense source.'}});
         const records=kind==='income'?income:kind==='expense'?expenses:mileage;
         if (action==='remove') records.splice(records.findIndex(row=>row.id===Number(f.entry)),1);
         else if (action==='update') Object.assign(records.find(row=>row.id===Number(f.entry)),{amount:money(Number(f.amount)),note:f.note,kind:f.category});
@@ -115,6 +118,10 @@ async function ledgerTest() {
         savedSources[f.category].push(f.name);
         return route.fulfill({json:{name:f.name}});
       }
+      if (p==='/households/1/expense-tags') {
+        savedExpenses[f.category].push(f.name);
+        return route.fulfill({json:{name:f.name}});
+      }
       if (p==='/benefits/household') {profile={...profile,state:f.state,household_size:Number(f.household_size)};return route.fulfill({json:profile});}
       if (p==='/benefits/medicaid') return route.fulfill({json:{monthly_income:money(Number(f.monthly_income)),monthly_limit:'1836.00',amount_over:'0.00',status:'under_limit',reason:'',month:f.month,source_url:null,effective_month:null}});
     } else {
@@ -129,7 +136,7 @@ async function ledgerTest() {
       }
       if (p==='/households/1/reminders') return route.fulfill({json:{enabled:true,reminders:[]}});
       if (p==='/households/1/income-sources') return route.fulfill({json:{sources:savedSources[url.searchParams.get('category')]||[]}});
-      if (p==='/households/1/expense-tags') return route.fulfill({json:{sources:[]}});
+      if (p==='/households/1/expense-tags') return route.fulfill({json:{sources:savedExpenses[url.searchParams.get('category')]||[]}});
       if (p==='/households/1/history/'+month) return route.fulfill({json:{records:url.searchParams.get('kind')==='expense'?expenses:income,next_offset:null}});
       if (p==='/households/1/recent-source-weeks') {
         const rows=url.searchParams.get('kind')==='income'?income:expenses;
@@ -153,7 +160,7 @@ async function ledgerTest() {
   await checkTotals('$100.00','$0.00','$100.00');
   const medicaid = page.getByRole('heading',{name:'Medicaid income check',exact:true});
   await medicaid.waitFor();
-  for (const tab of ['Recent records','View History','Documents','Profile','Log a record']) {
+  for (const tab of ['View History','Profile','Log a record']) {
     await button(tab).click();
     await medicaid.waitFor({state:'detached'});
     assert.equal(await medicaid.count(),0, tab+' must not display the overview Medicaid card');
@@ -186,19 +193,27 @@ async function ledgerTest() {
   assert.equal(mutations.filter(([p])=>p.endsWith('/records/income')).length,1);
   await button('Overview').click();
   await checkTotals('$125.50','$0.00','$125.50');
-  await button('Recent records').click();
+  await button('Log a record').click();
+  await button('Recent income').click();
   await button('Keyboard payroll, Paycheck (W-2), $25.50, 1 entry').waitFor();
   await button('Log a record').click();
   await button('Business expense').click();
   await button('Other business expense').click();
   await field('Expense amount ($)').fill('10');
-  await field('Tag').fill('Supplies');
+  assert.equal(await button('Save business expense').isDisabled(),true);
+  await button('Choose expense source ▾').click();
+  await button('Add a new source').click();
+  await field('New expense source').fill('Supplies');
+  await field('New expense source').press('Enter');
+  await button('Supplies ▾').waitFor();
+  assert.equal(expenses.length,0);
   await field('Description (optional)').fill('Keyboard expense');
   await field('Description (optional)').press('Enter');
   await see('Record saved.');
   // Enter may request a duplicate check, but cannot silently confirm it.
   await field('Expense amount ($)').fill('10');
-  await field('Tag').fill('Supplies');
+  await button('Choose expense source ▾').click();
+  await button('Supplies').click();
   await field('Description (optional)').fill('Separate receipt');
   await field('Description (optional)').press('Enter');
   await page.getByRole('heading',{name:'Possible duplicate expense',exact:true}).waitFor();

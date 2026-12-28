@@ -1,6 +1,8 @@
 # Income Optimizer
 
-A web and Android ledger with a local browser demo and command-line tool that summarizes paychecks, gig income, expenses, and mileage for a household over dates you choose. PostgreSQL does the math; Python displays the results. Use the browser to add records and review reports. The repository contains no personal records or credentials.
+A web and Android ledger with a local browser demo and command-line tool that summarizes paychecks, gig income, expenses, and mileage for a household over dates you choose. PostgreSQL stores and aggregates the ledger; the Python API calculates estimates and the shared Expo interface displays them. Use the browser to add records and review reports. The Android launcher opens the same protected web app. The repository contains no personal records or credentials.
+
+Project documentation: [Software Requirements Specification (SRS)](docs/SRS.md) · [Software Design Description (SDD)](docs/SDD.md).
 
 ## Try the Expo frontend (Android and web)
 
@@ -29,18 +31,18 @@ This is the shared TypeScript interface in `frontend/`. It uses the same Flask/P
 
 ### Quick tutorial
 
-An empty ledger offers a short practice walkthrough. Pick a paycheck or gig payment, log a fictional $120 in practice, and see how it appears in a monthly summary. Practice never submits a record to the ledger. Choose **Replay tutorial** in **Profile** at any time. On the web app and the Android launcher, skipping or finishing is remembered in that browser for the signed-in account.
+An empty ledger offers a short practice walkthrough. Pick a paycheck or gig payment, add a fictional saved source, log a fictional $120, open its recent source/week details, and see how it appears in a monthly summary. Practice never submits a source or record to the ledger. Choose **Replay tutorial** in **Profile** at any time. On the web app and the Android launcher, skipping or finishing is remembered in that browser for the signed-in account.
 
 To run the fictional first-run browser smoke test, build the web frontend without cloud credentials and serve `frontend/dist` on `127.0.0.1:5052`. With Playwright and Chromium installed, run `node tests/first_run_smoke.mjs` from the repository root (`PLAYWRIGHT_MODULE` and `CHROME_BIN` can point to an existing test installation).
 
-### Recent records
+### Log a record and recent activity
 
-Recent records summarizes the current and previous 12 Monday–Sunday weeks
-through today, independently of report dates. Income sources and expense tags
-(or descriptions for untagged entries) with records in this interval, saved
-sources/tags, and active recurring sources start collapsed, with exact totals. Expand a source to see every week's total and
+The compact **Log a record** page includes Recent records directly beneath the form. Choose Recent income, Recent expenses, or Recent mileage to inspect activity without changing your entry draft. Expand a source to bring its grouped activity into view. Recent records summarizes the current and previous 12 Monday–Sunday weeks
+through today, independently of report dates. Income and expense sources
+(or descriptions for historical untagged expenses) with records in this interval, saved
+sources, and active recurring sources start collapsed, with exact totals. Expand a source to see every week's total and
 record count, including empty weeks. Expand a populated week to load its
-individual records in pages, with removal available. A zero total with entries
+individual records in pages, with editing and removal available. A zero total with entries
 is distinct from an empty week. Mileage retains its latest 25 records grouped
 by member. Use View History for older records.
 
@@ -77,8 +79,8 @@ Open the local Expo Go development URL on the connected phone. In Bash, set the 
 
 Use a dedicated Supabase project with MFA on its owner account. The app has ordinary user sessions and no app-wide administrator role.
 
-1. On an empty project, apply `db/schema.sql` as the database owner. Create a dedicated `income_cloud` login with a unique generated password, no privileged role memberships and no ownership of application objects. Then apply `db/cloud_auth.sql`, `db/ledger_record_updates.sql`, `db/entry_reminders.sql`, `db/sunday_reminder_check.sql`, `db/household_person_archive.sql`, `db/profile_member_names.sql`, `db/income_sources.sql`, `db/expense_tags.sql`, `db/expected_entry_matching.sql`, `db/sunday_rolling_lookback.sql`, `db/mileage_vehicle_labels.sql`, `db/weekly_mileage_totals.sql`, and `db/income_source_backfill.sql` in that order as the database owner. Skip the demo seed. Keep `income_optimizer` out of Supabase's exposed Data API schemas.
-2. Enable email confirmation, configure production SMTP, and put `{{ .Token }}` in both the **Confirm sign up** and **Magic link or OTP** templates so first-time and returning users receive a code. Set the email OTP lifetime to 600 seconds and configure Auth rate limits. Match the project’s Email OTP length with `EXPO_PUBLIC_SUPABASE_EMAIL_CODE_LENGTH` at build time (default: 6; for the UrbanHustler project use 8). Disable anonymous Auth. The app verifies sessions against Supabase Auth and creates the user's private household on first sign-in. Household invites are reserved for a later release.
+1. On an empty project, apply `db/schema.sql` as the database owner. Create a dedicated `income_cloud` login with a unique generated password, no privileged role memberships and no ownership of application objects. Then apply `db/cloud_auth.sql`, `db/ledger_record_updates.sql`, `db/entry_reminders.sql`, `db/sunday_reminder_check.sql`, `db/household_person_archive.sql`, `db/profile_member_names.sql`, `db/income_sources.sql`, `db/expense_tags.sql`, `db/expected_entry_matching.sql`, `db/sunday_rolling_lookback.sql`, `db/mileage_vehicle_labels.sql`, `db/weekly_mileage_totals.sql`, `db/income_source_backfill.sql`, and `db/expense_source_backfill.sql` in that order as the database owner. Skip the demo seed. Keep `income_optimizer` out of Supabase's exposed Data API schemas.
+2. Enable email confirmation, configure production SMTP, and put `{{ .Token }}` in both the **Confirm signup** and **Reset password** templates so account confirmation and password recovery use codes. Routine sign-in uses email/password. Set the email OTP lifetime to 600 seconds and configure Auth rate limits. Match the project’s Email OTP length with `EXPO_PUBLIC_SUPABASE_EMAIL_CODE_LENGTH` at build time (default: 6; for the UrbanHustler project use 8). Disable anonymous Auth. The app verifies sessions against Supabase Auth and creates the user's private household on first sign-in. Household invites are reserved for a later release.
 3. Set the API environment below. Supply the database connection string from your host's secret store, and use the Supabase database CA and a hostname that matches the certificate. Enable SSL enforcement for PostgreSQL in Supabase. The API requires certificate-verified TLS and checks that it is using the restricted role with row-level security active.
 
    | Variable | Value |
@@ -90,7 +92,7 @@ Use a dedicated Supabase project with MFA on its owner account. The app has ordi
    | `INCOME_DATABASE_URL` | Restricted PostgreSQL login connection string |
    | `INCOME_DATABASE_CA` | Path to the database CA certificate |
 
-4. Build the Expo app with `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` set to the same project. Set `EXPO_PUBLIC_API_URL` to the public HTTPS origin for native builds. The web build uses the same origin as its Flask API. Start `python expo_api.py` behind an HTTPS reverse proxy that preserves the public Host header and forwards to loopback port 5051. Cloud sessions currently live in memory and require another code after a full app restart or page reload.
+4. Build the Expo app with `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` set to the same project. Set `EXPO_PUBLIC_API_URL` to the public HTTPS origin for native builds. The web build uses the same origin as its Flask API. Start `python expo_api.py` behind an HTTPS reverse proxy that preserves the public Host header and forwards to loopback port 5051. Cloud sessions currently live in memory; a full app restart or page reload requires signing in again.
 
 ### Owner-only persistence test
 
@@ -138,7 +140,7 @@ Open **http://127.0.0.1:5050** on the same computer. Create a household and add 
 
 ### Log a gig payment
 
-Use Paycheck (W-2), Self-employment (including gig work), or Other income. In the Expo app, each category has its own required saved source list. Add a new source once and select it for subsequent entries. Dates default to a calendar picker, with an optional manual-entry toggle; weekly summaries preserve the selected actual day. For self-employment, enter the single amount you want to report after accounting for any withheld fees yourself. Reports use the existing recorded amount for older payments; this update does not rewrite existing records or subtract a platform fee again.
+Use Paycheck (W-2), Self-employment (including gig work), or Other income. In the Expo app, each category has its own required saved source list. Add a new source once and select it for subsequent entries. Dates default to a calendar picker, with an optional manual-entry toggle; weekly summaries preserve the selected actual day. Business expenses also require a saved expense source by category (Vehicle or Other business expense), with an optional description. For self-employment, enter the single amount you want to report after accounting for any withheld fees yourself. Reports use the existing recorded amount for older payments; this update does not rewrite existing records or subtract a platform fee again.
 
 Gross Income is the sum of the three categories. Business Expenses include nonvehicle business costs and **one** vehicle calculation: actual vehicle costs times the business-use percentage, or work miles times a rate you enter (up to four decimals). Net Income subtracts Business Expenses once. Net self-employment starts from self-employment income instead of total household income. When recorded vehicle costs cannot be allocated because mileage is missing or total miles are zero, net is unavailable. The app does not resolve which expenses qualify as deductions.
 
@@ -153,7 +155,7 @@ Use PostgreSQL 17 and Python 3.10 or newer. On a local installation, run these a
 ```sh
 createdb income_optimizer_demo
 psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/schema.sql -f db/entry_reminders.sql -f db/sunday_reminder_check.sql -f db/household_person_archive.sql -f db/profile_member_names.sql -f db/income_sources.sql -f db/expense_tags.sql -f db/expected_entry_matching.sql -f db/sunday_rolling_lookback.sql -f db/mileage_vehicle_labels.sql -f db/weekly_mileage_totals.sql
-psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/demo.sql -f db/income_source_backfill.sql
+psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/demo.sql -f db/income_source_backfill.sql -f db/expense_source_backfill.sql
 python -m pip install -r requirements.txt
 ```
 
@@ -187,7 +189,7 @@ psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f tests/demo_checks.sql
 - **Mileage weeks** store one work-mile and total-mile summary per person per week-ending date. The database rejects duplicates and impossible totals.
 - **Household report** totals each source before combining them. It avoids counting one paycheck multiple times just because the person has multiple expenses, and it can report past years without changing the SQL.
 
-The original proposal is historical. This is a fresh PostgreSQL schema, not an automatic migration of a MySQL database. It has not been deployed. The local app and CLI let their operators select any household their local database role can read. Cloud mode uses the restricted role and row policies described above.
+The original proposal is historical. This is a fresh PostgreSQL schema, not an automatic migration of a MySQL database. The Expo owner preview runs on Vercel with Supabase PostgreSQL; the local demo is separate. The local app and CLI let their operators select any household their local database role can read. Cloud mode uses the restricted role and row policies described above.
 
 ### Protected Vercel test deployment
 
@@ -198,13 +200,12 @@ The original proposal is historical. This is a fresh PostgreSQL schema, not an a
 ### Sunday entry check
 
 Opt in under **Profile → Recurring entries** to check a recurring income source,
-expense tag, or mileage record for a specific household member. Select the
+expense source, or mileage record for a specific household member. Select the
 weekly, every-two-weeks, monthly, quarterly, semiannual, or yearly frequency.
 No date is required. The first Sunday review looks back one full recurrence
 interval, including previously logged records. Month-based lookbacks use
 calendar months, clamping to the final day of shorter months. Income
-checks match the source and category; expense checks match the category and tag
-(or exact description on an untagged entry). The app never writes an expense or
+and expense checks match the source and category; historical untagged expenses can still be recognized by their exact description. The app never writes an expense or
 income record in response to a missing-entry warning.
 
 Each Sunday reviews the preceding interval through Saturday. Overview also
@@ -224,7 +225,7 @@ Apply `db/entry_reminders.sql`, `db/sunday_reminder_check.sql`,
 `db/household_person_archive.sql`, `db/expense_tags.sql`,
 `db/expected_entry_matching.sql`, and `db/sunday_rolling_lookback.sql` in order.
 The migrations preserve existing recurrence definitions, enable source/category
-and tag matching, and convert existing rules to Sunday lookbacks. Install the hosted job
+and expense-source matching, and convert existing rules to Sunday lookbacks. Install the hosted job
 separately with `db/schedule_sunday_reminder_check.sql`. Removed household members
 are excluded from the checks until restored.
 
@@ -247,13 +248,13 @@ viewport widths. Run the PostgreSQL/API suite separately.
 ### Benefits workspace (private preview)
 
 - **Possible duplicate expenses** warn before a matching record is added or an edit creates a match. Choose **Review expense** to keep the draft without saving, or **Save anyway** for two genuine expenses.
-- **Business expenses** can use optional saved tags in the Expo app. Vehicle and Other business expense have separate lists. Tags label records but do not change the calculations. A description is required only when no tag is entered.
+- **Business expenses** require a saved source in the Expo app. Vehicle and Other business expense have separate lists. Add the source (for example, Gas) once and select it thereafter. An optional description can explain the individual expense. Sources do not change the calculations, and historical untagged expenses remain visible.
 - **View History** expands each month that has records into gross, expense and net bars and the associated income, expense and mileage records. Use **Edit** or **Remove** beside a record, including on later pages. An edit keeps the record attached to the same person. A partial month uses the same cutoff date for amounts and records. The mileage option applies the entered custom rate uniformly; use separate calculations for official rate periods when needed.
 - **View History → Spreadsheet view** shows recorded income, costs and mileage by Monday–Sunday week. Filter by year or member and tap a week for its entries. This is a read-only view; no amounts or dates are changed. Costs are raw recorded spending, not an allocated tax deduction.
 - **Adult Medicaid income check** compares recorded or manually entered income and a confirmed household size in the 41 expansion jurisdictions. It uses dated state dollar tables where available and labels the [2026 HHS federal poverty guideline](https://www.hhs.gov/guidance/document/2026-federal-poverty-level-standards) benchmark elsewhere. Covered months vary by state. The estimate is not stored.
 - **View state income standards** shows the January 2026 KFF/Georgetown survey for all 50 states and DC. It includes [adult and parent standards](https://www.kff.org/affordable-care-act/state-indicator/medicaid-income-eligibility-limits-for-adults-as-a-percent-of-the-federal-poverty-level/), [pregnancy coverage](https://www.kff.org/affordable-care-act/state-indicator/medicaid-and-chip-income-eligibility-limits-for-pregnant-women-as-a-percent-of-the-federal-poverty-level/), and [children’s Medicaid and CHIP](https://www.kff.org/affordable-care-act/state-indicator/medicaid-and-chip-income-eligibility-limits-for-children-as-a-percent-of-the-federal-poverty-level/). Use the linked survey notes and state agency for program-specific rules and updates.
 - For the owner preview, apply `db/preview_consent.sql` to the intended cloud project once, and apply `db/benefits_household_state.sql`, then enable `INCOME_PREVIEW_CONSENT=1` for the preview only. The API then records explicit acceptance of a versioned preview notice before dashboard or benefits use. It also enables saving the state and Medicaid household size (not the estimate). All states and DC can be chosen. A comparison is available for supported adult expansion states and months. A privacy notice and counsel-reviewed terms should precede any public release.
-- **Documents** links to official forms and state agencies. Store your originals on your device or in private storage you control. The app does not take uploads or send files to agencies.
+- **Profile → Forms and documents** links to official forms and state agencies. Store your originals on your device or in private storage you control. The app does not take uploads or send files to agencies.
 
 After saving state and household size, Overview compares the previous full calendar month and the current calendar month to date using recorded household income, net of recorded work costs and the calculated business share of actual vehicle costs. Missing income records, missing vehicle mileage, ambiguous business losses, or unverified schedules do not produce an under-limit result. The report's custom mileage rate and dates do not change the automatic comparisons. A separate manual comparison remains available and is never saved. These are ledger estimates, not eligibility or income forecasts.
 

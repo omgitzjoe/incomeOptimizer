@@ -200,6 +200,38 @@ class HouseholdIsolation(unittest.TestCase):
             self.assertEqual(call(tags_path + "?category=vehicle", "alice").json["sources"], [tag["name"]])
             self.assertEqual(call(tags_path + "?category=vehicle", "bob").status_code, 400)
             self.assertEqual(call(tags_path, "bob", tag).status_code, 400)
+            expense_path = f"/households/{aid}/records/expense"
+            expense = dict(person=str(pid),date="2026-05-12",category="vehicle",amount="10.00",tag=tag["name"],note="Receipt detail")
+            self.assertEqual(call(expense_path,"alice",expense|{"tag":""}).status_code,400)
+            self.assertEqual(call(expense_path,"alice",expense|{"tag":"Not registered"}).status_code,400)
+            self.assertEqual(call(expense_path,"alice",expense|{"category":"work"}).status_code,400)
+            self.assertEqual(call(expense_path,"bob",expense).status_code,400)
+            self.assertEqual(call(expense_path,"alice",expense|{"tag":tag["name"].upper()}).status_code,201)
+            expense_id = dashboard("alice").json["expenses"][0]["id"]
+            self.assertEqual(dashboard("alice").json["expenses"][0]["tag"],tag["name"])
+            self.assertEqual(call(expense_path+"/update","alice",expense|{"entry":str(expense_id),"tag":""}).status_code,400)
+            rule=dict(person=str(pid),kind="expense",record_category="vehicle",matching_note="Unknown",label="Fixture expense",cadence="monthly")
+            self.assertEqual(call(f"/households/{aid}/reminders","alice",rule).status_code,400)
+            self.assertEqual(call(f"/households/{aid}/reminders","alice",rule|{"matching_note":tag["name"]}).status_code,201)
+            # Earlier deployed versions do not run the API validation. Database triggers still enforce it.
+            with closing(connect()) as runtime, runtime.transaction():
+                runtime.execute("SET LOCAL ROLE income_cloud")
+                runtime.execute("SELECT set_config('income.user_id', %s, true)", (str(USERS["alice"]),))
+                for source in (None, "Not registered"):
+                    with self.assertRaises(psycopg.errors.CheckViolation), runtime.transaction():
+                        runtime.execute("""
+                            INSERT INTO income_optimizer.expense_entries(person_id,paid_on,kind,amount,description,tag)
+                            VALUES (%s,'2026-05-12','vehicle',1,'Private note',%s)
+                        """,(pid,source))
+                    with self.assertRaises(psycopg.errors.CheckViolation), runtime.transaction():
+                        runtime.execute("UPDATE income_optimizer.expense_entries SET tag=%s WHERE id=%s",(source,expense_id))
+                with self.assertRaises(psycopg.errors.CheckViolation), runtime.transaction():
+                    runtime.execute("""
+                        INSERT INTO income_optimizer.entry_reminders
+                            (person_id,label,kind,matching_note,cadence,first_due,record_category)
+                        VALUES (%s,'Unknown','expense','Unknown','weekly','2026-05-17','vehicle')
+                    """,(pid,))
+
 
             # Even a household membership row grants no authority to change a private entry.
             with closing(connect()) as admin, admin.transaction():
