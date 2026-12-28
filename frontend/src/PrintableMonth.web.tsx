@@ -114,9 +114,9 @@ export function PrintableMonth({ household, month, reportEnd, onClose }: Printab
           <div><dt>Business expenses applied</dt><dd>{dollars(report.business_expenses)}</dd></div>
           <div><dt>Net income</dt><dd>{dollars(report.net)}</dd></div>
         </dl>
-        {report.net === null && <p>Net income is unavailable because vehicle costs cannot be allocated with the mileage recorded.</p>}
+        {report.mileage_missing && <p>Missing or zero mileage: $0 vehicle deduction assumed for affected members. Recorded nonvehicle business expenses still count.</p>}
         <Breakdown title="Income by source" lines={report.income} label="Source" />
-        <Breakdown title="Recorded business expenses" lines={report.expenses} label="Expense tag" />
+        <Breakdown title="Recorded business expenses" lines={report.expenses} label="Expense source" />
         {!!report.expenses.length && <p><strong>Recorded expenses total:</strong> {dollars(report.recorded_expenses)}</p>}
         {report.total_miles !== null && <section aria-label="Recorded mileage">
           <h2>Recorded mileage</h2>

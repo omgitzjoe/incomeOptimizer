@@ -1,5 +1,6 @@
 """Run with a fresh disposable *_expo_test DB loaded with db/schema.sql and db/demo.sql."""
 
+from decimal import Decimal
 import os
 import unittest
 
@@ -129,12 +130,14 @@ class ExpoAPI(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers.get("Cache-Control"), "no-store")
         incomplete = response.json
-        self.assertIsNone(incomplete["business_expenses"])
-        self.assertIsNone(incomplete["net"])
+        self.assertEqual(Decimal(incomplete["business_expenses"]), Decimal("8.00"))
+        self.assertEqual(Decimal(incomplete["net"]), Decimal("133.00"))
+        self.assertTrue(incomplete["mileage_missing"])
         self.assertIsNone(incomplete["total_miles"])
 
         save("mileage", date="2026-02-14", work_miles="40", total_miles="60")
         printed = client.get(url).json
+        self.assertFalse(printed["mileage_missing"])
         self.assertEqual((printed["month"], printed["start"], printed["end"], printed["partial"]),
                          ("2026-02", "2026-02-01", "2026-02-18", True))
         self.assertCountEqual([(line["kind"], line["label"], line["amount"]) for line in printed["income"]], [
@@ -541,7 +544,7 @@ class ExpoAPI(unittest.TestCase):
         self.assertEqual(row["vehicle_expenses"], "15.00")
         self.assertEqual(row["self_employment_net"], "55.00")
         self.assertEqual((actual["gross"], actual["business_expenses"], actual["net"]), ("120.00", "35.00", "85.00"))
-        self.assertEqual(actual["monthly"][-1], {"month": "2025-04", "gross": "120.00", "business_expenses": "35.00", "net": "85.00"})
+        self.assertEqual(actual["monthly"][-1], {"month": "2025-04", "gross": "120.00", "business_expenses": "35.00", "net": "85.00", "mileage_missing": False})
         self.assertEqual(actual["trailing_average"]["net"], "0.00")
         self.assertEqual(actual["previous_month"]["month"], "2025-03")
         self.assertEqual(float(actual["previous_month"]["net"]), 0)
@@ -568,8 +571,12 @@ class ExpoAPI(unittest.TestCase):
         self.assertEqual(post("mileage/remove", {"confirm": "yes"}).status_code, 200)
         missing = client.get(period).json
         self.assertEqual(missing["gross"], "120.00")
-        self.assertIsNone(missing["net"])
-        self.assertIsNone(missing["monthly"][-1]["net"])
+        self.assertEqual(missing["net"], "100.00")
+        self.assertTrue(missing["mileage_missing"])
+        self.assertEqual(missing["monthly"][-1]["net"], "100.00")
+        self.assertTrue(missing["monthly"][-1]["mileage_missing"])
+        self.assertTrue(missing["year_to_date_average"]["mileage_missing"])
+        self.assertEqual(missing["year_to_date_average"]["net"], "25.00")
 
 
     def test_history_marks_the_ongoing_month_and_looks_across_new_year(self):
@@ -733,4 +740,8 @@ class ExpoAPI(unittest.TestCase):
         add("expense", date="2026-12-08", category="vehicle", amount="15", note="Needs mileage")
         with connection() as conn:
             _, missing = snapshot(conn, household, "ID", 4, today=date(2026, 12, 10))
-            self.assertEqual((missing["reason"], missing["monthly_income"]), ("missing_vehicle_mileage", None))
+            self.assertEqual(missing["monthly_income"], "1500.00")
+            self.assertEqual(missing["status"], "under_limit")
+            self.assertTrue(missing["mileage_missing"])
+            self.assertEqual(missing["amount_below"], "2295.00")
+            self.assertFalse(previous["mileage_missing"])

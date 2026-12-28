@@ -24,7 +24,7 @@ import type { PracticeIncome } from './FirstRunTutorial';
 import { MedicaidCard, PreviewNoticeText } from './Benefits';
 import { ProfilePreferences } from './ProfilePreferences';
 import { ExpectedEntries } from './ExpectedEntries';
-import { ExpenseDuplicatePrompt, AppearanceSwitch, Button, Field, Heading, Panel, SubmitFields, ThemeProvider, palettes, useTheme } from './ui';
+import { ExpenseDuplicatePrompt, AppearanceSwitch, Button, Field, Heading, MileageEstimateNotice, Panel, SubmitFields, ThemeProvider, palettes, useTheme } from './ui';
 import type { Palette } from './ui';
 
 const federalMileageRate = '0.76';
@@ -95,8 +95,7 @@ function PersonCard({ person }: { person: Person }) {
     {showMileage && <Line label="Work / total miles" value={milesText(person.work_miles, person.total_miles, person.business_use_pct)} />}
     {visible.map(([label, value]) => <Line key={label} label={label} value={dollars(value)} />)}
     {!showMileage && !visible.length && <Text style={styles.mute}>No amounts to show for this period.</Text>}
-    {person.vehicle_expenses == null && (hasValue(person.gig_income) || showMileage) &&
-      <Text style={styles.mute}>Add mileage for this period to calculate vehicle expenses.</Text>}
+    {person.mileage_missing && <MileageEstimateNotice />}
   </View>;
 }
 
@@ -108,6 +107,7 @@ function PeriodAmounts({ label, amounts }: { label: string; amounts: Totals }) {
     <Line label="Gross Income" value={dollars(amounts.gross)} />
     <Line label="Business Expenses" value={dollars(amounts.business_expenses)} />
     <Line label="Net Income" value={dollars(amounts.net)} />
+    {amounts.mileage_missing && <MileageEstimateNotice />}
   </View>;
 }
 
@@ -842,6 +842,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
               <Text style={styles.mute}>{label}</Text><Text style={screen.statValue}>{value}</Text>
             </View>)}
           </View>
+            {data?.mileage_missing && <MileageEstimateNotice />}
             <View style={styles.row}>
               <Button text={reportTools ? 'Hide report dates' : 'Report dates'} variant="line"
                 expanded={reportTools} onPress={() => setReportTools((open) => !open)} />
@@ -861,6 +862,7 @@ function AppShell({ signOut, accountError, accountId }: { signOut?: () => void; 
            </Panel>}
            {comparison && <Panel>
              <Heading>Vehicle deduction comparison</Heading>
+             {data?.mileage_missing && <Text style={styles.mute}>Both methods assume no vehicle deduction for members without positive total mileage.</Text>}
              <Text style={styles.text}>{!bothAvailable ? 'Not enough information to compare both methods.'
                : sameEstimate ? 'Both methods show the same estimated deduction.'
                : mileageFirst ? 'Standard mileage gives the larger estimated deduction.'

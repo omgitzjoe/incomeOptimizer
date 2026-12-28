@@ -88,7 +88,7 @@ function PeriodTile({ item, expanded, onPress }: { item: BenefitsPeriod; expande
   const amount = under ? dollars(item.amount_below) + ' under' : over ? dollars(item.amount_over) + ' over'
     : item.status === 'at_limit' ? 'At limit' : (pendingLabels[item.reason] ?? 'No estimate');
   return <Pressable onPress={onPress} accessibilityRole="button"
-    accessibilityLabel={displayMonth(item) + ', ' + amount + (item.ongoing ? ' so far' : '')}
+    accessibilityLabel={displayMonth(item) + ', ' + amount + (item.ongoing ? ' so far' : '') + (item.mileage_missing ? ', zero vehicle deduction assumed for missing mileage' : '')}
     accessibilityState={{ expanded }} aria-expanded={expanded}
     style={({ pressed }) => [tile.card, { backgroundColor: background, borderColor: expanded ? accent : color.border,
       opacity: pressed ? 0.8 : 1 }]}>
@@ -101,6 +101,7 @@ function PeriodTile({ item, expanded, onPress }: { item: BenefitsPeriod; expande
       <Text style={[tile.amount, { color: accent }]}>{amount}</Text>
     </View>
     <Text style={{ fontSize: 12, color: color.mute }}>{item.ongoing ? 'So far' : 'Full month'}</Text>
+    {item.mileage_missing && <Text style={{fontSize:12,color:color.neutral}}>Mileage missing · $0 vehicle deduction for affected members</Text>}
   </Pressable>;
 }
 
@@ -171,6 +172,7 @@ function PeriodDetail({ item }: { item: BenefitsPeriod }) {
     {item.status === 'not_enough_info' && <Text style={styles.text}>
       {pendingReasons[item.reason] || 'Not enough information to compare.'}
     </Text>}
+    {item.mileage_missing && <Text style={styles.mute}>Missing or zero mileage: $0 vehicle deduction assumed for affected members. Recorded nonvehicle business expenses still count.</Text>}
     <Text style={styles.mute}>Uses combined mileage to estimate the business share of vehicle costs; not a per-vehicle calculation. {item.ongoing ? 'Not a forecast. ' : ''}Medicaid may count income differently.</Text>
     <ComparisonSource item={item} />
   </View>;
@@ -269,10 +271,10 @@ export function MedicaidCard({ asOf, householdId, refreshToken, openProfile, ope
         expanded={expanded === item.month}
         onPress={() => setExpanded((old) => old === item.month ? undefined : item.month)} />)}</View>
       {detail && <PeriodDetail item={detail} />}
-      {detail?.status === 'not_enough_info' && openRecord &&
-        (detail.reason === 'no_income_records' || detail.reason === 'missing_vehicle_mileage') &&
-        <Button text={detail.reason === 'missing_vehicle_mileage' ? 'Log mileage' : 'Log income'} variant="line"
-          onPress={() => openRecord(detail.reason === 'missing_vehicle_mileage' ? 'mileage' : 'income')} />}
+      {detail && openRecord && (detail.mileage_missing || (detail.status === 'not_enough_info' &&
+        (detail.reason === 'no_income_records' || detail.reason === 'missing_vehicle_mileage'))) &&
+        <Button text={detail.mileage_missing || detail.reason === 'missing_vehicle_mileage' ? 'Log mileage' : 'Log income'} variant="line"
+          onPress={() => openRecord(detail.mileage_missing || detail.reason === 'missing_vehicle_mileage' ? 'mileage' : 'income')} />}
     </>}
     <Text style={styles.mute}>Income estimate only. Not an eligibility decision.</Text>
     {!saved && !edit && <>

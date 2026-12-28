@@ -2,7 +2,7 @@ import { Platform } from 'react-native';
 import { auth } from './auth';
 
 export type Household = { id: number; name: string };
-export type Totals = { gross: string; business_expenses: string | null; net: string | null };
+export type Totals = { gross: string; business_expenses: string | null; net: string | null; mileage_missing?: boolean };
 export type VehicleTotal = Totals & { vehicle_expenses: string | null };
 export type Person = Totals & {
   person_id: number; person_name: string;
@@ -136,7 +136,7 @@ export const readBenefitsHousehold = () => request<BenefitsHousehold>('/benefits
 export const storeBenefitsHousehold = (household_size: string, state: string) =>
   request<BenefitsHousehold>('/benefits/household', { household_size, state });
 
-export type BenefitsPeriod = MedicaidComparison & { as_of: string; ongoing: boolean; amount_below: string | null };
+export type BenefitsPeriod = MedicaidComparison & { as_of: string; ongoing: boolean; amount_below: string | null; mileage_missing?: boolean };
 export const getAutomaticBenefits = (household: number, asOf: string) =>
   request<{ configured: boolean; periods: BenefitsPeriod[] }>(
     `/households/${household}/benefits/summary?as_of=${encodeURIComponent(asOf)}`);

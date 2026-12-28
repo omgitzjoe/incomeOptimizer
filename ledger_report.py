@@ -4,6 +4,8 @@ from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
 CENT = Decimal(".01")
+ZERO = Decimal("0.00")
+MONEY_FIELDS = ("gross", "business_expenses", "net")
 
 
 def rounded(value):
@@ -25,25 +27,29 @@ def report_rows(conn, household, start, end, rate=None):
 def calculate(row, rate):
     row = row.copy()
     row["business_use_pct"] = business_use(row["work_miles"], row["total_miles"])
-    if rate is None:
+    # Missing or zero total mileage cannot establish business use. Keep the
+    # underlying spending and missing-mileage state intact, but apply no
+    # vehicle deduction for this person. Separately recorded work costs count.
+    row["mileage_missing"] = not row["total_miles"] and bool(
+        row["gig_income"] or row["vehicle_spending"])
+    if not row["total_miles"]:
+        vehicle = ZERO
+    elif rate is None:
         vehicle = row["actual_vehicle_estimate"]
-    elif row["total_miles"]:
-        vehicle = rounded(row["work_miles"] * rate)
     else:
-        vehicle = None if row["vehicle_spending"] else Decimal(0)
+        vehicle = rounded(row["work_miles"] * rate)
     row["vehicle_expenses"] = vehicle
     row["gross"] = row["paycheck_income"] + row["gig_income"] + row["other_income"]
-    row["business_expenses"] = None if vehicle is None else row["other_work_spending"] + vehicle
-    row["net"] = None if row["business_expenses"] is None else row["gross"] - row["business_expenses"]
-    row["self_employment_net"] = None if row["business_expenses"] is None else row["gig_income"] - row["business_expenses"]
+    row["business_expenses"] = row["other_work_spending"] + vehicle
+    row["net"] = row["gross"] - row["business_expenses"]
+    row["self_employment_net"] = row["gig_income"] - row["business_expenses"]
     return row
 
 
 def totals(rows):
     return {
-        field: None if any(row[field] is None for row in rows)
-        else sum((row[field] for row in rows), Decimal(0))
-        for field in ("gross", "business_expenses", "net")
+        **{field: sum((row[field] for row in rows), ZERO) for field in MONEY_FIELDS},
+        "mileage_missing": any(row["mileage_missing"] for row in rows),
     }
 
 
@@ -100,8 +106,9 @@ def time_summary(conn, household, end, rate, today=None):
     ytd = months[-as_of.month:]
 
     def average(items):
-        return {field: None if value is None else rounded(value / len(items))
-                for field, value in totals(items).items()}
+        combined = totals(items)
+        return {**{field: rounded(combined[field] / len(items)) for field in MONEY_FIELDS},
+                "mileage_missing": combined["mileage_missing"]}
 
     current = months[-1]
     previous = months[-2]
@@ -120,8 +127,7 @@ def vehicle_comparison(rows, rate):
         calculated = [calculate(row, method_rate) for row in rows]
         return {
             **totals(calculated),
-            "vehicle_expenses": None if any(r["vehicle_expenses"] is None for r in calculated)
-            else sum((r["vehicle_expenses"] for r in calculated), Decimal(0)),
+            "vehicle_expenses": sum((r["vehicle_expenses"] for r in calculated), ZERO),
         }
 
     return {"actual": option(None), "mileage": None if rate is None else option(rate)}

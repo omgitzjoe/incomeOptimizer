@@ -93,6 +93,11 @@ export function Panel({ children }: PropsWithChildren) {
   return <View style={styles.panel}>{children}</View>;
 }
 
+export function MileageEstimateNotice() {
+  const { styles, color } = useTheme();
+  return <Text style={[styles.mute, { color: color.neutral }]}>Missing or zero mileage: $0 vehicle deduction assumed for affected members.</Text>;
+}
+
 export function Heading({ children }: PropsWithChildren) {
   const { styles } = useTheme();
   return <Text accessibilityRole="header" style={styles.heading}>{children}</Text>;
