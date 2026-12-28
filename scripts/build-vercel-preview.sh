@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ "${VERCEL_ENV:-}" != preview || "${INCOME_VERCEL_PREVIEW:-}" != 1 ]]; then
-  echo "Owner-only preview not enabled for this environment; skipping Expo build."
+if [[ "${VERCEL_ENV:-}" == preview && "${INCOME_VERCEL_PREVIEW:-}" == 1 ]]; then
+  :
+elif [[ "${VERCEL_ENV:-}" == production && "${INCOME_VERCEL_RELEASE:-}" == 1 && "${INCOME_VERCEL_PREVIEW:-}" != 1 ]]; then
+  python -c 'from pathlib import Path; from release_config import load_invite_release; load_invite_release(Path("static"))'
+else
+  echo "No approved hosted mode for this environment; skipping Expo build."
   exit 0
 fi
 

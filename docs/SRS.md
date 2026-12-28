@@ -78,3 +78,12 @@ The hosted preview is restricted by both the hosting platform and application ac
 Before a preview release, run the regression suites in [SDD §8](SDD.md#8-verification-and-release), review migration effects against disposable records, verify protected hosted access and refresh the installable launcher if its target deployment URL changes. Account isolation tests use fixtures; a signed-in device smoke test is a separate release check.
 
 Out of scope for the current preview: public self-service onboarding, independent linked-household invites, native phone push, document storage or transmission, integration with benefits agencies, tax filing, automatic determination of Medicaid eligibility, and offline synchronization. Public distribution requires finalizing the privacy notice/operator details, verified hosted email delivery, a deletion-fulfillment rehearsal, hosted security configuration, and a separate public beta/release review. The private preview remains restricted.
+
+
+### Release acceptance criteria
+
+| ID | Requirement | Acceptance |
+|---|---|---|
+| REL-01 | No public enrollment by default. | Only explicitly configured, invited Auth UUIDs may access the separate release. Uninvited accounts are rejected before ledger access. |
+| REL-02 | Reviewed versioned release policy and deletion guidance. | Exact reviewed policy bytes determine consent version; draft/mismatched policies prevent activation. Current consent precedes ledger initialization; deletion requests remain accessible to invited users. |
+| REL-03 | Safe recoverability without deleted-account resurrection. | A backup is encrypted directly; restoration is restricted to a disposable local database. Current independent Auth/deletion snapshot gate rejects stale or blocked accounts and missing deletion markers. Actual operator-approved storage, retention and hosted verification remain prerequisites. |

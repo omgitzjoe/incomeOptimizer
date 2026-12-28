@@ -13,6 +13,7 @@ const accounts = [
   {email:'beta@example.test', id:'00000000-0000-4000-8000-000000000102', household:102, name:'Beta fixture'},
   {email:'disabled@example.test', id:'00000000-0000-4000-8000-000000000103', household:103, name:'Disabled fixture'},
   {email:'success@example.test', id:'00000000-0000-4000-8000-000000000104', household:104, name:'Success fixture'},
+  {email:'release@example.test', id:'00000000-0000-4000-8000-000000000105', household:105, name:'Release fixture', release:true, accepted:false},
 ];
 const accountByEmail = new Map(accounts.map(a => [a.email,a]));
 const sessions = new Map();
@@ -108,8 +109,16 @@ try {
       return route.fulfill({json:deletion(a)});
     }
     if(a.status!=='none')return route.fulfill({status:423,json:{code:'ACCOUNT_DELETION_PENDING',error:'Account deletion has been requested. Access is locked while it is processed.'}});
-    if(path==='/preview-notice')return route.fulfill({json:{enabled:false,accepted:false}});
-    if(path==='/account')return route.fulfill({json:{ready:true}});
+    if(path==='/preview-notice'){
+      if(!a.release)return route.fulfill({json:{enabled:false,accepted:false}});
+      const version='release-v1:'+'a'.repeat(64);
+      if(method==='POST'){assert.deepEqual(rq.postDataJSON(),{version});a.accepted=true;}
+      return route.fulfill({json:{enabled:true,accepted:a.accepted,version}});
+    }
+    if(path==='/account'){
+      assert.ok(!a.release||a.accepted,'Release ledger must not initialize before current policy acceptance');
+      return route.fulfill({json:{ready:true}});
+    }
     if(path==='/dashboard'){
       if(a===accounts[0]&&holdOldDashboard&&!oldDashboardStarted){
         oldDashboardStarted=true;
@@ -191,6 +200,16 @@ try {
   await see('Account deletion pending');
   assert.equal(calls.filter(c=>c[0]==='POST'&&c[1]==='/account/deletion'&&c[2]===accounts[3].id).length,1);
   assert.equal(await button('Profile').count(),0);
+  await signOutWithDelay();
+  const consentStart=calls.length;
+  await signIn(accounts[4]);
+  await see('Before using Income Optimizer');
+  assert.equal(await page.getByRole('link',{name:'Terms of use'}).count(),1);
+  assert.equal(await page.getByRole('link',{name:'Privacy policy'}).count(),1);
+  assert.ok(!calls.slice(consentStart).some(c=>c[1]==='/account'||c[1]==='/dashboard'));
+  await button('I understand and accept').click();
+  await profile(accounts[4]);
+  assert.equal(accounts[4].accepted,true);
   assert.deepEqual(unexpected,[]);
-  console.log('Account privacy browser suite passed: delayed logout, account switching, explicit deletion, lost response, pending/remote lock, completion and feature gate.');
+  console.log('Account privacy browser suite passed: delayed logout, account switching, explicit deletion, pending/remote lock, completion, feature gate and release consent.');
 } finally { await browser.close(); }

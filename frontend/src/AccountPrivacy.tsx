@@ -4,7 +4,7 @@ import { deletionConfirmation, getAccountDeletionStatus, requestAccountDeletion 
 import type { AccountDeletionStatus } from './api';
 import { Button, Field, Heading, Panel, useTheme } from './ui';
 
-function openResource(path: '/privacy' | '/account-deletion') {
+function openResource(path: '/privacy' | '/account-deletion' | '/terms') {
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
     window.open(new URL(path, window.location.origin).href, '_blank', 'noopener,noreferrer');
   } else if (process.env.EXPO_PUBLIC_API_URL?.startsWith('https://')) {
@@ -17,6 +17,7 @@ export function PrivacyLinks() {
   if (Platform.OS !== 'web' && !process.env.EXPO_PUBLIC_API_URL?.startsWith('https://')) return null;
   return <View style={styles.row}>
     <Text accessibilityRole="link" style={styles.label} onPress={() => openResource('/privacy')}>Privacy policy</Text>
+    <Text accessibilityRole="link" style={styles.label} onPress={() => openResource('/terms')}>Terms of use</Text>
     <Text accessibilityRole="link" style={styles.label} onPress={() => openResource('/account-deletion')}>Account deletion information</Text>
   </View>;
 }

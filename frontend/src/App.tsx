@@ -386,8 +386,12 @@ function AccountGate() {
     }} />;
   if (noticeVersion && userId) return <SafeAreaView style={screen.root}>
     <ScrollView contentContainerStyle={screen.scroll}><View style={screen.content}><Panel>
-      <Heading>Before using the preview</Heading>
-      <PreviewNoticeText />
+      <Heading>{noticeVersion.startsWith('release-v1:') ? 'Before using Income Optimizer' : 'Before using the preview'}</Heading>
+      {noticeVersion.startsWith('release-v1:') ? <>
+        <Text style={styles.text}>Please review and accept the current Terms of Use and Privacy Policy before accessing your ledger.</Text>
+        <PrivacyLinks />
+        <Text style={styles.mute}>Income Optimizer is a recordkeeping tool, not an official benefits or tax determination. Keep your own supporting documents.</Text>
+      </> : <PreviewNoticeText />}
       <Button text="I understand and accept" disabled={busy} onPress={() => void run(async () => {
         const result = await acceptPreviewNotice(noticeVersion);
         if (!result.accepted) throw new Error('The acknowledgment was not saved.');
