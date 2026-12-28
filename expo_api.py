@@ -30,6 +30,7 @@ from benefits_snapshot import snapshot
 from medicaid_limits import STATE_CODES, compare_monthly_income, supported_states
 from medicaid_reference import state_reference
 from security_headers import apply_security_headers
+from release_config import InviteRelease, load_invite_release
 
 PREVIEW_NOTICE = "owner-preview-2026-12-v1"
 
@@ -51,12 +52,15 @@ class ISOJSONProvider(DefaultJSONProvider):
         return DefaultJSONProvider.default(value)
 
 
-def create_api(*, owner_preview=False):
+def create_api(*, owner_preview=False, release: InviteRelease | None = None):
     cloud = os.getenv("INCOME_EXPO_CLOUD") == "1"
     deletion_enabled = cloud and os.getenv("INCOME_ACCOUNT_DELETION") == "1"
     trusted_hosts = ["localhost", "127.0.0.1", "10.0.2.2"]
     owner_id = None
-    consent_enabled = owner_preview and os.getenv("INCOME_PREVIEW_CONSENT") == "1"
+    if release and (owner_preview or not cloud or not deletion_enabled):
+        raise RuntimeError("A release requires cloud mode with deletion enabled, separate from the owner preview.")
+    consent_enabled = bool(release) or (owner_preview and os.getenv("INCOME_PREVIEW_CONSENT") == "1")
+    notice_version = release.policy_version if release else PREVIEW_NOTICE
     if owner_preview:
         if not cloud:
             raise RuntimeError("An owner preview requires cloud mode.")
@@ -74,6 +78,8 @@ def create_api(*, owner_preview=False):
                 or not publishable_key.startswith("sb_publishable_")
                 or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]+", hostname)):
             raise RuntimeError("Check the Supabase URL, publishable key and public host.")
+        if release and hostname != release.host:
+            raise RuntimeError("The configured release host does not match the API host.")
         trusted_hosts = [hostname]
         dsn = os.environ["INCOME_DATABASE_URL"]
         tls_root = os.environ["INCOME_DATABASE_CA"]
@@ -133,12 +139,18 @@ def create_api(*, owner_preview=False):
 
     @app.before_request
     def authenticate():
+        # Flask can run before_request handlers even after its routing layer
+        # flags an untrusted Host. Reject before Auth or database work.
+        if cloud and request.host != hostname:
+            return jsonify(error="Unrecognized application host."), 400
         if cloud and request.path.startswith("/api/"):
             g.user_id = verify_user(url, publishable_key, request.headers.get("Authorization", ""))
             if g.user_id is None:
                 return jsonify(error="Sign in to continue."), 401
             if owner_id is not None and g.user_id != owner_id:
                 return jsonify(error="This preview is only available to its owner."), 403
+            if release and g.user_id not in release.allowed_users:
+                return jsonify(error="This release is limited to invited accounts."), 403
 
     @app.before_request
     def account_deletion_gate():
@@ -259,15 +271,16 @@ def create_api(*, owner_preview=False):
         return conn.execute("""
             SELECT 1 FROM income_optimizer.preview_acknowledgments
             WHERE user_id = %s AND version = %s
-        """, (g.user_id, PREVIEW_NOTICE)).fetchone() is not None
+        """, (g.user_id, notice_version)).fetchone() is not None
 
     @app.before_request
     def require_preview_notice():
         if (consent_enabled and request.path.startswith("/api/")
-                and request.path not in ("/api/v1/account", "/api/v1/preview-notice", DELETION_PATH)):
+                and request.path not in ("/api/v1/preview-notice", DELETION_PATH)
+                and (release or request.path != "/api/v1/account")):
             with ledger() as conn:
                 if not notice_accepted(conn):
-                    return jsonify(error="Accept the preview notice to continue."), 428
+                    return jsonify(error="Accept the current terms and privacy notice to continue." if release else "Accept the preview notice to continue."), 428
 
     @app.route("/api/v1/preview-notice", methods=["GET", "POST"])
     def preview_notice():
@@ -275,13 +288,13 @@ def create_api(*, owner_preview=False):
             return jsonify(enabled=False, accepted=False, version=None)
         with ledger() as conn:
             if request.method == "POST":
-                if body().get("version") != PREVIEW_NOTICE:
+                if body().get("version") != notice_version:
                     return jsonify(error="Reload to review the current notice."), 409
                 conn.execute("""
                     INSERT INTO income_optimizer.preview_acknowledgments (user_id, version)
                     VALUES (%s, %s) ON CONFLICT DO NOTHING
-                """, (g.user_id, PREVIEW_NOTICE))
-            return jsonify(enabled=True, accepted=notice_accepted(conn), version=PREVIEW_NOTICE)
+                """, (g.user_id, notice_version))
+            return jsonify(enabled=True, accepted=notice_accepted(conn), version=notice_version)
 
     @app.route("/api/v1/benefits/household", methods=["GET", "POST"])
     def benefits_household():
@@ -695,6 +708,10 @@ def create_api(*, owner_preview=False):
     def public_privacy():
         return send_from_directory(PUBLIC_STATIC, "privacy.html")
 
+    @app.get("/terms")
+    def public_terms():
+        return send_from_directory(PUBLIC_STATIC, "terms.html")
+
     @app.get("/account-deletion")
     def public_account_deletion():
         return send_from_directory(PUBLIC_STATIC, "account-deletion.html")
@@ -705,6 +722,10 @@ def create_api(*, owner_preview=False):
 
 
     return app
+
+
+def create_invite_release():
+    return create_api(release=load_invite_release(PUBLIC_STATIC))
 
 
 def create_owner_preview():

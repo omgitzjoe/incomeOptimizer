@@ -186,3 +186,18 @@ The signed Android launcher (Android 9+, unchanged package ID) contains an HTTPS
 | MAINT-01, DEP-01 | GitHub Actions PR/main jobs, web and Android bundle export, separate signing and preview checks for the launcher. |
 
 Use [README](../README.md) for setup and commands. Run the database suite on disposable PostgreSQL, not the live ledger. CI runs both synthetic browser sessions that stub Auth and ledger endpoints, and end-to-end browser tests backed by disposable PostgreSQL. For final preview verification, check signed-out protection, configuration and deployment identity, APK signature/version/target URL, then test sign-in and an authorized fictional record through the intended device if possible. Report any steps not verified. Do not mark a production release or full cross-account/device test successful solely on the basis of synthetic fixtures.
+
+
+### Invite-only production release preparation
+
+The existing owner preview remains independently gated. The optional production
+release requires an explicit stable host, a server-only list of up to 30
+invited account UUIDs, closed provider signup with confirmed email, account
+deletion enabled, and review-complete policy files matching a configured
+SHA-256 digest. API requests from different hosts or uninvited identities
+are rejected before database operations. Release consent versions are derived
+from exact policy bytes; prior owner-preview consent cannot initialize a new
+release ledger. Deletion remains accessible before consent for invited users.
+No production release is enabled by default. The encrypted backup/restore
+rehearsal and current-identity reconciliation gate are documented in
+[release operations](release-operations.md).

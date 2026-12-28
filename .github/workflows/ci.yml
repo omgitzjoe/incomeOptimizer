@@ -39,6 +39,23 @@ jobs:
       - run: python tests/run_suite.py
       - run: python -m unittest discover -v -s tests -p "test_medicaid_limits.py"
         if: ${{ !cancelled() }}
+      - name: Encrypted backup and offline recovery rehearsal
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y age
+          # Use the exact PostgreSQL 17 client binaries from the fixture
+          # container so the dump format matches the test database server.
+          mkdir -p "$RUNNER_TEMP/fixture-pg-tools"
+          for tool in pg_dump pg_restore psql; do
+            cat > "$RUNNER_TEMP/fixture-pg-tools/$tool" <<'SH'
+          #!/usr/bin/env bash
+          exec docker exec -i -e PGHOST=127.0.0.1 -e PGPORT=5432 -e PGDATABASE -e PGUSER -e PGPASSWORD "$POSTGRES_CONTAINER" "$(basename "$0")" "$@"
+          SH
+            chmod +x "$RUNNER_TEMP/fixture-pg-tools/$tool"
+          done
+          PATH="$RUNNER_TEMP/fixture-pg-tools:$PATH" python tests/run_backup_rehearsal.py
 
   expo:
     name: Expo types and web and Android bundles

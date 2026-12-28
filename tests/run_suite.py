@@ -44,7 +44,7 @@ def main():
                 modules = {
                     "web": ("test_web.py",),
                     "expo": ("test_expo_api.py", "test_household_regressions.py", "test_release_edges.py", "test_record_requests.py"),
-                    "cloud": ("test_cloud_auth.py", "test_source_cloud.py", "test_receipt_cloud.py", "test_account_deletion.py", "test_security_headers.py"),
+                    "cloud": ("test_cloud_auth.py", "test_source_cloud.py", "test_receipt_cloud.py", "test_account_deletion.py", "test_security_headers.py", "test_release_gate.py"),
                 }
                 for pattern in modules[target]:
                     result = subprocess.run([sys.executable, "-m", "unittest", "discover", "-v", "-s", "tests", "-p", pattern],

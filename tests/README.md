@@ -98,3 +98,18 @@ python tests/run_real_auth_suite.py --auth-bin /path/to/auth \
 ```
 
 The browser forwards only the two fictional test origins to local processes; all other network requests are blocked. A short-lived admin JWT is generated using the fixture's random local Auth secret only; no real admin key is loaded. Do not deploy this fixture bundle.
+
+
+## Release configuration and encrypted backup rehearsal
+
+`test_release_gate.py` runs in the cloud-style database fixture and checks
+exact policy digests, draft refusal, invite-only Auth settings, disallowed
+accounts, versioned acknowledgment and deletion before consent. It makes no
+hosted network requests.
+
+`python tests/run_backup_rehearsal.py` uses a disposable local PostgreSQL
+server (matching pg_dump/pg_restore major), the age CLI and age-keygen.
+It creates fictional ledger records, encrypts and restores a backup locally,
+checks exact totals/policies, rejects tampering and overwrite/incorrect
+source, and ensures an older backup cannot pass reconciliation after an
+account was deleted. Never point this runner at a real database.

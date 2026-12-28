@@ -1,4 +1,4 @@
-"""Vercel entrypoint for the protected owner preview; never serve on production."""
+"""Vercel entrypoint: protected preview or explicitly gated invite-only release."""
 import os
 from pathlib import Path
 import re
@@ -7,17 +7,24 @@ import tempfile
 from flask import Flask, jsonify
 import psycopg
 
-from expo_api import create_owner_preview
+from expo_api import create_owner_preview, create_invite_release
+from release_config import verify_invite_auth_settings
 
 
 def create_vercel_preview():
-    if os.getenv("VERCEL_ENV") != "preview" or os.getenv("INCOME_VERCEL_PREVIEW") != "1":
+    environment = os.getenv("VERCEL_ENV")
+    owner = environment == "preview" and os.getenv("INCOME_VERCEL_PREVIEW") == "1"
+    release = environment == "production" and os.getenv("INCOME_VERCEL_RELEASE") == "1"
+    if release and os.getenv("INCOME_VERCEL_PREVIEW") == "1":
+        raise RuntimeError("Use a separate release configuration from the private preview.")
+    if not (owner or release):
         inactive = Flask(__name__, static_folder=None)
         return inactive
 
-    # Serve only the unique preview hostname, never a production or branch alias.
-    hostname = os.environ["VERCEL_URL"]
-    if not re.fullmatch(r"[a-z0-9-]+\.vercel\.app", hostname):
+    # Owner preview only accepts its deployment-specific host. Release uses
+    # its explicitly configured stable HTTPS hostname.
+    hostname = os.environ["VERCEL_URL" if owner else "INCOME_RELEASE_HOST"]
+    if owner and not re.fullmatch(r"[a-z0-9-]+\.vercel\.app", hostname):
         raise RuntimeError("Expected the unique Vercel preview deployment hostname.")
     certificate = os.environ["INCOME_DATABASE_CA_PEM"]
     if not certificate.startswith("-----BEGIN CERTIFICATE-----"):
@@ -27,7 +34,9 @@ def create_vercel_preview():
         ca.write("\n")
         os.environ["INCOME_DATABASE_CA"] = str(Path(ca.name))
     os.environ["INCOME_APP_HOST"] = hostname
-    app = create_owner_preview()
+    app = create_owner_preview() if owner else create_invite_release()
+    if release:
+        verify_invite_auth_settings()
 
     # Access to this preview host is independently gated by Vercel Authentication.
     @app.get("/readyz")
