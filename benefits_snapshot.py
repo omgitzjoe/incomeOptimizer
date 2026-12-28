@@ -17,6 +17,7 @@ def snapshot(conn, household, state, size, today=None):
         month = start.isoformat()[:7]
         limit = compare_monthly_income(state, "adult_expansion", month, size, "")
         estimated = None
+        mileage_missing = False
         reason = limit["reason"]
         if limit["monthly_limit"] is not None:
             counts = conn.execute("""
@@ -29,9 +30,8 @@ def snapshot(conn, household, state, size, today=None):
                 reason = "no_income_records"
             else:
                 rows = report_rows(conn, household, start, end)
-                if any(row["business_expenses"] is None for row in rows):
-                    reason = "missing_vehicle_mileage"
-                elif any(row["self_employment_net"] < ZERO for row in rows):
+                mileage_missing = any(row["mileage_missing"] for row in rows)
+                if any(row["self_employment_net"] < ZERO for row in rows):
                     # Do not assume that an apparent business loss offsets another person's or source's income.
                     reason = "review_business_loss"
                 else:
@@ -47,5 +47,6 @@ def snapshot(conn, household, state, size, today=None):
         below = (Decimal(comparison["monthly_limit"]) - estimated
                  if comparison["status"] == "under_limit" else None)
         periods.append(dict(comparison, as_of=end.isoformat(), ongoing=ongoing,
+                            mileage_missing=mileage_missing,
                             amount_below=f"{below:.2f}" if below is not None else None))
     return periods

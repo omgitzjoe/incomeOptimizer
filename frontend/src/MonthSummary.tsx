@@ -4,7 +4,7 @@ import { dollars, entryLabel, kinds, monthRecords } from './api';
 import type { Kind, MonthlyRecord, Period, Totals } from './api';
 import { RecordEditor, recordKey } from './RecordEditor';
 import type { RecordEditorMode, RecordChangeHandler } from './RecordEditor';
-import { Button, palettes, useTheme } from './ui';
+import { Button, MileageEstimateNotice, palettes, useTheme } from './ui';
 import type { Palette } from './ui';
 
 const names: Record<Kind, string> = { income: 'Income', expense: 'Expenses', mileage: 'Mileage' };
@@ -89,6 +89,7 @@ export function MonthSummary({ title, month, totals, household, period, revision
       <Text style={styles.label}>{title}</Text><Text style={styles.label}>{open ? 'Hide details' : 'Show details'}</Text>
     </Pressable>
     <Text style={styles.mute}>Gross {dollars(totals.gross)} · Expenses {dollars(totals.business_expenses)} · Net {dollars(totals.net)}</Text>
+    {totals.mileage_missing && <MileageEstimateNotice />}
     {openPrint && <View style={styles.row}>
       <Button text="Printable summary" accessibilityLabel={`Printable summary for ${title}`} variant="line" disabled={locked} onPress={openPrint} />
     </View>}

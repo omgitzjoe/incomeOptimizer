@@ -63,6 +63,8 @@ def show_report(conn: psycopg.Connection, args: argparse.Namespace) -> bool:
             use = row["business_use_pct"]
             usage = "unknown" if use is None else f"{use}%"
             print(f"  Mileage: {row['work_miles']} work / {row['total_miles']} total ({usage} business use)")
+        if row["mileage_missing"]:
+            print("  Missing or zero mileage: $0 vehicle deduction assumed.")
         print(f"  Vehicle Expenses: {money(row['vehicle_expenses'])}")
         print(f"  Business Expenses: {money(row['business_expenses'])}")
         print(f"  Net Income: {money(row['net'])}")
@@ -88,6 +90,8 @@ def show_report(conn: psycopg.Connection, args: argparse.Namespace) -> bool:
 def print_totals(label, row):
     print(f"{label} | Gross Income: {money(row['gross'])} | "
           f"Business Expenses: {money(row['business_expenses'])} | Net Income: {money(row['net'])}")
+    if row["mileage_missing"]:
+        print("  Missing or zero mileage: $0 vehicle deduction assumed for affected members.")
 
 
 def main() -> int:

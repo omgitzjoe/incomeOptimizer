@@ -142,18 +142,24 @@ class HouseholdRegressions(unittest.TestCase):
         self.record("mileage", driver, work_miles="77", total_miles="110")
         self.record("expense", purchaser, category="vehicle", amount="55", tag="Insurance")
         report = self.report()
-        self.assertIsNone(report["net"])
-        self.assertIsNone(report["rows"][1]["vehicle_expenses"])
+        self.assertEqual(report["net"], "0.00")
+        self.assertEqual(report["rows"][1]["vehicle_expenses"], "0.00")
+        self.assertTrue(report["mileage_missing"])
+        self.assertTrue(report["rows"][1]["mileage_missing"])
+        self.assertFalse(report["rows"][0]["mileage_missing"])
         self.assertEqual(report["rows"][0]["business_use_pct"], "70.00")
 
-    def test_zero_miles_does_not_treat_vehicle_cost_as_zero(self):
+    def test_zero_miles_use_zero_deduction_with_warning(self):
         person = self.member("Parked vehicle")
         self.record("mileage", person, work_miles="0", total_miles="0")
         self.record("expense", person, category="vehicle", amount="51", tag="Registration")
         report = self.report(query="&vehicle_method=mileage&rate=.725")
         self.assertIsNone(report["mileage"][0]["business_use_pct"])
-        self.assertIsNone(report["vehicle_comparison"]["actual"]["net"])
-        self.assertIsNone(report["net"])
+        self.assertEqual(report["vehicle_comparison"]["actual"]["net"], "0.00")
+        self.assertEqual(report["net"], "0.00")
+        self.assertTrue(report["mileage_missing"])
+        self.assertTrue(report["vehicle_comparison"]["actual"]["mileage_missing"])
+        self.assertTrue(report["vehicle_comparison"]["mileage"]["mileage_missing"])
 
     def test_positive_personal_miles_allow_zero_business_deduction(self):
         person = self.member("Personal miles only")
@@ -163,6 +169,39 @@ class HouseholdRegressions(unittest.TestCase):
         self.assertEqual(report["mileage"][0]["business_use_pct"], "0.00")
         for method in ("actual", "mileage"):
             self.assertEqual(report["vehicle_comparison"][method]["vehicle_expenses"], "0.00")
+
+    def test_no_mileage_keeps_work_costs_and_other_members_valid(self):
+        wage = self.member("Paycheck only")
+        untracked = self.member("Gig without mileage")
+        tracked = self.member("Gig with mileage")
+        self.record("income", wage, category="paycheck", amount="300")
+        self.record("income", untracked, amount="400")
+        self.record("expense", untracked, category="vehicle", amount="100", tag="Gas")
+        self.record("expense", untracked, category="work", amount="25", tag="Supplies")
+        self.record("income", tracked, amount="300")
+        self.record("expense", tracked, category="vehicle", amount="100", tag="Repairs")
+        self.record("mileage", tracked, work_miles="50", total_miles="100")
+        report = self.report(query="&rate=.76")
+        self.assertEqual((report["gross"], report["business_expenses"], report["net"]), ("1000.00", "75.00", "925.00"))
+        self.assertEqual(report["vehicle_comparison"]["mileage"]["net"], "937.00")
+        self.assertEqual([r["mileage_missing"] for r in report["rows"]], [False, True, False])
+        self.assertTrue(report["year_to_date_average"]["mileage_missing"])
+        month = self.request(self.root + "/history/2024-02/summary?end=2024-02-29")
+        self.assertEqual(month["net"], "925.00")
+        self.assertTrue(month["mileage_missing"])
+        self.record("mileage", untracked, work_miles="25", total_miles="100")
+        refreshed = self.report(query="&rate=.76")
+        self.assertEqual(refreshed["net"], "900.00")
+        self.assertFalse(refreshed["mileage_missing"])
+
+    def test_paychecks_without_mileage_do_not_warn_and_gig_income_does(self):
+        person = self.member("No mileage tracker")
+        self.record("income", person, category="paycheck", amount="500")
+        self.assertFalse(self.report()["mileage_missing"])
+        self.record("income", person, category="gig", amount="100")
+        report = self.report()
+        self.assertEqual((report["net"], report["business_expenses"]), ("600.00", "0.00"))
+        self.assertTrue(report["mileage_missing"])
 
     def test_actual_cost_uses_weighted_miles_across_weeks(self):
         person = self.member("Uneven work weeks")

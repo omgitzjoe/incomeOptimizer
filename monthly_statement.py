@@ -20,7 +20,8 @@ def get_month_statement(conn, household, month, as_of, owner=None):
 
     # One statement: all breakdowns and totals see the same database snapshot.
     # Use the existing ledger report's per-person allocation; don't deduct mileage
-    # again. Missing allocation must not look like zero deductible expenses.
+    # again. When mileage is missing or zero, omit the vehicle deduction and
+    # explicitly report the assumption; do not change recorded costs.
     data = conn.execute("""
         WITH active_people AS (
             SELECT id FROM income_optimizer.people WHERE household_id = %(household)s AND NOT archived
@@ -36,8 +37,9 @@ def get_month_statement(conn, household, month, as_of, owner=None):
             GROUP BY e.kind, nullif(e.tag, '')
         ), summary AS (
             SELECT coalesce(sum(paycheck_income + gig_income + other_income), 0) AS gross,
-                   CASE WHEN bool_or(actual_vehicle_estimate IS NULL) THEN NULL
-                        ELSE coalesce(sum(other_work_spending + actual_vehicle_estimate), 0) END AS business_expenses,
+                   coalesce(sum(other_work_spending + coalesce(actual_vehicle_estimate, 0)), 0) AS business_expenses,
+                   coalesce(bool_or(coalesce(total_miles, 0) = 0 AND
+                       (gig_income <> 0 OR vehicle_spending <> 0)), false) AS mileage_missing,
                    sum(work_miles) AS work_miles, sum(total_miles) AS total_miles
             FROM income_optimizer.household_report(%(household)s::bigint, daterange(%(first)s, %(last)s, '[]'))
         )
@@ -51,5 +53,5 @@ def get_month_statement(conn, household, month, as_of, owner=None):
         **data, month=month, start=first, end=last,
         partial=last < shift_month(first, 1) - timedelta(days=1),
         recorded_expenses=sum((Decimal(item["amount"]) for item in data["expenses"]), Decimal(0)),
-        net=None if business_expenses is None else gross - business_expenses,
+        net=gross - business_expenses,
     )

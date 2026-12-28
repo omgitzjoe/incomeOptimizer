@@ -16,6 +16,7 @@ try {
   await page.goto(base);
   await see('LOCAL DEMO'); // Never write fixtures to an authenticated preview.
   await head('Income summary').waitFor();
+  await head('Selected report').locator('..').getByText('Missing or zero mileage: $0 vehicle deduction assumed for affected members.', {exact:true}).waitFor();
   const headings = await page.getByRole('heading').allTextContents();
   assert.ok(headings.indexOf('Income summary') < headings.indexOf('Selected report'));
   assert.equal(await head('By person').count(),0);

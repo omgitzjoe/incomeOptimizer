@@ -12,7 +12,7 @@ const folder = mkdtempSync(join(tmpdir(), 'io-print-smoke-'));
 const origin = 'http://127.0.0.1:5053';
 const totals = { gross: '400.00', business_expenses: '40.00', net: '360.00' };
 const statement = {
-  ...totals, month: '2026-02', start: '2026-02-01', end: '2026-02-18', partial: true,
+  ...totals, mileage_missing: true, month: '2026-02', start: '2026-02-01', end: '2026-02-18', partial: true,
   income: [{ kind: 'paycheck', label: 'Example & Co <script>fixture only</script>', amount: '200.00' },
     ...Array.from({ length: 80 }, (_, n) => ({ kind: 'gig', label: 'Gig source ' + String(n + 1).padStart(2, '0'), amount: '2.50' }))],
   expenses: [{ kind: 'vehicle', label: 'Fuel', amount: '80.00' }], recorded_expenses: '80.00',
@@ -53,7 +53,7 @@ try {
       if (path === '/households/1/history/2026-01/summary') {
         return route.fulfill({ json: {
           ...statement, month: '2026-01', start: '2026-01-01', end: '2026-01-31', partial: false,
-          gross: '0', business_expenses: '0', net: '0', income: [], expenses: [], work_miles: null, total_miles: null,
+          gross: '0', business_expenses: '0', net: '0', mileage_missing: false, income: [], expenses: [], work_miles: null, total_miles: null,
         } });
       }
       unexpected.push(path);
@@ -73,6 +73,7 @@ try {
       await button('Retry').click();
     }
     await page.getByRole('heading', { name: 'Income by source', exact: true }).waitFor();
+    await page.getByText('Missing or zero mileage: $0 vehicle deduction assumed for affected members. Recorded nonvehicle business expenses still count.',{exact:true}).waitFor();
     assert.equal(await page.getByText('Gig source 80', { exact: true }).count(), 1);
     assert.equal(await page.getByText('Example & Co <script>fixture only</script>', { exact: true }).count(), 1);
     assert.equal(await page.getByText('February 2026', { exact: true }).count(), 1);
