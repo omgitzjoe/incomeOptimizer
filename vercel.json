@@ -4,7 +4,7 @@
   "buildCommand": "bash scripts/build-vercel-preview.sh",
   "functions": {
     "app.py": {
-      "includeFiles": "frontend/dist/**",
+      "includeFiles": "{frontend/dist/**,static/privacy.html,static/account-deletion.html}",
       "excludeFiles": "frontend/node_modules/**",
       "maxDuration": 30
     }

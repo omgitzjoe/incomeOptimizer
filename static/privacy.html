@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Privacy Policy | Income Optimizer</title>
+  <style>
+    :root{color-scheme:light dark;font:100%/1.6 system-ui,sans-serif}
+    body{margin:0;background:#f4f8f8;color:#142431}
+    main{max-width:46rem;margin:auto;padding:2rem 1.25rem 3rem}
+    h1{line-height:1.2}h2{font-size:1.25rem;margin-top:2rem}
+    a{color:#075b59;text-decoration:underline;text-underline-offset:.15em}
+    .notice{border-inline-start:.3rem solid #ab5700;background:#fff1dc;padding:1rem}
+    @media(prefers-color-scheme:dark){body{background:#142431;color:#edf5f4}a{color:#9de3dc}.notice{background:#422e19}}
+  </style>
+</head>
+<body>
+<main>
+  <nav aria-label="Income Optimizer"><a href="/">Income Optimizer</a> · <a href="/account-deletion">Delete your account</a></nav>
+  <h1>Privacy Policy</h1>
+  <p class="notice"><strong>Release candidate — not yet a published policy.</strong>
+    The operator and support address have been selected. Support delivery, the retention schedule and effective date must be verified before public enrollment or store submission.</p>
+  <p><strong>Service:</strong> Income Optimizer<br>
+     <strong>Operator:</strong> Joseph Tolley (individual)<br>
+     <strong>Privacy and account support:</strong> <a href="mailto:gigglesmakesmagic@gmail.com">gigglesmakesmagic@gmail.com</a><br>
+     <strong>Effective date:</strong> [Set on publication]</p>
+
+  <h2>What this service does</h2>
+  <p>Income Optimizer is a personal recordkeeping tool. It helps you track income and business expenses, estimate the effect of mileage, review household totals and identify possible missing records. Its Medicaid income check is an estimate, not an eligibility decision. It is not run by a government benefits agency. Verify your records and the applicable rules with the program or a qualified adviser.</p>
+
+  <h2>Information we process</h2>
+  <ul>
+    <li><strong>Your account:</strong> email address, account identifier, sign-in and verification information, and information returned by a sign-in provider if you choose an enabled provider. Passwords are verified by Supabase Auth; its password records are salted hashes, not plain-text passwords in your ledger.</li>
+    <li><strong>Your household and records:</strong> display names or labels, household size, chosen state, earnings, income sources, business expense descriptions and amounts, dates, mileage totals and business-use information. We process these records to display, calculate and organize the results you ask for.</li>
+    <li><strong>Your choices:</strong> saved source names, recurring record expectations and whether you skipped an expected record, notice acknowledgments and account-deletion requests. The service also keeps limited transaction identifiers and a digest of successful record changes to avoid applying retries twice.</li>
+    <li><strong>Service operation:</strong> hosting, authentication and email delivery may generate technical records, such as request timestamps, IP addresses, browser information, errors and sign-in events, to operate and protect the service. If you contact support, we process information you provide to respond.</li>
+  </ul>
+  <p>You choose which financial records to enter. Use a nickname or another appropriate label for household members; enter other people's details only if you are authorized to do so. Do not put passwords, Social Security numbers, bank or payment-card details, medical records or identification documents in descriptions. The app does not request these details, connect to bank accounts or provide location tracking.</p>
+  <p>The current app does not receive file uploads. The forms and documents area links you to external resources; proof of income, scans and other documents should remain in your own secure storage. If you save or print a report, that copy is handled by your browser, device or chosen storage provider rather than stored as a PDF by Income Optimizer.</p>
+
+  <h2>How we use information</h2>
+  <p>We use information to provide your account and ledger, calculate reports and informational income checks, review record expectations, answer support requests, prevent duplicate submissions and unauthorized access, investigate technical failures and process your privacy requests. The service does not include advertising or sell your personal information. We do not use your financial entries to make decisions about eligibility for government benefits or to submit claims on your behalf.</p>
+
+  <h2>Who handles information</h2>
+  <ul>
+    <li><a href="https://vercel.com/legal/privacy-notice" rel="noopener noreferrer">Vercel</a> hosts the web application and handles web/API requests.</li>
+    <li><a href="https://supabase.com/privacy" rel="noopener noreferrer">Supabase</a> provides account authentication and the PostgreSQL database for account and ledger data.</li>
+    <li><a href="https://resend.com/legal/privacy-policy" rel="noopener noreferrer">Resend</a> is the configured delivery provider for transactional account email, such as verification and password-reset messages. Delivery uses recipient addresses and message content; financial records are not included in verification or reset messages.</li>
+    <li>When you choose a supported third-party sign-in, your sign-in provider handles its own authentication information under its own rules. Websites and apps you open from our links have their own privacy policies.</li>
+  </ul>
+  <p>Authorized operators may administer or support the service and handle privacy requests. Access is intended to be limited to that work. Information may also be disclosed where required by law or necessary to respond to a valid legal process. The service is online; providers may process information in their operating regions.</p>
+
+  <h2>Security and your device</h2>
+  <p>The hosted application uses encrypted connections, verifies hosted sessions on the server and restricts access to the ledger according to account ownership. Database access from the server uses a restricted runtime role and certificate-verified encryption. These measures reduce risk, but no online service can guarantee perfect security.</p>
+  <p>Income Optimizer remembers some appearance and tutorial preferences in the browser's local storage. Ordinary ledger session data is kept in memory; a supported sign-in redirect may temporarily use browser session storage. The Android preview opens the same hosted experience in a browser. Signing out or clearing browser/site data helps protect accounts on shared devices; doing so does not delete your cloud records.</p>
+
+  <h2>Retention and your choices</h2>
+  <p>Recordkeeping requires storing account and ledger data across sessions. You can view, correct and remove individual records in the app. Removing a household member from the active ledger archives their records so you may restore them; it does not erase the associated records.</p>
+  <p>Account deletion is a separate process. Before requesting it, save the reports you want to keep. You can submit a verified request from <a href="/account-deletion">the account-deletion page</a>. Submission restricts account access while an authorized operator processes the request; deletion is not represented as complete until the operator verifies removal of the account and associated active service data. After completion, the deletion safeguard retains only a pseudonymous SHA-256 digest of the random account identifier and the completion timestamp, not the original identifier, email address, financial records or request contents. This limited security record prevents a stale session or restoration from recreating the deleted account.</p>
+  <p>Some security, request or email-delivery records, and any backups maintained by us or our providers, may remain temporarily as needed for security, recovery or legal obligations. These copies must be subject to access restrictions and a documented retention schedule; they must not be used to reinstate a deleted account or its data in the live application. <strong>[Before release: replace this bracketed sentence with the confirmed retention periods or precise criteria for pending requests, the deletion safeguard, operational logs, delivery records, backups and any legally required exceptions.]</strong> Copies you saved, printed or stored elsewhere are under your control.</p>
+
+  <h2>Contact and changes</h2>
+  <p>Use the privacy contact listed above if you cannot sign in, want to ask about your information or need help with a privacy request. To protect your account, we may need to verify your identity; never send a password, verification code, or financial records in an unsolicited support message.</p>
+  <p>We will date this policy and explain material changes before extending the service to new uses of personal information. Applicable privacy rights and contact procedures must be confirmed for the launch jurisdictions.</p>
+</main>
+</body>
+</html>

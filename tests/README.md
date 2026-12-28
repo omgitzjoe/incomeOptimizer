@@ -72,3 +72,29 @@ that all possible states or combinations are correct.
 - Review state/reference effective dates and terms/privacy before wider release;
   automated threshold tests validate the shipped data's behavior, not its legal
   accuracy or complete eligibility criteria.
+
+### Optional real Auth and browser isolation check
+
+Unlike the fast CI fixtures, this suite starts a **fresh, disposable**, local PostgreSQL cluster, standalone Supabase Auth and a local SMTP capture service. It sends no real email and never uses the hosted project's credentials or data. It verifies independent signup codes, password login and recovery (including incorrect/reused codes), cross-account ledger isolation, protected-preview denial, deletion-request isolation, an actual local Auth admin hard-delete followed by scoped transactional ledger purge, and optionally real browser account switching. It does not verify hosted email delivery or store approval.
+
+Prerequisites: Python environment with the app's `requirements.txt` and `aiosmtpd==1.4.6`, installed PostgreSQL server tools, and the extracted [Supabase Auth v2.200.0 release](https://github.com/supabase/auth/releases/tag/v2.200.0) (binary and adjacent migrations directory). Run as a regular non-root user on a development computer. The test creates and removes its own temporary PostgreSQL directory; do not supply a live database URL.
+
+```sh
+python tests/run_real_auth_suite.py --auth-bin /path/to/auth --postgres-bin /path/to/postgresql/bin
+```
+
+For browser coverage, build the fixture bundle and supply a local Chromium binary:
+
+```sh
+cd frontend
+npm ci
+EXPO_PUBLIC_SUPABASE_URL=https://fixture.supabase.co \
+EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_fixture \
+EXPO_PUBLIC_SUPABASE_EMAIL_CODE_LENGTH=6 \
+EXPO_PUBLIC_EXISTING_ACCOUNTS_ONLY=0 npm run build:web -- --output-dir dist-real-auth
+cd ..
+python tests/run_real_auth_suite.py --auth-bin /path/to/auth \
+  --postgres-bin /path/to/postgresql/bin --chrome-bin /path/to/chromium
+```
+
+The browser forwards only the two fictional test origins to local processes; all other network requests are blocked. A short-lived admin JWT is generated using the fixture's random local Auth secret only; no real admin key is loaded. Do not deploy this fixture bundle.

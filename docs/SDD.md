@@ -128,6 +128,8 @@ The API namespace is `/api/v1`; configured hosted routes require a valid Supabas
 | Route family | Purpose |
 |---|---|
 | `/account`, `/preview-notice` | Initialize private account ledger and obtain/accept versioned preview notice. |
+| `/account/deletion` | Obtain own deletion status or submit a confirmed request when explicitly enabled. Pending accounts cannot load or write their ledger. |
+| `/privacy`, `/account-deletion` | Browser-readable policy and instructions; drafts pending launch-specific operator, retention and support details. |
 | `/dashboard`, `/households/:id/people` | Report totals, active/archived member data and household operations. |
 | `/households/:id/income-sources`, `/households/:id/expense-tags` | Read/add scoped saved labels, returning canonical name. |
 | `/households/:id/records/:kind`, `/update`, `/remove` suffixes | Add, edit, or remove exact income/expense/mileage records. |
@@ -158,6 +160,8 @@ Amounts are rounded to cents where allocated. When total mileage is missing or z
 - Hosting protection is layered with `create_owner_preview` requiring the configured Auth UUID. Do not assume a public GitHub repository implies public application access.
 - Supabase Auth owns passwords, email confirmation/reset and configured provider authentication. Bearer tokens are verified via its user endpoint, not trusted by parsing unverified claims. The browser keeps normal ledger session information in memory; an enabled OAuth flow temporarily stores only its required verifier in session storage.
 - Cloud PostgreSQL connections use certificate-verified TLS and the restricted `income_cloud` login. API checks the role and RLS on core tables, sets request identity inside a transaction, and requires the authenticated household owner. Restrictive row-level policies also deny cross-account raw reads, inserts, updates and deletes even when a legacy membership row exists. Saved-source tables have RLS and grants limited to their intended runtime operations.
+- Sign-out is noninteractive until the authentication provider settles the request. The app removes old identity-scoped pending actions and rejects stale results.
+- Account deletion is a confirmed request and access lock, not an immediate promise of erase. The queue is scoped to the authenticated account; operator-only fulfillment verifies the Auth identity is gone and purges associated active records transactionally. A minimal pseudonymous completion marker prevents stale requests recreating the ledger. See [deletion operations](account-deletion-operations.md) and [privacy checklist](privacy-release-checklist.md). The feature remains disabled on the deployed preview until explicitly configured and rehearsed.
 - The public client bundle uses only a project URL/publishable key, not service credentials; secrets, database passwords, personal data, and APK signing keys stay outside GitHub and CI.
 - Server rejects cross-origin writes, wrong content types, malformed JSON and unsafe host headers. API response bodies are not cacheable. Invalid inputs use readable errors; possible duplicate expenses return a distinct 409 code; Auth/database service failures are not passed through as raw database errors.
 - Profile document resources link to official forms and state agencies. Originals remain with the user in device/private storage; the service has no upload vault. No legal guarantee of confidentiality or immunity is implied.
@@ -173,7 +177,7 @@ The signed Android launcher (Android 9+, unchanged package ID) contains an HTTPS
 
 | Requirements | Tests and checks |
 |---|---|
-| AUTH-01–03, SEC-01–03 | `test_cloud_auth.py`, `test_expo_api.py`, disposable PostgreSQL isolation and notice tests, owner-preview protection check. |
+| AUTH-01–04, SEC-01–03, PRIV-01–03 | `test_cloud_auth.py`, `test_expo_api.py`, `test_account_deletion.py`, browser form checks, optional `run_real_auth_suite.py`, disposable PostgreSQL isolation, notice/deletion tests, and owner-preview protection check. |
 | HOUSE-01, REC-01–08, REL-01–02 | `test_expo_api.py`, `test_web.py`, `test_household_regressions.py`, `browser_smoke.mjs`, `form_submission_smoke.mjs`, `recent_groups_smoke.mjs`, date tests, source/migration checks, `test_release_edges.py`, `test_record_requests.py` and `retry_after_commit_smoke.mjs`. |
 | REP-01–04 | `tests/demo_checks.sql`, household regressions, `frontend_dates.test.mjs`, `recent_record_groups.test.mjs`, `printable_month_smoke.mjs`. |
 | BEN-01–02 | `test_medicaid_limits.py`, `test_expo_api.py`, browser/first-run checks (no records vs a genuine zero, refresh, navigation). |

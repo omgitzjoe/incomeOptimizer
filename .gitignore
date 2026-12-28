@@ -16,3 +16,5 @@ frontend/dist/
 frontend/dist-android/
 
 frontend/dist-auth-test/
+
+frontend/dist-real-auth/
