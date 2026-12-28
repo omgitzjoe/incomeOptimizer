@@ -2,6 +2,8 @@
 
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
+import hashlib
+import json
 import os
 import re
 from pathlib import Path
@@ -100,6 +102,15 @@ def create_api(*, owner_preview=False):
             """).fetchone()["safe"] is not True:
                 raise AuthUnavailable
             conn.execute("SELECT set_config('income.user_id', %s, true)", (str(g.user_id),))
+            # Every household-scoped route independently requires ownership.
+            # A membership row is not an authorization grant. RLS enforces
+            # the same rule even for direct restricted-role database writes.
+            household = (request.view_args or {}).get("household")
+            if household is not None and not conn.execute(
+                "SELECT 1 FROM income_optimizer.households WHERE id=%s AND owner_id=%s",
+                (key(household), g.user_id),
+            ).fetchone():
+                raise InputError("That household was not found.")
             yield conn
 
     @app.before_request
@@ -338,7 +349,7 @@ def create_api(*, owner_preview=False):
         with ledger() as conn:
             if not cloud:
                 conn.read_only = True
-            data = dashboard_data(conn, chosen, start, end, method, rate)
+            data = dashboard_data(conn, chosen, start, end, method, rate, owner=g.user_id if cloud else None)
             if data.get("selected") and (not cloud or conn.execute("""
                 SELECT 1 FROM income_optimizer.households WHERE id=%s AND owner_id=%s
             """, (data["selected"]["id"], g.user_id)).fetchone()):
@@ -402,7 +413,8 @@ def create_api(*, owner_preview=False):
             ).fetchone():
                 raise InputError("That household was not found.")
             if request.method == "POST":
-                name = label(fields.get("name", ""), "a source name")
+                name = label(conn.execute("SELECT income_optimizer.normalize_source(%s) AS name",
+                    (label(fields.get("name", ""), "a source name"),)).fetchone()["name"], "a source name")
                 row = conn.execute(sql.SQL("""
                     INSERT INTO {} (household_id, category, name)
                     VALUES (%s, %s, %s)
@@ -474,7 +486,7 @@ def create_api(*, owner_preview=False):
             raise AuthUnavailable
         source = conn.execute(sql.SQL("""
             SELECT name FROM {}
-            WHERE household_id=%s AND category=%s AND lower(name)=lower(%s)
+            WHERE household_id=%s AND category=%s AND lower(name)=lower(income_optimizer.normalize_source(%s))
         """).format(sql.Identifier("income_optimizer", table)), (household_id, category, name)).fetchone()
         if source is None:
             raise InputError(f"Choose a saved {kind} source or add it to your source list first.")
@@ -484,6 +496,53 @@ def create_api(*, owner_preview=False):
         field = "note" if kind == "income" else "tag"
         return fields | {field: saved_source(conn, household_id, kind, fields.get("category"), fields.get(field, ""))}
 
+    def record_request(conn, household_id, action, fields):
+        """Reserve a receipt in the same transaction as the write.
+
+        INSERT ... ON CONFLICT waits for a competing transaction to complete.
+        A failed write rolls back its receipt; a committed write is replayed
+        without repeating it, even if the original response never arrived.
+        """
+        operation_key = request.headers.get("Idempotency-Key")
+        if operation_key is None:
+            # Old clients remain usable, but only keyed writes are replay-safe.
+            return False
+        if not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", operation_key):
+            raise InputError("Invalid record request ID.")
+        if cloud and not conn.execute("""
+            SELECT row_security_active(to_regclass('income_optimizer.record_request_receipts')) AS safe
+        """).fetchone()["safe"]:
+            raise AuthUnavailable
+        if not conn.execute("""
+            SELECT 1 FROM income_optimizer.households WHERE id=%s
+        """ + (" AND owner_id=%s" if cloud else ""), (household_id, g.user_id) if cloud else (household_id,)).fetchone():
+            raise InputError("That household was not found.")
+        fingerprint = hashlib.sha256(json.dumps([action, fields], sort_keys=True,
+            separators=(",", ":")).encode("utf-8")).hexdigest()
+        inserted = conn.execute("""
+            INSERT INTO income_optimizer.record_request_receipts (household_id, operation_key, operation_hash)
+            VALUES (%s, %s, %s) ON CONFLICT (household_id, operation_key) DO NOTHING
+            RETURNING operation_hash
+        """, (household_id, operation_key, fingerprint)).fetchone()
+        if inserted:
+            return False
+        existing = conn.execute("""
+            SELECT operation_hash FROM income_optimizer.record_request_receipts
+            WHERE household_id=%s AND operation_key=%s
+        """, (household_id, operation_key)).fetchone()
+        if existing is None:
+            raise AuthUnavailable
+        if existing["operation_hash"] != fingerprint:
+            raise RecordRequestConflict
+        return True
+
+    class RecordRequestConflict(Exception):
+        pass
+
+    @app.errorhandler(RecordRequestConflict)
+    def request_conflict(_error):
+        return jsonify(error="That request ID has already been used for a different record change."), 409
+
     @app.post("/api/v1/households/<household>/records/<kind>")
     def add(household, kind):
         if kind not in (*ENTRY_TABLES, "mileage"):
@@ -492,6 +551,8 @@ def create_api(*, owner_preview=False):
         with ledger() as conn:
             expense_write_scope(conn, household_id, kind)
             fields = body()
+            if record_request(conn, household_id, kind + "/add", fields):
+                return jsonify(saved=True), 201
             if kind in ("income", "expense"):
                 fields = saved_record_fields(conn, household_id, kind, fields)
             add_record(conn, fields, household_id, kind, warn_duplicate=True)
@@ -505,6 +566,8 @@ def create_api(*, owner_preview=False):
         with ledger() as conn:
             expense_write_scope(conn, household_id, kind)
             fields = body()
+            if record_request(conn, household_id, kind + "/update", fields):
+                return jsonify(updated=True)
             if kind in ("income", "expense"):
                 fields = saved_record_fields(conn, household_id, kind, fields)
             update_record(conn, fields, household_id, kind, warn_duplicate=True)
@@ -514,8 +577,12 @@ def create_api(*, owner_preview=False):
     def remove(household, kind):
         if kind not in (*ENTRY_TABLES, "mileage"):
             return jsonify(error="Unknown record type."), 404
+        household_id = key(household)
         with ledger() as conn:
-            remove_record(conn, body(), key(household), kind)
+            fields = body()
+            if record_request(conn, household_id, kind + "/remove", fields):
+                return jsonify(removed=True)
+            remove_record(conn, fields, household_id, kind)
         return jsonify(removed=True)
 
     def reminder_date():
@@ -534,8 +601,8 @@ def create_api(*, owner_preview=False):
             if not reminders_configured(conn):
                 return jsonify(error="Reminders aren’t enabled."), 404
             fields = body()
-            if fields.get("kind") == "expense" and fields.get("record_category"):
-                fields["matching_note"] = saved_source(conn, household_id, "expense",
+            if fields.get("kind") in ("income", "expense") and fields.get("record_category"):
+                fields["matching_note"] = saved_source(conn, household_id, fields["kind"],
                     fields["record_category"], fields.get("matching_note", ""))
             create_reminder(conn, household_id, fields, reminder_date())
         return jsonify(saved=True), 201

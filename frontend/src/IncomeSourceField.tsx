@@ -3,6 +3,8 @@ import { Text, View } from 'react-native';
 import { addExpenseTag, addIncomeSource, getExpenseTags, getIncomeSources } from './api';
 import { Button, Field, useTheme } from './ui';
 
+const sourceIdentity = (value: string) => value.trim().replace(/\s+/g, ' ').toLowerCase();
+
 type LabelProps = { household: number; category: string; value: string; change: (value: string) => void; disabled: boolean };
 // A record can only receive a selected, persisted source. The new source
 // draft is separate from the record so Enter cannot save an arbitrary label.
@@ -40,7 +42,7 @@ function SavedSourceField({ household, category, value, change, disabled, kind }
       setSources(names);
       const selected = latest.current.value;
       if (selected) {
-        const canonical = names.find(name => name.toLowerCase() === selected.trim().toLowerCase());
+        const canonical = names.find(name => sourceIdentity(name) === sourceIdentity(selected));
         if (canonical !== selected) latest.current.change(canonical ?? '');
       }
     }, () => {
@@ -86,7 +88,7 @@ function SavedSourceField({ household, category, value, change, disabled, kind }
     </View>
     {expanded && <View style={styles.panel}>
       {!loading && !sources.length && <Text style={styles.mute}>No saved {kind} sources yet.</Text>}
-      {sources.map(name => <Button key={name} text={name} variant="line" selected={value === name}
+      {sources.map(name => <Button key={name} text={name} variant="line" selected={sourceIdentity(value) === sourceIdentity(name)}
         disabled={disabled || saving || loading} onPress={() => choose(name)} />)}
       <Button text="Add a new source" variant="line" selected={creating} disabled={disabled || saving || loading}
         onPress={() => { change(''); setCreating(true); }} />

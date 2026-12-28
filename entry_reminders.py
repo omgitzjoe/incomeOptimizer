@@ -96,16 +96,16 @@ def matching_record(conn, row, start, end):
     category = row.get("record_category")
     if category is not None:
         # Tags win. Untagged older expenses can still match their exact description.
-        matching = sql.SQL("coalesce(nullif(btrim(tag),''),description)") if row["kind"] == "expense" else sql.Identifier(note)
+        matching = sql.SQL("coalesce(nullif(income_optimizer.normalize_source(tag),''),description)") if row["kind"] == "expense" else sql.Identifier(note)
         return conn.execute(sql.SQL("""
             SELECT EXISTS (SELECT FROM income_optimizer.{table} WHERE person_id=%s
                 AND {dated} BETWEEN %s AND %s AND kind=%s AND amount>0
-                AND lower(btrim({matching}))=lower(%s)) AS found
+                AND lower(income_optimizer.normalize_source({matching}))=lower(income_optimizer.normalize_source(%s))) AS found
         """).format(table=sql.Identifier(table), dated=sql.Identifier(dated), matching=matching),
             (row["person_id"], start, end, category, row["matching_note"])).fetchone()["found"]
     return conn.execute(sql.SQL("""
         SELECT EXISTS (SELECT FROM income_optimizer.{table} WHERE person_id=%s
-            AND {dated} BETWEEN %s AND %s AND (%s='' OR lower(btrim({note}))=lower(%s))) AS found
+            AND {dated} BETWEEN %s AND %s AND (%s='' OR lower(income_optimizer.normalize_source({note}))=lower(income_optimizer.normalize_source(%s)))) AS found
     """).format(table=sql.Identifier(table), dated=sql.Identifier(dated), note=sql.Identifier(note)),
         (row["person_id"], start, end, row["matching_note"], row["matching_note"])).fetchone()["found"]
 
@@ -174,12 +174,12 @@ def create_reminder(conn, household, form, as_of=None):
     if rolling and conn.execute("""
         SELECT 1 FROM income_optimizer.entry_reminders
         WHERE person_id=%s AND kind=%s AND record_category IS NOT DISTINCT FROM %s
-          AND lower(matching_note)=lower(%s) AND cadence=%s AND rolling
+          AND lower(income_optimizer.normalize_source(matching_note))=lower(income_optimizer.normalize_source(%s)) AND cadence=%s AND rolling
     """, (person, kind, category or None, matching, cadence)).fetchone():
         return
     if not rolling and category and conn.execute("""
         SELECT 1 FROM income_optimizer.entry_reminders
-        WHERE person_id=%s AND kind=%s AND record_category=%s AND lower(matching_note)=lower(%s)
+        WHERE person_id=%s AND kind=%s AND record_category=%s AND lower(income_optimizer.normalize_source(matching_note))=lower(income_optimizer.normalize_source(%s))
           AND cadence=%s AND first_due=%s
     """, (person, kind, category, matching, cadence, due)).fetchone():
         return

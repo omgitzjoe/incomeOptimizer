@@ -66,9 +66,9 @@ sequenceDiagram
   participant A as Flask API
   participant D as PostgreSQL
   U->>F: Select category, saved source, actual date, amount
-  F->>A: POST (authenticated JSON)
+  F->>A: POST (authenticated JSON + operation ID)
   A->>A: Verify account and validate input
-  A->>D: Transaction: resolve saved source and check record
+  A->>D: Transaction: reserve operation receipt, resolve saved source, check record
   alt Possible duplicate expense
     D-->>A: Matching expense
     A-->>F: 409 review/confirm warning
@@ -82,11 +82,11 @@ sequenceDiagram
   end
 ```
 
-Validation includes a real finite calendar date, category, decimal limits and non-archived person in the household. Income uses a required saved source; expense uses a required saved source (stored in the existing tag field) and optional description. Sources are created independently and can be reused. Backend validation resolves a case-insensitive match within household/category to the saved spelling. The restricted hosted runtime must use a registered source even if an older client attempts to bypass the picker.
+Validation includes a real finite calendar date, category, decimal limits and non-archived person in the household. Income uses a required saved source; expense uses a required saved source (stored in the existing tag field) and optional description. Sources are created independently and can be reused. Backend validation normalizes internal and edge whitespace, then resolves case-insensitively within household/category to the saved spelling. The same normalized identity is used for grouped views and source-based expectations. The restricted hosted runtime must use a registered source even if an older client attempts to bypass the picker.
 
 Mileage checks one combined weekly record per person, ISO week and year; database constraints and transaction locks prevent conflicting concurrent entries. Expense duplicate checks run inside the transaction with household-level write serialization. Repeated submit actions are disabled while a request is active. A confirmed duplicate is allowed to represent a real second expense. Editing an unchanged matching criterion does not manufacture a new duplicate alert.
 
-After successful changes, the client refreshes data instead of guessing updated totals. Tabs, focus and app foreground refresh applicable views. Generation checks prevent a late stale response from overriding later reads or writes. A refresh failure after a committed write is reported separately; the user should refresh instead of blindly submitting again. These protections do not claim a universal exactly-once guarantee for all network retries.
+After successful changes, the client refreshes data instead of guessing updated totals. Tabs, focus and app foreground refresh applicable views. Generation checks prevent a late stale response from overriding later reads or writes. A refresh failure after a committed write is reported separately; the user should refresh instead of blindly submitting again. Record create, update and remove requests from the current client include an operation ID. A pending identity is reused for an unchanged action in the same app session until a definitive result arrives. The server reserves an operation receipt (household, key and SHA-256 canonical action/payload digest) in the same transaction as the mutation. An identical retry replays success without applying another write, even under concurrency; key reuse with different action or content returns a conflict. A failed transaction rolls back the receipt. The receipt does not store raw request content. Old clients without a key remain usable but are not replay-safe, and pending client identities do not survive complete restart; review history before recreating an uncertain draft.
 
 ### 3.3 Onboarding
 
@@ -112,13 +112,14 @@ erDiagram
 | `people` | Identity ID, household reference, display name, archived status. Archive preserves attached records. |
 | `income_entries` | Identity ID, person, actual received date, paycheck/gig/other kind, exact USD amount, source label. Older optional gig breakdown columns are retained for historical compatibility; new records use the reported amount. |
 | `expense_entries` | Identity ID, person, actual paid date, vehicle/work kind, exact USD amount, optional supplemental description, saved source in `tag`. Legacy rows can have a null tag. |
-| `income_sources`, `expense_tags` | Reusable names, household and category; case-insensitive uniqueness per household/category. Historical entries and active expected sources provide choices. |
+| `income_sources`, `expense_tags` | Reusable names, household and category; canonical whitespace and case-insensitive uniqueness per household/category. Historical entries and active expected sources provide choices. |
 | `mileage_weeks` | Person, week-ending date, work miles and total miles; one combined total per person/ISO week and year, with valid nonnegative mileage. |
 | `entry_reminders` | Person, kind, structured category/source match for income/expense, cadence and lookback/skip state. |
-| `household_members` | Membership relationship in schema; independent invitations/access sharing are not enabled in the owner preview. |
+| `household_members` | Reserved membership relationship; it grants no access to any raw ledger record or mutation. Independent invitations and monthly-total-only sharing are not enabled. |
+| `record_request_receipts` | Household, opaque operation key, action/payload digest; unique per household/key. Created atomically with the successful write and removed with the household; no raw form values stored. Retention prevents stale replay and grows linearly with successful keyed writes. |
 | `preview_acknowledgments`, `benefits_household_setup` | Per-Auth-user notice acceptance (version, timestamp) and chosen household size/state; no automatic eligibility result stored. |
 
-Database migrations retain existing entry identifiers and historical monetary values. The saved-source backfill adds scoped source choices from historical income and explicit expense tags and matching structured reminders. It does not interpret private free-form historical expense descriptions as source labels or rewrite transactions. Historical untagged expense groups remain inspectable and may be corrected with a saved source. New and corrected hosted records must satisfy source selection; older administrative import paths must be managed deliberately. See [README — Run the demo](../README.md#run-the-demo) and [Cloud mode](../README.md#cloud-mode) for ordered setup.
+Database migrations retain existing entry identifiers and historical monetary values. The saved-source backfill adds scoped source choices from historical income, explicit expense tags and matching structured reminders. Canonicalization consolidates redundant selector labels and preserves all historical financial and reminder rows. It does not interpret private free-form historical expense descriptions as source labels or rewrite transactions. Historical untagged expense groups remain inspectable and may be corrected with a saved source. New and corrected hosted records must satisfy source selection; older administrative import paths must be managed deliberately. See [README — Run the demo](../README.md#run-the-demo) and [Cloud mode](../README.md#cloud-mode) for ordered setup.
 
 ## 5. API and calculation design
 
@@ -150,13 +151,13 @@ Amounts are rounded to cents where allocated. When total mileage is missing or z
 
 **Medicaid preview:** `benefits_snapshot.py` independently evaluates the previous full month and current month-to-date. It checks for income records and potentially ambiguous losses, using the same warned zero-vehicle-deduction fallback when mileage is missing. It passes an estimate to `medicaid_limits.py`, which distinguishes dated state dollar tables from federal poverty guideline benchmarks. Reference metrics for all jurisdictions are separate from supported adult-expansion comparisons. Automatic comparisons are not changed by the displayed report date or adjusted mileage rate and cannot establish coverage eligibility.
 
-**Sunday review:** A rule identifies an individual and kind, and category/source for income or expense. The rolling check uses date arithmetic based on the Sunday review; it searches the preceding interval through Saturday, including actual prior records. Month-based intervals clamp to calendar dates. Late records can satisfy an open gap without backdating. Rules can skip one cadence or be removed. The hosted scheduler at 9 a.m. Mountain time stores an aggregate; neither the database nor the APK sends native push notifications. The user sees review prompts in Overview.
+**Sunday review:** A rule identifies an individual and kind, and requires a saved category/source for structured income or expense expectations. Matching uses the canonical source identity for the API and Sunday review. The rolling check uses date arithmetic based on the Sunday review; it searches the preceding interval through Saturday, including actual prior records. Month-based intervals clamp to calendar dates. Late records can satisfy an open gap without backdating. Rules can skip one cadence or be removed. The hosted scheduler at 9 a.m. Mountain time stores an aggregate; neither the database nor the APK sends native push notifications. The user sees review prompts in Overview.
 
 ## 6. Security, privacy and error handling
 
 - Hosting protection is layered with `create_owner_preview` requiring the configured Auth UUID. Do not assume a public GitHub repository implies public application access.
 - Supabase Auth owns passwords, email confirmation/reset and configured provider authentication. Bearer tokens are verified via its user endpoint, not trusted by parsing unverified claims. The browser keeps normal ledger session information in memory; an enabled OAuth flow temporarily stores only its required verifier in session storage.
-- Cloud PostgreSQL connections use certificate-verified TLS and the restricted `income_cloud` login. API checks the role and RLS on core tables, sets request identity inside a transaction, and scopes operations to a permitted household. Saved-source tables have RLS and grants limited to their intended runtime operations.
+- Cloud PostgreSQL connections use certificate-verified TLS and the restricted `income_cloud` login. API checks the role and RLS on core tables, sets request identity inside a transaction, and requires the authenticated household owner. Restrictive row-level policies also deny cross-account raw reads, inserts, updates and deletes even when a legacy membership row exists. Saved-source tables have RLS and grants limited to their intended runtime operations.
 - The public client bundle uses only a project URL/publishable key, not service credentials; secrets, database passwords, personal data, and APK signing keys stay outside GitHub and CI.
 - Server rejects cross-origin writes, wrong content types, malformed JSON and unsafe host headers. API response bodies are not cacheable. Invalid inputs use readable errors; possible duplicate expenses return a distinct 409 code; Auth/database service failures are not passed through as raw database errors.
 - Profile document resources link to official forms and state agencies. Originals remain with the user in device/private storage; the service has no upload vault. No legal guarantee of confidentiality or immunity is implied.
@@ -173,11 +174,11 @@ The signed Android launcher (Android 9+, unchanged package ID) contains an HTTPS
 | Requirements | Tests and checks |
 |---|---|
 | AUTH-01–03, SEC-01–03 | `test_cloud_auth.py`, `test_expo_api.py`, disposable PostgreSQL isolation and notice tests, owner-preview protection check. |
-| HOUSE-01, REC-01–08, REL-01–02 | `test_expo_api.py`, `test_web.py`, `test_household_regressions.py`, `browser_smoke.mjs`, `form_submission_smoke.mjs`, `recent_groups_smoke.mjs`, date tests and source/migration checks. |
+| HOUSE-01, REC-01–08, REL-01–02 | `test_expo_api.py`, `test_web.py`, `test_household_regressions.py`, `browser_smoke.mjs`, `form_submission_smoke.mjs`, `recent_groups_smoke.mjs`, date tests, source/migration checks, `test_release_edges.py`, `test_record_requests.py` and `retry_after_commit_smoke.mjs`. |
 | REP-01–04 | `tests/demo_checks.sql`, household regressions, `frontend_dates.test.mjs`, `recent_record_groups.test.mjs`, `printable_month_smoke.mjs`. |
 | BEN-01–02 | `test_medicaid_limits.py`, `test_expo_api.py`, browser/first-run checks (no records vs a genuine zero, refresh, navigation). |
 | REM-01–02 | `sunday_reminder_checks.sql`, rolling fixtures/migration checks, `expected_entries_smoke.mjs`. |
 | UI-01–02, UX-01, PERF-01 | `first_run_smoke.mjs`, `recent_groups_smoke.mjs`, `browser_smoke.mjs` plus TypeScript and calendar helper checks. |
 | MAINT-01, DEP-01 | GitHub Actions PR/main jobs, web and Android bundle export, separate signing and preview checks for the launcher. |
 
-Use [README](../README.md) for setup and commands. Run the database suite on disposable PostgreSQL, not the live ledger. CI's synthetic browser sessions intentionally stub Auth and ledger endpoints. For final preview verification, check signed-out protection, configuration and deployment identity, APK signature/version/target URL, then test sign-in and an authorized fictional record through the intended device if possible. Report any steps not verified. Do not mark a production release or full cross-account/device test successful solely on the basis of synthetic fixtures.
+Use [README](../README.md) for setup and commands. Run the database suite on disposable PostgreSQL, not the live ledger. CI runs both synthetic browser sessions that stub Auth and ledger endpoints, and end-to-end browser tests backed by disposable PostgreSQL. For final preview verification, check signed-out protection, configuration and deployment identity, APK signature/version/target URL, then test sign-in and an authorized fictional record through the intended device if possible. Report any steps not verified. Do not mark a production release or full cross-account/device test successful solely on the basis of synthetic fixtures.

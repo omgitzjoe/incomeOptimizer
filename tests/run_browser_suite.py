@@ -19,10 +19,10 @@ MIGRATIONS = (
     "sunday_reminder_check", "household_person_archive", "profile_member_names",
     "expense_tags", "expected_entry_matching", "sunday_rolling_lookback",
     "mileage_vehicle_labels", "weekly_mileage_totals", "income_source_backfill",
-    "expense_source_backfill",
+    "expense_source_backfill", "canonical_saved_sources", "record_request_receipts",
 )
 SUITES = ("form_submission_smoke", "first_run_smoke", "expected_entries_smoke",
-          "recent_groups_smoke", "printable_month_smoke", "browser_smoke")
+          "recent_groups_smoke", "printable_month_smoke", "browser_smoke", "retry_after_commit_smoke")
 
 
 def require_local_postgres():

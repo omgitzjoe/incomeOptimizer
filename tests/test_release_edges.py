@@ -306,6 +306,95 @@ class ReleaseEdges(unittest.TestCase):
         self.get(self.root+"/recent-source-weeks?kind=mileage&as_of=2026-05-31",400)
 
 
+    def test_source_label_internal_whitespace_is_consistent_with_grouping(self):
+        for kind,category,path in (("income","gig","/income-sources"),("expense","work","/expense-tags")):
+            with self.subTest(kind=kind):
+                self.source(kind,category,"Community Works")
+                self.source(kind,category,"Community   Works")
+                self.source(kind,category,"community\tworks")
+                self.source(kind,category,"Community\u00a0Works")
+                choices=self.get(self.root+path+"?category="+category)["sources"]
+                self.assertEqual(choices,["Community Works"])
+        self.source("income","other","Community Works")
+        self.assertEqual(self.get(self.root+"/income-sources?category=other")["sources"],["Community Works"])
+        self.income("3",name="Community\u00a0 Works")
+        self.expense("7",name="Community\tWorks")
+        for kind,total in (("income","3.00"),("expense","7.00")):
+            groups=self.get(self.root+f"/recent-source-weeks?kind={kind}&as_of=2026-05-31")["groups"]
+            group=next(g for g in groups if g["category"] in ("gig","work"))
+            self.assertEqual((group["source"],group["total"]),("community works",total))
+            records=self.get(self.root+f"/recent-source-weeks?kind={kind}&as_of=2026-05-31&week=2026-05-04&category={group['category']}&source=community+works")
+            self.assertEqual(len(records["records"]),1)
+
+    def test_recurring_income_cannot_target_unregistered_source(self):
+        payload={"person":self.pid,"label":"Expected wages","kind":"income",
+                 "cadence":"weekly","record_category":"paycheck","matching_note":"Not registered"}
+        self.post(self.root+"/reminders",payload,400)
+        self.assertEqual(self.get(self.root+"/reminders")["reminders"],[])
+        self.source("income","gig","Not registered")
+        self.post(self.root+"/reminders",payload,400)
+        self.source("income","paycheck","Not registered")
+        self.post(self.root+"/reminders",payload | {"matching_note":" not\u00a0 registered "},201)
+        self.post(self.root+"/reminders",payload | {"matching_note":"NOT REGISTERED"},201)
+        reminders=self.get(self.root+"/reminders")["reminders"]
+        self.assertEqual(len(reminders),1)
+        self.assertEqual(reminders[0]["matching_note"],"Not registered")
+
+    def test_normalization_migration_preserves_historical_ledger_and_reminder_rows(self):
+        from pathlib import Path
+        self.source("income","gig","Existing Source")
+        self.source("expense","work","Existing Source")
+        with psycopg.connect() as conn:
+            for table,category in (("income_sources","gig"),("expense_tags","work")):
+                # Simulate pre-migration source table entries.
+                conn.execute(f"ALTER TABLE income_optimizer.{table} DISABLE TRIGGER normalize_saved_source")
+                conn.execute(f"INSERT INTO income_optimizer.{table}(household_id,category,name) VALUES (%s,%s,'Existing   Source')",(self.hid,category))
+                conn.execute(f"ALTER TABLE income_optimizer.{table} ENABLE TRIGGER normalize_saved_source")
+            conn.execute("INSERT INTO income_optimizer.income_entries(person_id,received_on,kind,amount,source) VALUES (%s,'2026-05-09','gig',12,'Existing   Source')",(self.pid,))
+            conn.execute("INSERT INTO income_optimizer.expense_entries(person_id,paid_on,kind,amount,description,tag) VALUES (%s,'2026-05-09','work',4,'Receipt','Existing   Source')",(self.pid,))
+            conn.execute("INSERT INTO income_optimizer.entry_reminders(person_id,label,kind,matching_note,cadence,first_due,record_category,rolling) VALUES (%s,'Legacy existing','income','EXISTING   SOURCE','weekly','2026-05-10','gig',true),(%s,'Legacy unsaved','income','Later  Work','weekly','2026-05-10','gig',true)",(self.pid,self.pid))
+            conn.execute("INSERT INTO income_optimizer.income_entries(person_id,received_on,kind,amount,source) VALUES (%s,'2026-05-08','gig',8,'EXISTING SOURCE')",(self.pid,))
+            conn.execute("INSERT INTO income_optimizer.expense_entries(person_id,paid_on,kind,amount,description,tag) VALUES (%s,'2026-05-08','work',3,'Receipt','EXISTING SOURCE')",(self.pid,))
+        before=[self.history(),self.history("expense")]
+        with psycopg.connect() as conn:
+            reminders_before=conn.execute("SELECT * FROM income_optimizer.entry_reminders WHERE person_id=%s ORDER BY id",(self.pid,)).fetchall()
+        for _ in range(2):
+            with psycopg.connect(autocommit=True) as conn:
+                conn.execute(Path("db/canonical_saved_sources.sql").read_text())
+        self.assertEqual(before,[self.history(),self.history("expense")])
+        with psycopg.connect() as conn:
+            self.assertEqual(reminders_before,conn.execute("SELECT * FROM income_optimizer.entry_reminders WHERE person_id=%s ORDER BY id",(self.pid,)).fetchall())
+        statement=self.get(self.root+"/history/2026-05/summary?end=2026-05-31")
+        self.assertEqual(statement["income"],[{"kind":"gig","label":"Existing Source","amount":"20.00"}])
+        self.assertEqual(statement["expenses"],[{"kind":"work","label":"Existing Source","amount":"7.00"}])
+        self.assertCountEqual(self.get(self.root+"/income-sources?category=gig")["sources"],["Existing Source","Later Work"])
+        self.assertEqual(self.get(self.root+"/expense-tags?category=work")["sources"],["Existing Source"])
+        from entry_reminders import list_reminders
+        with psycopg.connect(row_factory=dict_row) as conn:
+            rows=list_reminders(conn,self.hid,date(2026,5,10))["reminders"]
+            self.assertEqual({r["label"]:r["status"] for r in rows},{"Legacy existing":"upcoming","Legacy unsaved":"due_today"})
+            conn.execute("SELECT income_optimizer.run_sunday_reminder_check(%s)",(date(2026,5,10),))
+            self.assertEqual(conn.execute("SELECT missing_count FROM income_optimizer.reminder_sunday_checks WHERE household_id=%s",(self.hid,)).fetchone()["missing_count"],1)
+            conn.rollback()
+
+    def test_lost_response_retry_reuses_request_identity(self):
+        # Release reliability contract: same operation identity on a
+        # retry after a committed response was lost must not create another
+        # payment. Different identities may intentionally log identical amounts.
+        self.source("income","gig","Payout")
+        path="/api/v1"+self.root+"/records/income"
+        payload={"person":self.pid,"date":"2026-05-10","category":"gig","note":"Payout","amount":"50"}
+        headers={"Idempotency-Key":"fixture-lost-response-1"}
+        first=self.client.post(path,json=payload,headers=headers)
+        self.assertEqual(first.status_code,201)
+        # The first request committed; pretend the client never received it.
+        retry=self.client.post(path,json=payload,headers=headers)
+        self.assertIn(retry.status_code,(200,201))
+        self.assertEqual(self.report()["gross"],"50.00")
+        different=self.client.post(path,json=payload,headers={"Idempotency-Key":"fixture-lost-response-2"})
+        self.assertEqual(different.status_code,201)
+        self.assertEqual(self.report()["gross"],"100.00")
+
 
 if __name__=="__main__":
     unittest.main()

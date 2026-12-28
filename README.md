@@ -2,7 +2,7 @@
 
 A web and Android ledger with a local browser demo and command-line tool that summarizes paychecks, gig income, expenses, and mileage for a household over dates you choose. PostgreSQL stores and aggregates the ledger; the Python API calculates estimates and the shared Expo interface displays them. Use the browser to add records and review reports. The Android launcher opens the same protected web app. The repository contains no personal records or credentials.
 
-Project documentation: [Software Requirements Specification (SRS)](docs/SRS.md) · [Software Design Description (SDD)](docs/SDD.md).
+Project documentation: [Software Requirements Specification (SRS)](docs/SRS.md) · [Software Design Description (SDD)](docs/SDD.md) · [Developer test guide](tests/README.md).
 
 ## Try the Expo frontend (Android and web)
 
@@ -46,6 +46,14 @@ individual records in pages, with editing and removal available. A zero total wi
 is distinct from an empty week. Mileage retains its latest 25 records grouped
 by member. Use View History for older records.
 
+If a record save's outcome is uncertain (for example, the connection drops
+after committing), retry the same unchanged draft in the open app. It reuses
+the operation identity so a committed payment is not added twice. A deliberate
+new payment after success has a distinct identity even if its fields match.
+Older previews without the operation identity are not protected by this
+mechanism. If you restart or reload the app, check Recent records/History
+before recreating an uncertain draft; pending identities are memory-only.
+
 ### Print a monthly summary
 
 Open **View History → Monthly view**, then select **Printable summary** on a month. Review income by source, recorded expenses, business expenses applied, net income, and recorded mileage. Partial months show the exact date cutoff. The summary is based on records entered in the app, not an official benefits form.
@@ -79,7 +87,7 @@ Open the local Expo Go development URL on the connected phone. In Bash, set the 
 
 Use a dedicated Supabase project with MFA on its owner account. The app has ordinary user sessions and no app-wide administrator role.
 
-1. On an empty project, apply `db/schema.sql` as the database owner. Create a dedicated `income_cloud` login with a unique generated password, no privileged role memberships and no ownership of application objects. Then apply `db/cloud_auth.sql`, `db/ledger_record_updates.sql`, `db/entry_reminders.sql`, `db/sunday_reminder_check.sql`, `db/household_person_archive.sql`, `db/profile_member_names.sql`, `db/income_sources.sql`, `db/expense_tags.sql`, `db/expected_entry_matching.sql`, `db/sunday_rolling_lookback.sql`, `db/mileage_vehicle_labels.sql`, `db/weekly_mileage_totals.sql`, `db/income_source_backfill.sql`, and `db/expense_source_backfill.sql` in that order as the database owner. Skip the demo seed. Keep `income_optimizer` out of Supabase's exposed Data API schemas.
+1. On an empty project, apply `db/schema.sql` as the database owner. Create a dedicated `income_cloud` login with a unique generated password, no privileged role memberships and no ownership of application objects. Then apply `db/cloud_auth.sql`, `db/ledger_record_updates.sql`, `db/entry_reminders.sql`, `db/sunday_reminder_check.sql`, `db/household_person_archive.sql`, `db/profile_member_names.sql`, `db/income_sources.sql`, `db/expense_tags.sql`, `db/expected_entry_matching.sql`, `db/sunday_rolling_lookback.sql`, `db/mileage_vehicle_labels.sql`, `db/weekly_mileage_totals.sql`, `db/income_source_backfill.sql`, `db/expense_source_backfill.sql`, `db/canonical_saved_sources.sql`, `db/private_household_ownership.sql`, and `db/record_request_receipts.sql` in that order as the database owner. Skip the demo seed. Keep `income_optimizer` out of Supabase's exposed Data API schemas.
 2. Enable email confirmation, configure production SMTP, and put `{{ .Token }}` in both the **Confirm signup** and **Reset password** templates so account confirmation and password recovery use codes. Routine sign-in uses email/password. Set the email OTP lifetime to 600 seconds and configure Auth rate limits. Match the project’s Email OTP length with `EXPO_PUBLIC_SUPABASE_EMAIL_CODE_LENGTH` at build time (default: 6; for the UrbanHustler project use 8). Disable anonymous Auth. The app verifies sessions against Supabase Auth and creates the user's private household on first sign-in. Household invites are reserved for a later release.
 3. Set the API environment below. Supply the database connection string from your host's secret store, and use the Supabase database CA and a hostname that matches the certificate. Enable SSL enforcement for PostgreSQL in Supabase. The API requires certificate-verified TLS and checks that it is using the restricted role with row-level security active.
 
@@ -102,7 +110,7 @@ Use a separate test ledger or the empty project with fictional data only. Do not
 2. Set `INCOME_PREVIEW_OWNER_ID` to the UUID of the existing, confirmed Supabase test account. Only store it in the host’s environment, not in Git or the frontend. Start the **owner-preview** factory, not the regular cloud factory. Locally run `waitress-serve --listen=127.0.0.1:5051 --call expo_api:create_owner_preview` behind a private HTTPS proxy preserving the trusted host. A hosted preview should additionally require access at the host before presenting the sign-in page.
 3. `/healthz` is liveness only. Verify that signed-out ledger requests get 401 and a different valid account gets 403. Sign in as the owner, first add a fictional gig source, then enter a fictional $20 gig payment, then close the tab and sign in again. Confirm a single $20 entry and remove it. Verify it stays removed after another reload. A real Postgres connection must use the restricted role and certificate verification.
 
-Keep production credentials and data out of GitHub and CI. Run the suite locally against a **disposable** PostgreSQL instance with a user allowed to create test databases and roles:
+Keep production credentials and data out of GitHub and CI. Legacy household membership does not grant another account access to raw records or writes. Monthly-total sharing and independent account invitations require a separate interface and authorization review. Run the suite locally against a **disposable** PostgreSQL instance with a user allowed to create test databases and roles:
 
 ```sh
 python tests/run_suite.py
@@ -113,7 +121,7 @@ npm run build:web
 npm run build:android
 ```
 
-GitHub Actions runs these checks on pull requests and pushes to `main`, including browser tests for keyboard submission, live totals, and tab visibility. The database and browser tests use fictional records and stub the external Auth endpoint. Contributors can fork the repository, open issues, or submit a pull request; only authorized maintainers can merge. Never include personal financial records or credentials in contributions. Before going live, verify code delivery for new and returning users and confirm the hosted database connection works with TLS verification.
+GitHub Actions runs these checks on pull requests and pushes to `main`, including the browser suites against mocked services and a disposable real PostgreSQL database. See the developer test guide for commands covering printable reports, retry after commit and other edge cases. Auth is stubbed using fictional accounts. Contributors can fork the repository, open issues, or submit a pull request; only authorized maintainers can merge. Never include personal financial records or credentials in contributions. Before going live, verify code delivery for new and returning users and confirm the hosted database connection works with TLS verification.
 
 ## Open the browser app
 
@@ -128,6 +136,7 @@ GRANT USAGE ON ALL SEQUENCES IN SCHEMA income_optimizer TO income_app;
 GRANT DELETE ON income_optimizer.income_entries, income_optimizer.expense_entries,
     income_optimizer.mileage_weeks TO income_app;
 GRANT EXECUTE ON FUNCTION income_optimizer.household_report(bigint, daterange) TO income_app;
+GRANT EXECUTE ON FUNCTION income_optimizer.normalize_source(text) TO income_app;
 ```
 
 Set `PGDATABASE` and `PGUSER` to that database and login, then run:
@@ -140,7 +149,7 @@ Open **http://127.0.0.1:5050** on the same computer. Create a household and add 
 
 ### Log a gig payment
 
-Use Paycheck (W-2), Self-employment (including gig work), or Other income. In the Expo app, each category has its own required saved source list. Add a new source once and select it for subsequent entries. Dates default to a calendar picker, with an optional manual-entry toggle; weekly summaries preserve the selected actual day. Business expenses also require a saved expense source by category (Vehicle or Other business expense), with an optional description. For self-employment, enter the single amount you want to report after accounting for any withheld fees yourself. Reports use the existing recorded amount for older payments; this update does not rewrite existing records or subtract a platform fee again.
+Use Paycheck (W-2), Self-employment (including gig work), or Other income. In the Expo app, each category has its own required saved source list. Add a new source once and select it for subsequent entries. Whitespace and case variants resolve to one saved label within each category; the migration consolidates redundant choices without rewriting financial records. Dates default to a calendar picker, with an optional manual-entry toggle; weekly summaries preserve the selected actual day. Business expenses also require a saved expense source by category (Vehicle or Other business expense), with an optional description. For self-employment, enter the single amount you want to report after accounting for any withheld fees yourself. Reports use the existing recorded amount for older payments; this update does not rewrite existing records or subtract a platform fee again.
 
 Gross Income is the sum of the three categories. Business Expenses include nonvehicle business costs and **one** vehicle calculation: actual vehicle costs times the business-use percentage, or work miles times a rate you enter (up to four decimals). Net Income subtracts Business Expenses once. Net self-employment starts from self-employment income instead of total household income. When mileage is missing or total miles are zero, the estimate assumes a $0 vehicle deduction for that member, keeps recorded nonvehicle business expenses, and shows a warning when self-employment or vehicle spending is recorded. Mileage remains unknown until entered. The app does not resolve which expenses qualify as deductions.
 
@@ -155,7 +164,7 @@ Use PostgreSQL 17 and Python 3.10 or newer. On a local installation, run these a
 ```sh
 createdb income_optimizer_demo
 psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/schema.sql -f db/entry_reminders.sql -f db/sunday_reminder_check.sql -f db/household_person_archive.sql -f db/profile_member_names.sql -f db/income_sources.sql -f db/expense_tags.sql -f db/expected_entry_matching.sql -f db/sunday_rolling_lookback.sql -f db/mileage_vehicle_labels.sql -f db/weekly_mileage_totals.sql
-psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/demo.sql -f db/income_source_backfill.sql -f db/expense_source_backfill.sql
+psql -X -v ON_ERROR_STOP=1 -d income_optimizer_demo -f db/demo.sql -f db/income_source_backfill.sql -f db/expense_source_backfill.sql -f db/canonical_saved_sources.sql -f db/record_request_receipts.sql
 python -m pip install -r requirements.txt
 ```
 
@@ -205,7 +214,7 @@ weekly, every-two-weeks, monthly, quarterly, semiannual, or yearly frequency.
 No date is required. The first Sunday review looks back one full recurrence
 interval, including previously logged records. Month-based lookbacks use
 calendar months, clamping to the final day of shorter months. Income
-and expense checks match the source and category; historical untagged expenses can still be recognized by their exact description. The app never writes an expense or
+and expense checks require a saved source in the chosen category and match the normalized label; historical untagged expenses can still be recognized by their exact description. The app never writes an expense or
 income record in response to a missing-entry warning.
 
 Each Sunday reviews the preceding interval through Saturday. Overview also

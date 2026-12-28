@@ -34,7 +34,7 @@ npm run build:web -- --output-dir dist-auth-test
 python ../tests/run_browser_suite.py
 ```
 
-The runner launches loopback-only web and API servers, runs all six browser
+The runner launches loopback-only web and API servers, runs all seven browser
 suites, and closes servers and drops its fixture database. The synthetic auth
 fixture is not a working Supabase connection. Set `CHROME_BIN` only to use an
 alternative local Chromium executable.
@@ -45,11 +45,11 @@ alternative local Chromium executable.
 | --- | --- |
 | Incorrect gross/net, rounding, refunds, missing mileage, mixed-income households | Household/API regression tests; seeded 20-member Decimal oracle; independent cross-month averages and report reconciliation |
 | Invalid input, bad dates, extreme amounts, corrupted or excessive payloads | Release-edge API cases; calendar test covering every day in a 400-year Gregorian cycle |
-| Stale or partial writes | Failed-refresh and repeated-key browser checks, transaction rollback, simulated database outage, duplicate expense and mileage races |
-| Authentication and account privacy | Malformed credentials, auth provider failures, preview consent, owner-only gate, separate fictional accounts and restricted database role |
+| Stale or partial writes | Failed-refresh and repeated-key browser checks, transaction rollback, simulated database outage, concurrent retry, real committed-but-lost response with retry identity, duplicate expense and mileage races |
+| Authentication and account privacy | Malformed credentials, auth provider failures, preview consent, owner-only gate, separate fictional accounts, legacy membership isolation and private receipt access under the restricted database role |
 | Inconsistent history or source totals | Group/week/date pagination, archived records, monthly printable totals and weekly sums |
 | Benefits estimate boundaries | All 51 jurisdictions, 14 months, 12 representative sizes, cents below/at/above every available threshold; unavailable inputs remain unavailable |
-| Reminder correctness | Weekly/biweekly/monthly and longer cadences, Sunday windows, late entries, skips, removal, capacity and repeat requests |
+| Reminder correctness | Weekly/biweekly/monthly and longer cadences, Sunday windows, late entries, skips, removal, capacity, canonical saved source validation and repeat requests |
 | Mobile/desktop usability | Compiled browser checks at narrow and wide widths, tutorial, keyboard, calendar, editing, theme, focus and refresh |
 | Deployment compatibility | TypeScript checks, web and Android exports, migration fixtures and permissions |
 
@@ -66,8 +66,8 @@ that all possible states or combinations are correct.
   family records.
 - Test a signed APK on physical Android devices (upgrade, browser launch,
   authentication, connection loss, reconnect and app resume).
-- Test simultaneous requests, network interruption after a committed write,
-  and realistic household sizes and data volumes; define acceptable response
+- Test realistic simultaneous requests, interruption after an app restart and
+  household data volumes; define acceptable response
   latency and recovery/backup expectations.
 - Review state/reference effective dates and terms/privacy before wider release;
   automated threshold tests validate the shipped data's behavior, not its legal

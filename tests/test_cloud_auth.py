@@ -296,6 +296,111 @@ class HouseholdIsolation(unittest.TestCase):
                 conn.execute("INSERT INTO income_optimizer.people(household_id, name) VALUES (%s, 'Blocked')", (aid,))
 
 
+    def test_legacy_membership_never_grants_raw_ledger_or_mutation_access(self):
+        """Release blocker: sharing is monthly totals only, not raw records.
+        Seed a legacy membership strictly in the disposable DB to test the
+        safety boundary even if an old row or future invite exists.
+        """
+        connect = psycopg.connect
+        accounts = {"test-owner": UUID(int=8711), "test-member": UUID(int=8712)}
+
+        def local_connection(_dsn, **options):
+            self.assertEqual(options.pop("sslmode"), "verify-full")
+            options.pop("sslrootcert")
+            options.pop("gssencmode")
+            conn = connect(**options)
+            conn.execute("SET ROLE income_cloud")
+            return conn
+
+        with patch.dict(os.environ, CLOUD_ENV), patch(
+            "expo_api.verify_user", side_effect=lambda _url, _key, header: accounts.get(header.removeprefix("Bearer "))
+        ), patch("expo_api.psycopg.connect", side_effect=local_connection):
+            client = create_api().test_client()
+
+            def call(path, user="test-owner", payload=None):
+                return client.open("/api/v1"+path, base_url="https://ledger.test", json=payload,
+                                   method="GET" if payload is None else "POST",
+                                   headers={"Authorization":"Bearer "+user})
+
+            for user in accounts:
+                self.assertEqual(call("/account",user,{}).status_code,200)
+            query="/dashboard?start=2026-05-01&end=2026-05-31"
+            owner=call(query).json
+            hid, pid=owner["selected"]["id"], owner["rows"][0]["person_id"]
+            root=f"/households/{hid}"
+            self.assertEqual(call(root+"/income-sources",payload={"category":"gig","name":"Private source"}).status_code,201)
+            self.assertEqual(call(root+"/records/income",payload={"person":str(pid),"category":"gig","note":"Private source","date":"2026-05-10","amount":"42"}).status_code,201)
+            entry=call(query).json["income"][0]["id"]
+            self.assertEqual(call(root+"/expense-tags",payload={"category":"work","name":"Private expense"}).status_code,201)
+            self.assertEqual(call(root+"/records/expense",payload={"person":str(pid),"category":"work","tag":"Private expense","note":"Private receipt","date":"2026-05-10","amount":"12"}).status_code,201)
+            expense=call(query).json["expenses"][0]["id"]
+            self.assertEqual(call(root+"/records/mileage",payload={"person":str(pid),"date":"2026-05-10","work_miles":"20","total_miles":"50"}).status_code,201)
+            with closing(connect()) as admin, admin.transaction():
+                admin.execute("INSERT INTO income_optimizer.household_members VALUES (%s,%s)",(hid,accounts["test-member"]))
+            try:
+                foreign = call(query, "test-member").json
+                self.assertNotIn(hid, [h["id"] for h in foreign["households"]])
+                self.assertEqual(foreign["income"], [])
+                self.assertEqual(foreign["expenses"], [])
+                self.assertEqual(foreign["mileage"], [])
+                # Verify the database boundary independent of HTTP checks.
+                with closing(connect()) as conn, conn.transaction():
+                    conn.execute("SET LOCAL ROLE income_cloud")
+                    conn.execute("SELECT set_config('income.user_id', %s, true)",
+                                 (str(accounts["test-member"]),))
+                    for table, field, value in (
+                        ("households", "id", hid), ("people", "household_id", hid),
+                        ("income_entries", "person_id", pid),
+                        ("expense_entries", "person_id", pid),
+                        ("mileage_weeks", "person_id", pid),
+                    ):
+                        with self.subTest(table=table):
+                            self.assertEqual(conn.execute(
+                                f"SELECT count(*) FROM income_optimizer.{table} WHERE {field}=%s",
+                                (value,)).fetchone()[0], 0)
+                    self.assertEqual(conn.execute(
+                        "SELECT count(*) FROM income_optimizer.household_report(%s, '[2026-05-01,2026-06-01)'::daterange)",
+                        (hid,)).fetchone()[0], 0)
+                    for table in ("income_entries", "expense_entries", "mileage_weeks"):
+                        self.assertEqual(conn.execute(
+                            f"DELETE FROM income_optimizer.{table} WHERE person_id=%s", (pid,)).rowcount, 0)
+                    conn.execute("SELECT set_config('income.weekly_mileage','on',true)")
+                    with self.assertRaises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+                        conn.execute("""INSERT INTO income_optimizer.mileage_weeks(person_id,week_ending,work_miles,total_miles)
+                                     VALUES (%s,'2026-05-17',1,2)""", (pid,))
+                for path, forbidden_keys in ((query+f"&household={hid}",("income","expenses","mileage","rows")),
+                    (root+"/history/2026-05?end=2026-05-31",("records",)),
+                    (root+"/history/2026-05?end=2026-05-31&kind=expense",("records",)),
+                    (root+"/history/2026-05?end=2026-05-31&kind=mileage",("records",)),
+                    (root+"/history/2026-05/summary?end=2026-05-31",("income","expenses","rows")),
+                    (root+"/recent-source-weeks?kind=income&as_of=2026-05-31",("groups",)),
+                    (root+"/weekly-sheet?year=2026",("weeks",)),
+                    (root+"/income-sources?category=gig",("sources",)),
+                    (root+"/expense-tags?category=work",("sources",)),
+                    (root+"/reminders",("reminders",))):
+                    with self.subTest(path=path):
+                        response=call(path,"test-member")
+                        if response.status_code==200:
+                            for key in forbidden_keys:
+                                self.assertFalse(response.json.get(key),f"Raw data in {key}")
+                        else:
+                            self.assertIn(response.status_code,(400,403,404))
+                for path,payload in (
+                    (root+"/records/income/remove",{"entry":str(entry),"confirm":"yes"}),
+                    (root+"/records/expense/remove",{"entry":str(expense),"confirm":"yes"}),
+                    (root+"/records/mileage/remove",{"person":str(pid),"date":"2026-05-10","confirm":"yes"}),
+                    (root+"/records/mileage",{"person":str(pid),"date":"2026-05-17","work_miles":"1","total_miles":"2"}),
+                ):
+                    with self.subTest(path=path):
+                        self.assertIn(call(path,"test-member",payload).status_code,(400,403,404))
+                result=call(query).json
+                self.assertEqual(result["gross"],"42.00")
+                self.assertEqual(len(result["expenses"]),1)
+                self.assertEqual(len(result["mileage"]),1)
+            finally:
+                with closing(connect()) as admin, admin.transaction():
+                    admin.execute("DELETE FROM income_optimizer.household_members WHERE household_id=%s AND user_id=%s",(hid,accounts["test-member"]))
+
     def test_owner_preview_rejects_every_other_account_and_retains_sample(self):
         connect = psycopg.connect
         owner = UUID(int=83)
