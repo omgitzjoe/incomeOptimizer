@@ -21,3 +21,11 @@ frontend/dist-android/
 frontend/dist-auth-test/
 
 frontend/dist-real-auth/
+
+# Generated native projects and local Android upload credentials
+frontend/android/
+frontend/ios/
+frontend/credentials.json
+*.jks
+*.keystore
+*.aab

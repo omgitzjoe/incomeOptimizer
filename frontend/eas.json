@@ -1,0 +1,16 @@
+{
+  "cli": { "appVersionSource": "local" },
+  "build": {
+    "play-closed-test": {
+      "distribution": "store",
+      "environment": "production",
+      "credentialsSource": "local",
+      "android": { "buildType": "app-bundle" },
+      "env": {
+        "INCOME_ANDROID_VARIANT": "store",
+        "EXPO_PUBLIC_EXISTING_ACCOUNTS_ONLY": "1",
+        "EXPO_PUBLIC_SUPABASE_EMAIL_CODE_LENGTH": "8"
+      }
+    }
+  }
+}

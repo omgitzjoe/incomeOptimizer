@@ -1,0 +1,86 @@
+name: Android native bundle fixture
+on:
+  pull_request:
+    paths:
+      - 'frontend/**'
+      - 'tests/android_release_config.test.cjs'
+      - 'tests/printable_html.test.mjs'
+      - '.github/workflows/android-native-fixture.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      INCOME_ANDROID_VARIANT: fixture
+      EXPO_PUBLIC_API_URL: https://example.invalid
+      EXPO_NO_DOTENV: '1'
+      CI: '1'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci
+      - run: node --test ../tests/android_release_config.test.cjs ../tests/printable_html.test.mjs
+      - run: npm run typecheck
+      - run: npx expo prebuild --platform android --no-install
+      - name: Install exact Android SDK and NDK
+        run: sdkmanager --install 'platforms;android-37' 'build-tools;37.0.0' 'ndk;27.1.12297006'
+      - name: Compile unsigned fixture AAB (not uploadable)
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          p = Path('android/app/build.gradle')
+          text = p.read_text()
+          anchor = 'signingConfig signingConfigs.debug'
+          assert text.count(anchor) == 2
+          i = text.rindex(anchor)
+          p.write_text(text[:i] + 'signingConfig = null' + text[i+len(anchor):])
+          PY
+          cd android
+          ./gradlew --no-daemon :app:bundleRelease
+      - name: Verify native package
+        run: |
+          python - <<'PY'
+          import zipfile
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          aab=Path('android/app/build/outputs/bundle/release/app-release.aab')
+          with zipfile.ZipFile(aab) as z:
+              names=z.namelist()
+              assert 'base/manifest/AndroidManifest.xml' in names
+              assert any(n.startswith('base/dex/') for n in names)
+              assert any(n.startswith('base/lib/arm64-v8a/') for n in names)
+              assert not any(n.startswith('META-INF/') and n.upper().endswith(('.RSA','.DSA','.EC')) for n in names)
+          manifests=list(Path('android/app/build/intermediates/merged_manifests/release').rglob('AndroidManifest.xml'))
+          assert manifests, 'No final merged manifest found'
+          manifest=manifests[0]
+          root=ET.parse(manifest).getroot(); ns='{http://schemas.android.com/apk/res/android}'
+          assert root.attrib['package']=='com.incomeoptimizer.buildqa'
+          assert int(root.find('uses-sdk').get(ns+'targetSdkVersion')) >= 36
+          assert root.find('application').get(ns+'allowBackup')=='false'
+          assert not root.find('application').get(ns+'usesCleartextTraffic')=='true'
+          assert {el.get(ns+'name') for el in root.findall('uses-permission')}.isdisjoint({
+              'android.permission.CAMERA','android.permission.RECORD_AUDIO','android.permission.ACCESS_FINE_LOCATION',
+              'android.permission.ACCESS_COARSE_LOCATION','android.permission.READ_EXTERNAL_STORAGE',
+              'android.permission.WRITE_EXTERNAL_STORAGE','android.permission.READ_CONTACTS','android.permission.SYSTEM_ALERT_WINDOW'})
+          print('Preflight passed: unsigned build-only native app bundle', aab.stat().st_size)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-native-build-fixture-not-for-play
+          path: frontend/android/app/build/outputs/bundle/release/app-release.aab
+          retention-days: 3
