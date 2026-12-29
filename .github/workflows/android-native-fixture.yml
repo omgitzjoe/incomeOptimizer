@@ -54,7 +54,7 @@ jobs:
           set +o pipefail
           yes | "$manager" --licenses >/dev/null
           set -o pipefail
-          "$manager" --install 'platforms;android-37' 'build-tools;37.0.0' 'ndk;27.1.12297006'
+          "$manager" --install 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.1.12297006'
       - name: Compile unsigned fixture AAB (not uploadable)
         run: |
           python - <<'PY'
