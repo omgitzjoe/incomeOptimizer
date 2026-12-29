@@ -775,7 +775,7 @@ function AppShell({ signOut, accountError, accountId, deletionEnabled, onDeletio
 
   const ledgerGroups = groupRecentRecords(ledger);
 
-  if (Platform.OS === 'web' && printMonth && household) {
+  if (printMonth && household) {
     return <PrintableMonth key={household.id + ':' + printMonth} household={household.id} month={printMonth}
       reportEnd={applied.end} onClose={() => setPrintMonth(undefined)} />;
   }
@@ -1008,7 +1008,7 @@ function AppShell({ signOut, accountError, accountId, deletionEnabled, onDeletio
           }).map((row) => <MonthSummary
             key={household.id + ':' + row.month + ':' + JSON.stringify(applied) + (row.month === historyFocus?.date.slice(0, 7) ? ':' + historyFocus.kind : '')}
             initialKind={row.month === historyFocus?.date.slice(0, 7) ? historyFocus.kind : undefined}
-            openPrint={Platform.OS === 'web' ? () => setPrintMonth(row.month) : undefined}
+            openPrint={() => setPrintMonth(row.month)}
             household={household.id} period={applied} month={row.month} totals={row} revision={data} locked={busy}
             onChangeRecord={(recordKind, action, fields) => changeHistoryRecord(row.month, recordKind, action, fields)}
             title={monthLabel(row.month) + (row.month === data?.ongoing_month ? ' · Ongoing'
