@@ -52,6 +52,24 @@ class SecurityHeadersTest(unittest.TestCase):
         self.assertNotIn("'unsafe-eval'", csp)
         self.assertNotIn("*.cloudflare.com", csp)
 
+    def test_actual_owner_and_public_apps_can_opt_in_to_csp_challenge(self):
+        from release_config import PublicRelease
+        env = {
+            "INCOME_EXPO_CLOUD":"1", "INCOME_EXPO_DEMO":"",
+            "INCOME_ACCOUNT_DELETION":"1","INCOME_APP_HOST":"ledger.test",
+            "INCOME_PREVIEW_OWNER_ID":"00000000-0000-4000-8000-000000000001",
+            "SUPABASE_URL":"https://fixture.supabase.co","SUPABASE_PUBLISHABLE_KEY":"sb_publishable_fixture",
+            "INCOME_DATABASE_URL":"user=income_cloud","INCOME_DATABASE_CA":"fixture.pem",
+            "EXPO_PUBLIC_TURNSTILE_SITE_KEY":"fixture_public_key",
+        }
+        with patch.dict(os.environ, env):
+            for app in (create_api(owner_preview=True),
+                        create_api(release=PublicRelease("ledger.test", "release-v1:fixture", "turnstile"))):
+                r=app.test_client().get("/privacy",base_url="https://ledger.test")
+                self.assertEqual(r.status_code,200)
+                self.assertIn("script-src 'self' https://challenges.cloudflare.com;",r.headers["Content-Security-Policy"])
+                self.assertIn("frame-src https://challenges.cloudflare.com;",r.headers["Content-Security-Policy"])
+
     def test_auth_errors_are_not_cached_and_vary_by_authorization(self):
         response = self.fixture(True, "https://fixture.supabase.co").get("/api/v1/dashboard")
         self.assertEqual(response.status_code, 401)

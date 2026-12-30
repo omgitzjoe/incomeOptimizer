@@ -78,7 +78,8 @@ class ReleaseConfiguration(unittest.TestCase):
 
     def public_env(self):
         return self.env | {"INCOME_RELEASE_MODE":"public", "INCOME_RELEASE_ALLOWED_USERS":"",
-                           "INCOME_PUBLIC_AUTH_REVIEWED":"1", "INCOME_PUBLIC_AUTH_PROTECTION":"rate-limited",
+                           "INCOME_PUBLIC_AUTH_REVIEWED":"1", "INCOME_PUBLIC_AUTH_PROTECTION":"turnstile",
+                           "EXPO_PUBLIC_TURNSTILE_SITE_KEY":"fixture_public_key",
                            "INCOME_PUBLIC_EMAIL_HOURLY_LIMIT":"3"}
 
     def test_public_release_requires_review_explicit_budget_and_no_invites(self):
@@ -88,7 +89,7 @@ class ReleaseConfiguration(unittest.TestCase):
         self.assertEqual(config.host, HOST)
         for change in ({"INCOME_PUBLIC_AUTH_REVIEWED": ""}, {"INCOME_PUBLIC_AUTH_PROTECTION": "none"},
                        {"INCOME_PUBLIC_EMAIL_HOURLY_LIMIT": "4"}, {"INCOME_RELEASE_ALLOWED_USERS": str(A)},
-                       {"INCOME_ACCOUNT_DELETION": "0"}, {"INCOME_PUBLIC_AUTH_PROTECTION":"turnstile"}):
+                       {"INCOME_ACCOUNT_DELETION": "0"}, {"INCOME_PUBLIC_AUTH_PROTECTION":"rate-limited"}, {"EXPO_PUBLIC_TURNSTILE_SITE_KEY":""}):
             with self.subTest(change=change), self.assertRaises(RuntimeError):
                 load_release(self.static, env | change)
         self.assertIsInstance(load_release(self.static, env | {"INCOME_PUBLIC_AUTH_PROTECTION":"turnstile",
@@ -164,7 +165,7 @@ class PublicReleaseAPI(unittest.TestCase):
         def fixture_connect(_dsn, **options):
             options.pop("sslmode"); options.pop("sslrootcert"); options.pop("gssencmode")
             con = connect(**options)
-            con.execute("SET ROLE income_cloud")
+            con.execute("SET SESSION AUTHORIZATION income_public")
             return con
         env = {"INCOME_EXPO_CLOUD":"1", "INCOME_EXPO_DEMO":"",
                "INCOME_ACCOUNT_DELETION":"1","INCOME_APP_HOST":HOST,
@@ -173,8 +174,23 @@ class PublicReleaseAPI(unittest.TestCase):
         def verify(_url,_key,header,*,require_verified_email=False):
             self.assertTrue(require_verified_email)
             return users.get(header.removeprefix("Bearer "))
+        from runtime_role import prepare_runtime_role
+        with connect(autocommit=True) as admin:
+            admin.execute("ALTER ROLE income_public LOGIN")
+        self.addCleanup(self.disable_public_fixture_role, connect)
+        # Before the role switch the new login has no ambient ledger access.
+        with connect(row_factory=psycopg.rows.dict_row) as conn:
+            conn.execute("SET SESSION AUTHORIZATION income_public")
+            self.assertEqual(conn.execute("SELECT current_user AS role").fetchone()["role"], "income_public")
+            self.assertFalse(conn.execute("SELECT has_table_privilege(current_user,c.oid,'SELECT') AS can_read FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='income_optimizer' AND c.relname='households'").fetchone()["can_read"])
+            self.assertTrue(prepare_runtime_role(conn, public=True))
+            self.assertEqual(conn.execute("SELECT current_user AS role").fetchone()["role"], "income_cloud")
+        with connect(row_factory=psycopg.rows.dict_row) as conn:
+            conn.execute("SET ROLE income_cloud")
+            self.assertFalse(prepare_runtime_role(conn, public=True))  # wrong login
+            self.assertTrue(prepare_runtime_role(conn))  # unchanged owner runtime
         with patch.dict(os.environ,env), patch("expo_api.psycopg.connect",side_effect=fixture_connect), patch("expo_api.verify_user",side_effect=verify):
-            client=create_api(release=PublicRelease(HOST,VERSION,"rate-limited")).test_client()
+            client=create_api(release=PublicRelease(HOST,VERSION,"turnstile")).test_client()
             def call(token,path,data=None):
                 return client.open(path,base_url="https://"+HOST,method="GET" if data is None else "POST",
                     json=data,headers={"Authorization":"Bearer "+token} if token else {})
@@ -193,6 +209,23 @@ class PublicReleaseAPI(unittest.TestCase):
             household=ids["former-uninvited"]
             self.assertEqual(call("new-user",f"/api/v1/dashboard?household={household}&start=2026-01-01&end=2026-12-31").status_code,400)
             self.assertEqual(call("new-user",f"/api/v1/households/{household}/people",{"name":"Forbidden"}).status_code,400)
+            # Runtime-role switch must preserve triggers that depend on the exact
+            # current_user. A direct write with an unregistered source must fail.
+            aid = users["former-uninvited"]
+            with connect(row_factory=psycopg.rows.dict_row) as conn:
+                conn.execute("SET SESSION AUTHORIZATION income_public")
+                self.assertTrue(prepare_runtime_role(conn, public=True))
+                conn.execute("SELECT set_config('income.user_id',%s,true)",(str(aid),))
+                person = conn.execute("SELECT id FROM income_optimizer.people WHERE household_id=%s",(household,)).fetchone()["id"]
+                with self.assertRaises(psycopg.errors.CheckViolation), conn.transaction():
+                    conn.execute("INSERT INTO income_optimizer.income_entries(person_id,received_on,kind,amount,source) VALUES (%s,'2026-12-01','gig',1,'Unsaved fixture')",(person,))
+
             self.assertEqual(call("former-uninvited","/api/v1/account/deletion",{"confirmation":"DELETE MY ACCOUNT"}).status_code,202)
             self.assertEqual(call("former-uninvited","/api/v1/account",{}).status_code,423)
             self.assertEqual(call("new-user","/api/v1/account",{}).status_code,200)
+
+
+    @staticmethod
+    def disable_public_fixture_role(connect):
+        with connect(autocommit=True) as admin:
+            admin.execute("ALTER ROLE income_public NOLOGIN")

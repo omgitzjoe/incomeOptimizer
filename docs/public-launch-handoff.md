@@ -42,13 +42,11 @@ inspect and verify the hosted Auth dashboard **before** deployment:
   confirm the dashboard semantics and actual limits. Monitor broader sending
   volumes, Auth/database usage and Vercel usage before opening enrollment.
 - Preserve provider IP-based Auth rate limits; verify rejected abuse responses.
-  Initial `rate-limited` mode without CAPTCHA reduces the financial cost of
-  abuse but cannot prevent exhausting the shared email allowance or resource
-  quotas. This is a compatibility choice to preserve old owner clients, not
-  strong bot prevention. Operator must explicitly accept this residual risk.
-  Configure provider and Vercel request abuse controls on the release project;
-  do not rely on the client timer or in-memory counters for distributed limits.
-- Set server-only `INCOME_PUBLIC_AUTH_PROTECTION=rate-limited`,
+  Configure Cloudflare Turnstile in managed mode and provider and Vercel request
+  abuse controls on the release project; do not rely on the client timer or
+  in-memory counters for distributed limits. Rate caps still matter because
+  bot protection cannot guarantee availability or eliminate all abuse.
+- Set server-only `INCOME_PUBLIC_AUTH_PROTECTION=turnstile`,
   `INCOME_PUBLIC_EMAIL_HOURLY_LIMIT=3` and `INCOME_PUBLIC_AUTH_REVIEWED=1`
   only after separately verifying the above. The public Auth settings endpoint
   does not expose all rate/CAPTCHA controls; those environment flags are an
@@ -56,18 +54,18 @@ inspect and verify the hosted Auth dashboard **before** deployment:
   Do not set `INCOME_RELEASE_ALLOWED_USERS`. Keep required policy digest,
   deletion flag, restricted TLS/DB settings and exact stable host. Match the
   publishable Auth project URL and key between API and browser.
-- If using Turnstile later, create a free production-site widget for the exact
-  deployment host(s) and configure its public site key
+- Create a free managed Turnstile widget for the exact production host
+  (no pre-clearance) and configure its public site key
   `EXPO_PUBLIC_TURNSTILE_SITE_KEY`. Configure the **secret** only at Supabase;
-  validate its enforcement on direct Auth endpoints. Set
-  `INCOME_PUBLIC_AUTH_PROTECTION=turnstile` and update the privacy draft to
-  disclose the provider. Stage and verify updated owner web and native
-  sign-in first. Enabling Supabase CAPTCHA is global: legacy APKs or web
-  versions lacking the widget cannot log in. The current native implementation
-  directs a CAPTCHA-key-enabled build to the website; do not ship such a
-  native version until a separate supported native challenge is implemented.
-  The optional web widget passes a single-use token for sign-in, signup, reset,
-  and signup resend. No CAPTCHA is enabled merely by this code.
+  validate its enforcement on direct Auth endpoints. The policy review draft
+  discloses Cloudflare's role. Stage and verify updated owner web sign-in or
+  an alternative protected access path first. Enabling Supabase CAPTCHA is
+  global: legacy APKs or web versions lacking the widget cannot log in.
+  The current native implementation directs a CAPTCHA-key-enabled build to
+  the website; do not ship native authentication until a supported native
+  challenge is implemented and tested. Web provides sign-in, signup, reset and
+  signup resend with a fresh token. No hosted CAPTCHA setting changes merely
+  by merging this code.
 - Test incorrect/expired codes, rate-limit errors, unverified/revoked tokens,
   simultaneous independent account sessions, consent, cross-account reads and
   writes, deletion and reset in the actual hosted release after staging with
@@ -80,3 +78,24 @@ inspect and verify the hosted Auth dashboard **before** deployment:
   records; verify the 2027 rate and Medicaid caveats before publication.
 
 Policy drafts remain deliberately non-effective until separately confirmed.
+
+
+### Separate public database credential
+
+Use the reviewed additive `db/public_runtime.sql` migration to create
+`income_public` as NOLOGIN/NOINHERIT with exactly one membership: `income_cloud`
+can be selected transaction-locally (SET TRUE), but is not inherited and cannot
+be administered. No rows, policies or existing login credentials are changed.
+After operator authorization, set a unique password and LOGIN securely and
+verify its membership and absence of direct ledger or Auth privileges.
+Use the new role's session pooler connection string in the release project's
+sensitive server-only `INCOME_DATABASE_URL`; do not copy or reset the old
+owner credential. The API validates the separate login and role attributes,
+then performs `SET LOCAL ROLE income_cloud` before invoking the established
+RLS policies and integrity triggers. Do not grant ambient inheritance instead:
+existing source and mileage triggers rely on the exact current SQL role name.
+The new role intentionally has the same effective ledger rights after switching,
+not administrative rights. Role rotation or NOLOGIN is independent of the
+owner preview. Test real TLS/session-pooler behavior in the hosted release before
+promotion. The public API verifies all 15 ledger tables have active RLS; schema
+additions require review of this check and backup-reader coverage.

@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { resolve, extname } from 'node:path';
 const require = createRequire(new URL('../frontend/package.json', import.meta.url));
 const { chromium } = require('playwright');
-const root = fileURLToPath(new URL('../frontend/dist-public-auth-test/', import.meta.url));
+const owner = process.env.TEST_OWNER_CHALLENGE === '1';
+const root = fileURLToPath(new URL(owner ? '../frontend/dist-owner-auth-test/' : '../frontend/dist-public-auth-test/', import.meta.url));
 const app = 'https://ledger.test';
 const auth = 'https://public-fixture.supabase.co';
 const browser = await chromium.launch({headless: true, args: ['--no-sandbox'], ...(process.env.CHROME_BIN ? {executablePath: process.env.CHROME_BIN} : {})});
@@ -45,6 +46,28 @@ try {
     return route.abort();
   });
   await page.goto(app);
+
+  if (owner) {
+    assert.equal(await page.getByRole('button',{name:'Create an account',exact:true}).count(),0);
+    await page.getByLabel('Email address',{exact:true}).fill('owner@example.test');
+    await page.getByLabel('Password',{exact:true}).fill('fictional-password-123');
+    const login=page.getByRole('button',{name:'Sign in',exact:true});
+    await page.getByRole('button',{name:'Complete fixture challenge'}).waitFor();
+    assert.equal(await login.isEnabled(),false);
+    await page.getByRole('button',{name:'Complete fixture challenge'}).click();
+    await login.click();
+    await page.getByText('Too many sign-in requests. Wait a little and try again.').waitFor();
+    assert.equal(sent.length,1);
+    assert.equal(sent[0].path,'/auth/v1/token');
+    assert.match(sent[0].body.gotrue_meta_security.captcha_token,/^fixture-token-/);
+    await page.getByRole('button',{name:'Forgot password?',exact:true}).click();
+    await page.getByRole('button',{name:'Complete fixture challenge'}).click();
+    await page.getByRole('button',{name:'Send reset code',exact:true}).click();
+    await page.getByText('The email service is temporarily at its limit. Try again later.').waitFor();
+    assert.equal(sent[1].path,'/auth/v1/recover');
+    assert.notEqual(sent[1].body.gotrue_meta_security.captcha_token,sent[0].body.gotrue_meta_security.captcha_token);
+    console.log('PASS protected owner build keeps signup disabled and supports fresh challenge for existing-account login and recovery');
+  } else {
   await page.getByRole('button',{name:'Create an account',exact:true}).click();
   await page.getByLabel('Email address',{exact:true}).fill('new@example.test');
   await page.getByLabel('New password',{exact:true}).fill('fictional-password-123');
@@ -72,4 +95,5 @@ try {
   assert.equal(sent[2].path,'/auth/v1/recover');
   assert.notEqual(sent[2].body.gotrue_meta_security.captcha_token,sent[1].body.gotrue_meta_security.captcha_token);
   console.log('PASS public signup and recovery require a fresh challenge and clearly report provider rate limits');
+  }
 } finally { await browser.close(); }

@@ -31,6 +31,7 @@ from medicaid_limits import STATE_CODES, compare_monthly_income, supported_state
 from medicaid_reference import state_reference
 from security_headers import apply_security_headers
 from release_config import InviteRelease, PublicRelease, load_invite_release
+from runtime_role import prepare_runtime_role
 
 PREVIEW_NOTICE = "owner-preview-2026-12-v1"
 
@@ -106,15 +107,7 @@ def create_api(*, owner_preview=False, release: InviteRelease | PublicRelease | 
             dsn, sslmode="verify-full", sslrootcert=tls_root, gssencmode="disable",
             connect_timeout=4, row_factory=dict_row,
         ) as conn:
-            if conn.execute("""
-                SELECT current_user = 'income_cloud' AND
-                    bool_and(row_security_active(c.oid)) AND count(*) = 6 AS safe
-                FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-                WHERE n.nspname = 'income_optimizer' AND c.relname IN (
-                    'households', 'household_members', 'people', 'income_entries',
-                    'expense_entries', 'mileage_weeks'
-                )
-            """).fetchone()["safe"] is not True:
+            if not prepare_runtime_role(conn, public=isinstance(release, PublicRelease)):
                 raise AuthUnavailable
             conn.execute("SELECT set_config('income.user_id', %s, true)", (str(g.user_id),))
             if deletion_enabled and not allow_deletion:

@@ -65,15 +65,13 @@ def load_release(static: Path, env=None) -> InviteRelease | PublicRelease:
         if env.get("INCOME_RELEASE_ALLOWED_USERS"):
             raise RuntimeError("Public mode must not reuse the invite list.")
         protection = env.get("INCOME_PUBLIC_AUTH_PROTECTION")
-        if protection not in ("rate-limited", "turnstile") or env.get("INCOME_PUBLIC_AUTH_REVIEWED") != "1":
-            raise RuntimeError("Public registration requires operator-verified provider abuse controls.")
+        if protection != "turnstile" or env.get("INCOME_PUBLIC_AUTH_REVIEWED") != "1":
+            raise RuntimeError("Public registration requires operator-verified Turnstile protection.")
         rate = env.get("INCOME_PUBLIC_EMAIL_HOURLY_LIMIT", "")
         if rate not in ("1", "2", "3"):
             raise RuntimeError("Confirm a provider-wide hourly email cap within the Free plan budget.")
-        if protection == "turnstile" and not re.fullmatch(r"[A-Za-z0-9_-]{10,100}", env.get("EXPO_PUBLIC_TURNSTILE_SITE_KEY", "")):
+        if not re.fullmatch(r"[A-Za-z0-9_-]{10,100}", env.get("EXPO_PUBLIC_TURNSTILE_SITE_KEY", "")):
             raise RuntimeError("Set the Turnstile public site key.")
-        if protection == "rate-limited" and env.get("EXPO_PUBLIC_TURNSTILE_SITE_KEY"):
-            raise RuntimeError("Select Turnstile protection when supplying its site key.")
     if env.get("INCOME_ACCOUNT_DELETION") != "1":
         raise RuntimeError("Release requires the verified account deletion request workflow.")
     for name in POLICY_FILES:

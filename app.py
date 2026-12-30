@@ -5,10 +5,12 @@ import re
 import tempfile
 
 from flask import Flask, jsonify
+from psycopg.rows import dict_row
 import psycopg
 
 from expo_api import create_owner_preview, create_api, PUBLIC_STATIC
-from release_config import load_release, verify_release_auth_settings
+from release_config import PublicRelease, load_release, verify_release_auth_settings
+from runtime_role import prepare_runtime_role
 
 
 def create_vercel_preview():
@@ -46,18 +48,11 @@ def create_vercel_preview():
             with psycopg.connect(
                 os.environ["INCOME_DATABASE_URL"], sslmode="verify-full",
                 sslrootcert=os.environ["INCOME_DATABASE_CA"], gssencmode="disable",
-                connect_timeout=5,
+                connect_timeout=5, row_factory=dict_row,
             ) as conn:
-                safe, = conn.execute("""
-                   SELECT current_user = 'income_cloud' AND count(*) = 6
-                       AND bool_and(row_security_active(c.oid))
-                       AND coalesce((SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()), false)
-                   FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-                   WHERE n.nspname='income_optimizer' AND c.relname IN (
-                     'households','household_members','people','income_entries','expense_entries','mileage_weeks'
-                   )
-                """).fetchone()
-                if safe:
+                safe = prepare_runtime_role(conn, public=isinstance(configuration, PublicRelease))
+                ssl = conn.execute("SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()").fetchone()
+                if safe and ssl and ssl["ssl"] is True:
                     return jsonify(ready=True)
         except psycopg.Error:
             pass
