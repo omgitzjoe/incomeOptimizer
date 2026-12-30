@@ -23,8 +23,9 @@ the remaining checks.
    use the verified support contact.
 3. Finalize the privacy policy, terms, deletion procedure, effective date and
    retention schedule, with review appropriate to use in the intended
-   jurisdictions. The static files still contain draft notices and deliberately
-   block production startup. After review, remove draft-only material and
+   jurisdictions. Version 1.0 of the static policies was approved by the
+   operator on December 30, 2026. Future policy drafts deliberately block
+   production startup. After review, remove any draft-only material and
    compute the exact combined digest:
    `python -c 'from pathlib import Path; from release_config import policy_digest; print(policy_digest(Path("static")))' `.
    Set this reviewed digest in the release environment. Any policy-file change
