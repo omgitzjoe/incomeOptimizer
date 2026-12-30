@@ -39,6 +39,31 @@ jobs:
       - run: python tests/run_suite.py
       - run: python -m unittest discover -v -s tests -p "test_medicaid_limits.py"
         if: ${{ !cancelled() }}
+      - name: Real local client and backend TLS attestation
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          folder=$(mktemp -d "$RUNNER_TEMP/ready-tls.XXXXXXXX")
+          trap 'rm -rf "$folder"' EXIT
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+            -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' \
+            -keyout "$folder/server.key" -out "$folder/server.crt" 2>/dev/null
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=untrusted \
+            -keyout "$folder/wrong.key" -out "$folder/wrong.crt" 2>/dev/null
+          docker cp "$folder/server.key" "$POSTGRES_CONTAINER:/tmp/ready-fixture.key"
+          docker cp "$folder/server.crt" "$POSTGRES_CONTAINER:/tmp/ready-fixture.crt"
+          docker exec -u root "$POSTGRES_CONTAINER" sh -c 'chown postgres:postgres /tmp/ready-fixture.* && chmod 600 /tmp/ready-fixture.key'
+          docker exec -i "$POSTGRES_CONTAINER" psql -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          ALTER SYSTEM SET ssl_cert_file='/tmp/ready-fixture.crt';
+          ALTER SYSTEM SET ssl_key_file='/tmp/ready-fixture.key';
+          ALTER SYSTEM SET ssl=on;
+          SELECT pg_reload_conf();
+          SQL
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            [[ "$(docker exec "$POSTGRES_CONTAINER" psql -U postgres -Atc 'SHOW ssl')" == on ]] && break
+            sleep 1
+          done
+          TEST_TLS_CA="$folder/server.crt" TEST_TLS_WRONG_CA="$folder/wrong.crt" python tests/run_ready_tls.py
       - name: Encrypted backup and offline recovery rehearsal
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}

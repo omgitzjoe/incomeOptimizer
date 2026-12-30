@@ -10,7 +10,7 @@ import psycopg
 
 from expo_api import create_owner_preview, create_api, PUBLIC_STATIC
 from release_config import PublicRelease, load_release, verify_release_auth_settings
-from runtime_role import prepare_runtime_role
+from runtime_role import prepare_runtime_role, transport_tls_ready
 
 
 def create_vercel_preview():
@@ -50,9 +50,9 @@ def create_vercel_preview():
                 sslrootcert=os.environ["INCOME_DATABASE_CA"], gssencmode="disable",
                 connect_timeout=5, row_factory=dict_row,
             ) as conn:
-                safe = prepare_runtime_role(conn, public=isinstance(configuration, PublicRelease))
-                ssl = conn.execute("SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()").fetchone()
-                if safe and ssl and ssl["ssl"] is True:
+                if transport_tls_ready(conn) and prepare_runtime_role(
+                    conn, public=isinstance(configuration, PublicRelease)
+                ):
                     return jsonify(ready=True)
         except psycopg.Error:
             pass

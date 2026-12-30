@@ -99,3 +99,17 @@ not administrative rights. Role rotation or NOLOGIN is independent of the
 owner preview. Test real TLS/session-pooler behavior in the hosted release before
 promotion. The public API verifies all 15 ledger tables have active RLS; schema
 additions require review of this check and backup-reader coverage.
+
+
+### TLS readiness
+
+The API still connects with libpq `sslmode=verify-full`, the project's trusted
+CA and `gssencmode=disable`. A successful readiness check additionally requires
+libpq's actual `PGconn.ssl_in_use` flag and PostgreSQL's backend SSL status
+before selecting the ledger role. A session pooler introduces two connection
+segments; `pg_stat_ssl` alone does not attest to the client-to-pooler segment
+and may not be visible after switching the SQL role. Verify both conditions
+before transaction-local role switching, then verify the full ledger-role/RLS
+guard. Missing or false TLS status fails closed (503), never retries with weaker
+certificate verification. See [libpq SSL verification](https://www.postgresql.org/docs/17/libpq-ssl.html)
+and the [Supabase session-pooler connection guidance](https://supabase.com/docs/guides/database/psql).

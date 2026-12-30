@@ -550,3 +550,60 @@ class VercelPreviewGate(unittest.TestCase):
                 client = create_vercel_preview().test_client()
                 self.assertEqual(client.get("/").status_code, 404)
                 self.assertEqual(client.get("/api/v1/dashboard").status_code, 404)
+
+    def test_readiness_verifies_both_tls_connections_before_role_switch(self):
+        from app import create_vercel_preview
+        from flask import Flask
+        from pathlib import Path
+        from release_config import PublicRelease
+
+        for public in (False, True):
+            env = {"VERCEL_ENV":"production" if public else "preview",
+                   "INCOME_VERCEL_PREVIEW":"0" if public else "1",
+                   "INCOME_VERCEL_RELEASE":"1" if public else "0",
+                   "VERCEL_URL":"owner-preview.vercel.app","INCOME_RELEASE_HOST":"public.example.test",
+                   "INCOME_DATABASE_URL":"fixture-only",
+                   "INCOME_DATABASE_CA_PEM":"-----BEGIN CERTIFICATE-----\nfixture-only"}
+            for frontend_ssl, backend, role_ok, expected in (
+                (True, {"ssl":True}, True, 200),
+                (True, {"ssl":True}, False, 503),
+                (False, {"ssl":True}, True, 503),
+                (True, {"ssl":False}, True, 503),
+                (True, None, True, 503),
+                (None, {"ssl":True}, True, 503),
+            ):
+                with self.subTest(public=public, frontend_ssl=frontend_ssl, backend=backend, role_ok=role_ok):
+                    with patch.dict(os.environ,env), \
+                         patch("app.create_owner_preview",return_value=Flask("fixture-owner")), \
+                         patch("app.create_api",return_value=Flask("fixture-public")), \
+                         patch("app.load_release",return_value=PublicRelease("public.example.test","release-v1:fixture","turnstile")), \
+                         patch("app.verify_release_auth_settings"), \
+                         patch("app.psycopg.connect") as connect, \
+                         patch("app.prepare_runtime_role") as role:
+                        conn=connect.return_value.__enter__.return_value
+                        conn.pgconn.ssl_in_use=frontend_ssl
+                        conn.execute.return_value.fetchone.return_value=backend
+                        def after_tls(connection, *, public=False):
+                            # Exactly one backend stat lookup occurs, and must
+                            # occur before SET LOCAL ROLE; afterwards it may
+                            # return no row on the session pooler.
+                            connection.execute.assert_called_once_with("SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()")
+                            connection.execute.return_value.fetchone.return_value=None
+                            return role_ok
+                        role.side_effect=after_tls
+                        app=create_vercel_preview()
+                        cert=Path(os.environ["INCOME_DATABASE_CA"])
+                        self.addCleanup(cert.unlink, missing_ok=True)
+                        response=app.test_client().get("/readyz")
+                        self.assertEqual(response.status_code,expected)
+                        self.assertEqual(response.json,{"ready": expected==200})
+                        kwargs=connect.call_args.kwargs
+                        self.assertEqual(kwargs["sslmode"],"verify-full")
+                        self.assertEqual(kwargs["sslrootcert"],str(cert))
+                        self.assertEqual(kwargs["gssencmode"],"disable")
+                        if frontend_ssl is True and backend and backend["ssl"] is True:
+                            role.assert_called_once_with(conn,public=public)
+                        else:
+                            role.assert_not_called()
+                        if frontend_ssl is not True:
+                            conn.execute.assert_not_called()
