@@ -31,3 +31,5 @@ frontend/credentials.json
 *.aab
 
 frontend/dist-public-auth-test/
+
+frontend/dist-owner-auth-test/

@@ -164,7 +164,7 @@ class PublicReleaseAPI(unittest.TestCase):
         def fixture_connect(_dsn, **options):
             options.pop("sslmode"); options.pop("sslrootcert"); options.pop("gssencmode")
             con = connect(**options)
-            con.execute("SET ROLE income_cloud")
+            con.execute("SET SESSION AUTHORIZATION income_public")
             return con
         env = {"INCOME_EXPO_CLOUD":"1", "INCOME_EXPO_DEMO":"",
                "INCOME_ACCOUNT_DELETION":"1","INCOME_APP_HOST":HOST,
@@ -173,6 +173,21 @@ class PublicReleaseAPI(unittest.TestCase):
         def verify(_url,_key,header,*,require_verified_email=False):
             self.assertTrue(require_verified_email)
             return users.get(header.removeprefix("Bearer "))
+        from runtime_role import prepare_runtime_role
+        with connect(autocommit=True) as admin:
+            admin.execute("ALTER ROLE income_public LOGIN")
+        self.addCleanup(self.disable_public_fixture_role, connect)
+        # Before the role switch the new login has no ambient ledger access.
+        with connect(row_factory=psycopg.rows.dict_row) as conn:
+            conn.execute("SET SESSION AUTHORIZATION income_public")
+            self.assertEqual(conn.execute("SELECT current_user AS role").fetchone()["role"], "income_public")
+            self.assertFalse(conn.execute("SELECT has_table_privilege(current_user,c.oid,'SELECT') AS can_read FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='income_optimizer' AND c.relname='households'").fetchone()["can_read"])
+            self.assertTrue(prepare_runtime_role(conn, public=True))
+            self.assertEqual(conn.execute("SELECT current_user AS role").fetchone()["role"], "income_cloud")
+        with connect(row_factory=psycopg.rows.dict_row) as conn:
+            conn.execute("SET ROLE income_cloud")
+            self.assertFalse(prepare_runtime_role(conn, public=True))  # wrong login
+            self.assertTrue(prepare_runtime_role(conn))  # unchanged owner runtime
         with patch.dict(os.environ,env), patch("expo_api.psycopg.connect",side_effect=fixture_connect), patch("expo_api.verify_user",side_effect=verify):
             client=create_api(release=PublicRelease(HOST,VERSION,"rate-limited")).test_client()
             def call(token,path,data=None):
@@ -193,6 +208,23 @@ class PublicReleaseAPI(unittest.TestCase):
             household=ids["former-uninvited"]
             self.assertEqual(call("new-user",f"/api/v1/dashboard?household={household}&start=2026-01-01&end=2026-12-31").status_code,400)
             self.assertEqual(call("new-user",f"/api/v1/households/{household}/people",{"name":"Forbidden"}).status_code,400)
+            # Runtime-role switch must preserve triggers that depend on the exact
+            # current_user. A direct write with an unregistered source must fail.
+            aid = users["former-uninvited"]
+            with connect(row_factory=psycopg.rows.dict_row) as conn:
+                conn.execute("SET SESSION AUTHORIZATION income_public")
+                self.assertTrue(prepare_runtime_role(conn, public=True))
+                conn.execute("SELECT set_config('income.user_id',%s,true)",(str(aid),))
+                person = conn.execute("SELECT id FROM income_optimizer.people WHERE household_id=%s",(household,)).fetchone()["id"]
+                with self.assertRaises(psycopg.errors.CheckViolation), conn.transaction():
+                    conn.execute("INSERT INTO income_optimizer.income_entries(person_id,received_on,kind,amount,source) VALUES (%s,'2026-12-01','gig',1,'Unsaved fixture')",(person,))
+
             self.assertEqual(call("former-uninvited","/api/v1/account/deletion",{"confirmation":"DELETE MY ACCOUNT"}).status_code,202)
             self.assertEqual(call("former-uninvited","/api/v1/account",{}).status_code,423)
             self.assertEqual(call("new-user","/api/v1/account",{}).status_code,200)
+
+
+    @staticmethod
+    def disable_public_fixture_role(connect):
+        with connect(autocommit=True) as admin:
+            admin.execute("ALTER ROLE income_public NOLOGIN")

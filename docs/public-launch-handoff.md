@@ -80,3 +80,24 @@ inspect and verify the hosted Auth dashboard **before** deployment:
   records; verify the 2027 rate and Medicaid caveats before publication.
 
 Policy drafts remain deliberately non-effective until separately confirmed.
+
+
+### Separate public database credential
+
+Use the reviewed additive `db/public_runtime.sql` migration to create
+`income_public` as NOLOGIN/NOINHERIT with exactly one membership: `income_cloud`
+can be selected transaction-locally (SET TRUE), but is not inherited and cannot
+be administered. No rows, policies or existing login credentials are changed.
+After operator authorization, set a unique password and LOGIN securely and
+verify its membership and absence of direct ledger or Auth privileges.
+Use the new role's session pooler connection string in the release project's
+sensitive server-only `INCOME_DATABASE_URL`; do not copy or reset the old
+owner credential. The API validates the separate login and role attributes,
+then performs `SET LOCAL ROLE income_cloud` before invoking the established
+RLS policies and integrity triggers. Do not grant ambient inheritance instead:
+existing source and mileage triggers rely on the exact current SQL role name.
+The new role intentionally has the same effective ledger rights after switching,
+not administrative rights. Role rotation or NOLOGIN is independent of the
+owner preview. Test real TLS/session-pooler behavior in the hosted release before
+promotion. The public API verifies all 15 ledger tables have active RLS; schema
+additions require review of this check and backup-reader coverage.

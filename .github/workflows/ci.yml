@@ -115,6 +115,18 @@ jobs:
         run: npm run build:web -- --output-dir dist-public-auth-test
       - name: Public signup challenge and rate-limit feedback
         run: node ../tests/public_signup_browser.mjs
+      - name: Build protected owner challenge fixture
+        env:
+          EXPO_PUBLIC_SUPABASE_URL: https://public-fixture.supabase.co
+          EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_fixture
+          EXPO_PUBLIC_SUPABASE_EMAIL_CODE_LENGTH: '8'
+          EXPO_PUBLIC_EXISTING_ACCOUNTS_ONLY: '1'
+          EXPO_PUBLIC_TURNSTILE_SITE_KEY: fixture_public_key
+        run: npm run build:web -- --output-dir dist-owner-auth-test
+      - name: Protected owner challenge and recovery
+        env:
+          TEST_OWNER_CHALLENGE: '1'
+        run: node ../tests/public_signup_browser.mjs
       - name: Install PDF text check
         run: sudo apt-get update && sudo apt-get install -y poppler-utils
       - name: Browser UI, printable report and real database regressions
