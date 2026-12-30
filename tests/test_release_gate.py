@@ -10,7 +10,7 @@ from uuid import UUID
 import psycopg
 
 from expo_api import create_api, PREVIEW_NOTICE
-from release_config import InviteRelease, load_invite_release, policy_digest, verify_invite_auth_settings
+from release_config import InviteRelease, PublicRelease, load_invite_release, load_release, policy_digest, verify_invite_auth_settings, verify_release_auth_settings
 
 A = UUID("00000000-0000-4000-8000-000000000001")
 B = UUID("00000000-0000-4000-8000-000000000002")
@@ -76,6 +76,42 @@ class ReleaseConfiguration(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     verify_invite_auth_settings(config)
 
+    def public_env(self):
+        return self.env | {"INCOME_RELEASE_MODE":"public", "INCOME_RELEASE_ALLOWED_USERS":"",
+                           "INCOME_PUBLIC_AUTH_REVIEWED":"1", "INCOME_PUBLIC_AUTH_PROTECTION":"rate-limited",
+                           "INCOME_PUBLIC_EMAIL_HOURLY_LIMIT":"3"}
+
+    def test_public_release_requires_review_explicit_budget_and_no_invites(self):
+        env = self.public_env()
+        config = load_release(self.static, env)
+        self.assertIsInstance(config, PublicRelease)
+        self.assertEqual(config.host, HOST)
+        for change in ({"INCOME_PUBLIC_AUTH_REVIEWED": ""}, {"INCOME_PUBLIC_AUTH_PROTECTION": "none"},
+                       {"INCOME_PUBLIC_EMAIL_HOURLY_LIMIT": "4"}, {"INCOME_RELEASE_ALLOWED_USERS": str(A)},
+                       {"INCOME_ACCOUNT_DELETION": "0"}, {"INCOME_PUBLIC_AUTH_PROTECTION":"turnstile"}):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                load_release(self.static, env | change)
+        self.assertIsInstance(load_release(self.static, env | {"INCOME_PUBLIC_AUTH_PROTECTION":"turnstile",
+            "EXPO_PUBLIC_TURNSTILE_SITE_KEY":"fixture_public_key"}), PublicRelease)
+        (self.static / "privacy.html").write_text("Release candidate.")
+        with self.assertRaises(RuntimeError):
+            load_release(self.static, env | {"INCOME_RELEASE_POLICY_DIGEST":policy_digest(self.static)})
+
+    def test_public_provider_requires_signup_confirmed_email_and_no_other_providers(self):
+        release = load_release(self.static, self.public_env())
+        config = {"SUPABASE_URL":"https://fixture.supabase.co","SUPABASE_PUBLISHABLE_KEY":"sb_publishable_fixture",
+                  "EXPO_PUBLIC_SUPABASE_URL":"https://fixture.supabase.co","EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY":"sb_publishable_fixture"}
+        base = {"disable_signup":False,"mailer_autoconfirm":False,"external":{"email":True,"anonymous_users":False}}
+        with patch("release_config.urlopen") as opened:
+            opened.return_value.__enter__.return_value.read.return_value = json.dumps(base).encode()
+            verify_release_auth_settings(release, config)
+            for change in ({"disable_signup":True},{"mailer_autoconfirm":True},
+                           {"external":{"anonymous_users":False}},{"external":{"email":True,"anonymous_users":True}},
+                           {"external":{"email":True,"anonymous_users":False,"google":True}}):
+                opened.return_value.__enter__.return_value.read.return_value = json.dumps(base | change).encode()
+                with self.assertRaises(RuntimeError):
+                    verify_release_auth_settings(release, config)
+
 
 @unittest.skipUnless(os.getenv("PGDATABASE", "").endswith("_cloud_test"), "disposable cloud DB required")
 class InviteReleaseAPI(unittest.TestCase):
@@ -119,3 +155,44 @@ class InviteReleaseAPI(unittest.TestCase):
         self.assertFalse(self.call("b","/api/v1/preview-notice").json["accepted"])
         self.assertEqual(self.call("b","/api/v1/account/deletion",{"confirmation":"DELETE MY ACCOUNT"}).status_code,202)
         self.assertEqual(self.call("b","/api/v1/account",{}).status_code,423)
+
+@unittest.skipUnless(os.getenv("PGDATABASE", "").endswith("_cloud_test"), "disposable cloud DB required")
+class PublicReleaseAPI(unittest.TestCase):
+    def test_verified_new_accounts_are_isolated_and_deletion_blocks_sessions(self):
+        users = {key: UUID(int=number) for key,number in (("former-uninvited",91),("new-user",92))}
+        connect = psycopg.connect
+        def fixture_connect(_dsn, **options):
+            options.pop("sslmode"); options.pop("sslrootcert"); options.pop("gssencmode")
+            con = connect(**options)
+            con.execute("SET ROLE income_cloud")
+            return con
+        env = {"INCOME_EXPO_CLOUD":"1", "INCOME_EXPO_DEMO":"",
+               "INCOME_ACCOUNT_DELETION":"1","INCOME_APP_HOST":HOST,
+               "SUPABASE_URL":"https://fixture.supabase.co","SUPABASE_PUBLISHABLE_KEY":"sb_publishable_fixture",
+               "INCOME_DATABASE_URL":"user=income_cloud","INCOME_DATABASE_CA":"fixture.pem"}
+        def verify(_url,_key,header,*,require_verified_email=False):
+            self.assertTrue(require_verified_email)
+            return users.get(header.removeprefix("Bearer "))
+        with patch.dict(os.environ,env), patch("expo_api.psycopg.connect",side_effect=fixture_connect), patch("expo_api.verify_user",side_effect=verify):
+            client=create_api(release=PublicRelease(HOST,VERSION,"rate-limited")).test_client()
+            def call(token,path,data=None):
+                return client.open(path,base_url="https://"+HOST,method="GET" if data is None else "POST",
+                    json=data,headers={"Authorization":"Bearer "+token} if token else {})
+            for token in ("","revoked","unverified"):
+                self.assertEqual(call(token,"/api/v1/account",{}).status_code,401)
+            ids={}
+            for token in users:
+                self.assertEqual(call(token,"/api/v1/account",{}).status_code,428)
+                self.assertEqual(call(token,"/api/v1/preview-notice",{"version":PREVIEW_NOTICE}).status_code,409)
+                self.assertEqual(call(token,"/api/v1/preview-notice",{"version":VERSION}).status_code,200)
+                self.assertEqual(call(token,"/api/v1/account",{}).status_code,200)
+                result=call(token,"/api/v1/dashboard?start=2026-01-01&end=2026-12-31")
+                self.assertEqual(result.status_code,200)
+                ids[token]=result.json["selected"]["id"]
+            self.assertNotEqual(ids["former-uninvited"],ids["new-user"])
+            household=ids["former-uninvited"]
+            self.assertEqual(call("new-user",f"/api/v1/dashboard?household={household}&start=2026-01-01&end=2026-12-31").status_code,400)
+            self.assertEqual(call("new-user",f"/api/v1/households/{household}/people",{"name":"Forbidden"}).status_code,400)
+            self.assertEqual(call("former-uninvited","/api/v1/account/deletion",{"confirmation":"DELETE MY ACCOUNT"}).status_code,202)
+            self.assertEqual(call("former-uninvited","/api/v1/account",{}).status_code,423)
+            self.assertEqual(call("new-user","/api/v1/account",{}).status_code,200)

@@ -105,6 +105,16 @@ jobs:
           EXPO_PUBLIC_SUPABASE_EMAIL_CODE_LENGTH: '6'
           EXPO_PUBLIC_EXISTING_ACCOUNTS_ONLY: '0'
         run: npm run build:web -- --output-dir dist-auth-test
+      - name: Build public signup security fixture
+        env:
+          EXPO_PUBLIC_SUPABASE_URL: https://public-fixture.supabase.co
+          EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_fixture
+          EXPO_PUBLIC_SUPABASE_EMAIL_CODE_LENGTH: '8'
+          EXPO_PUBLIC_EXISTING_ACCOUNTS_ONLY: '0'
+          EXPO_PUBLIC_TURNSTILE_SITE_KEY: fixture_public_key
+        run: npm run build:web -- --output-dir dist-public-auth-test
+      - name: Public signup challenge and rate-limit feedback
+        run: node ../tests/public_signup_browser.mjs
       - name: Install PDF text check
         run: sudo apt-get update && sudo apt-get install -y poppler-utils
       - name: Browser UI, printable report and real database regressions

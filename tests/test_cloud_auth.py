@@ -49,6 +49,17 @@ class TokenVerification(unittest.TestCase):
                     verify("Bearer signed.test.token")
 
     @patch("cloud_auth.build_opener")
+    def test_public_email_verification_required(self, opener):
+        import json
+        remote = opener.return_value.open
+        base = {"id": str(USERS["alice"]), "email":"fixture@example.test","email_confirmed_at":"2026-12-29T00:00:00Z"}
+        for change, expected in (({}, USERS["alice"]), ({"email_confirmed_at":None},None),
+                                 ({"email":None},None),({"is_anonymous":True},None)):
+            remote.return_value = BytesIO(json.dumps(base | change).encode())
+            self.assertEqual(verify_user(CLOUD_ENV["SUPABASE_URL"],CLOUD_ENV["SUPABASE_PUBLISHABLE_KEY"],
+                "Bearer signed.test.token",require_verified_email=True),expected)
+
+    @patch("cloud_auth.build_opener")
     def test_invalid_auth_headers_are_rejected_before_provider_call(self, opener):
         for header in ("", "Basic a.b.c", "Bearer", "Bearer a.b", "Bearer a.b.c.d",
                        "Bearer a.b.é", "Bearer a.b. c", "Bearer a.b.c\n", "Bearer "+"a"*4097):

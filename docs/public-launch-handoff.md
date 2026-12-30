@@ -17,3 +17,66 @@ The stable launch address is [income-optimizer-app.vercel.app](https://income-op
 "Active account and ledger records are retained while your account is open or until you remove them or request account deletion. After a verified deletion request we restrict account access; an authorized operator aims to complete deletion within 30 days, subject to applicable legal or security obligations. A limited pseudonymous account-identifier digest and completion timestamp are kept for as long as needed to prevent stale sessions or backup restoration from recreating deleted accounts. We maintain encrypted ledger backups in restricted storage for disaster recovery; they are retained only for the documented recovery window and are not used to reinstate deleted accounts. Before recovery, we reconcile restored data with current account identities and deletion safeguards, and verify isolation before service resumes. Hosting, authentication and email delivery providers retain limited operational records under their own documented practices; their confirmed periods and any applicable legal exceptions will be stated here before enrollment. Supporting documents and reports you export remain under your own control."
 
 Operator review must replace the non-specific backup-window/provider-period language with the verified policy. Do not promise seven-day deletion of all copies until both local and Google Drive rotation (including trash/retention behavior) are established. Keep pending requests and anti-resurrection markers long enough for maximum token life, in-flight operations, every retained copy and reconciliation. Separately confirm support correspondence retention and any obligations in launch jurisdictions.
+
+## Public self-registration mode
+
+The separate release supports `INCOME_RELEASE_MODE=public`. This is **not**
+anonymous financial-data access: a verified email account and the exact current
+policy agreement are required before any ledger initialization. The release
+does not need a tester roster. Use the roadmap above for reviewed policies,
+recovery, support, testing and the isolated release project. Do not turn on the
+owner-preview release flag or change its protection.
+
+For initial noncommercial Hobby/Free public enrollment, the operator must
+inspect and verify the hosted Auth dashboard **before** deployment:
+
+- Email/password enabled, confirm email enabled, public email signup enabled,
+  anonymous and other sign-in providers disabled; strong password policy;
+  existing eight-digit codes and at least one-minute resend cooldown preserved.
+- Set total Auth-email rate cap to **3 per hour** as a conservative initial
+  shared limit, not a maximum of three accounts or active users. This covers
+  signup, reset and resend together; users may have to wait during bursts.
+  Resend Free also caps email at 100/day and 3,000/month, shared with other
+  sending activity on that account. At 3/hour the ledger can consume at most
+  roughly 72/day or 2,232/month if the provider enforces the combined cap;
+  confirm the dashboard semantics and actual limits. Monitor broader sending
+  volumes, Auth/database usage and Vercel usage before opening enrollment.
+- Preserve provider IP-based Auth rate limits; verify rejected abuse responses.
+  Initial `rate-limited` mode without CAPTCHA reduces the financial cost of
+  abuse but cannot prevent exhausting the shared email allowance or resource
+  quotas. This is a compatibility choice to preserve old owner clients, not
+  strong bot prevention. Operator must explicitly accept this residual risk.
+  Configure provider and Vercel request abuse controls on the release project;
+  do not rely on the client timer or in-memory counters for distributed limits.
+- Set server-only `INCOME_PUBLIC_AUTH_PROTECTION=rate-limited`,
+  `INCOME_PUBLIC_EMAIL_HOURLY_LIMIT=3` and `INCOME_PUBLIC_AUTH_REVIEWED=1`
+  only after separately verifying the above. The public Auth settings endpoint
+  does not expose all rate/CAPTCHA controls; those environment flags are an
+  operator attestation, not a replacement for actual provider settings.
+  Do not set `INCOME_RELEASE_ALLOWED_USERS`. Keep required policy digest,
+  deletion flag, restricted TLS/DB settings and exact stable host. Match the
+  publishable Auth project URL and key between API and browser.
+- If using Turnstile later, create a free production-site widget for the exact
+  deployment host(s) and configure its public site key
+  `EXPO_PUBLIC_TURNSTILE_SITE_KEY`. Configure the **secret** only at Supabase;
+  validate its enforcement on direct Auth endpoints. Set
+  `INCOME_PUBLIC_AUTH_PROTECTION=turnstile` and update the privacy draft to
+  disclose the provider. Stage and verify updated owner web and native
+  sign-in first. Enabling Supabase CAPTCHA is global: legacy APKs or web
+  versions lacking the widget cannot log in. The current native implementation
+  directs a CAPTCHA-key-enabled build to the website; do not ship such a
+  native version until a separate supported native challenge is implemented.
+  The optional web widget passes a single-use token for sign-in, signup, reset,
+  and signup resend. No CAPTCHA is enabled merely by this code.
+- Test incorrect/expired codes, rate-limit errors, unverified/revoked tokens,
+  simultaneous independent account sessions, consent, cross-account reads and
+  writes, deletion and reset in the actual hosted release after staging with
+  disposable fictional accounts. A review attestation is not a hosted test.
+- Rollback: promote the known static landing deployment on the release project
+  (or clear its release flag) and verify no ledger API is public. Keep the
+  owner project and its protected existing accounts unchanged; if abuse persists,
+  disable Supabase self-registration to stop new identities without removing
+  existing users. Corrections to reference calculations must preserve historical
+  records; verify the 2027 rate and Medicaid caveats before publication.
+
+Policy drafts remain deliberately non-effective until separately confirmed.

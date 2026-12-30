@@ -7,7 +7,7 @@ External resource links remain navigable without granting them script access.
 from urllib.parse import urlsplit
 
 
-def apply_security_headers(response, request, *, cloud=False, auth_url=None):
+def apply_security_headers(response, request, *, cloud=False, auth_url=None, turnstile=False):
     connect = "'self'"
     if cloud:
         origin = urlsplit(auth_url)
@@ -16,8 +16,13 @@ def apply_security_headers(response, request, *, cloud=False, auth_url=None):
             raise ValueError("Configure an HTTPS authentication origin.")
         connect += f" https://{origin.hostname} wss://{origin.hostname}"
         response.headers["Strict-Transport-Security"] = "max-age=31536000"
+    script = "'self'"
+    frames = ""
+    if turnstile:
+        script += " https://challenges.cloudflare.com"
+        frames = "frame-src https://challenges.cloudflare.com; "
     response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        f"default-src 'self'; script-src {script}; style-src 'self' 'unsafe-inline'; {frames}"
         f"connect-src {connect}; img-src 'self' data: blob:; font-src 'self' data:; "
         "base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'"
     )

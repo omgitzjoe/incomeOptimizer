@@ -30,7 +30,7 @@ from benefits_snapshot import snapshot
 from medicaid_limits import STATE_CODES, compare_monthly_income, supported_states
 from medicaid_reference import state_reference
 from security_headers import apply_security_headers
-from release_config import InviteRelease, load_invite_release
+from release_config import InviteRelease, PublicRelease, load_invite_release
 
 PREVIEW_NOTICE = "owner-preview-2026-12-v1"
 
@@ -52,7 +52,7 @@ class ISOJSONProvider(DefaultJSONProvider):
         return DefaultJSONProvider.default(value)
 
 
-def create_api(*, owner_preview=False, release: InviteRelease | None = None):
+def create_api(*, owner_preview=False, release: InviteRelease | PublicRelease | None = None):
     cloud = os.getenv("INCOME_EXPO_CLOUD") == "1"
     deletion_enabled = cloud and os.getenv("INCOME_ACCOUNT_DELETION") == "1"
     trusted_hosts = ["localhost", "127.0.0.1", "10.0.2.2"]
@@ -144,12 +144,16 @@ def create_api(*, owner_preview=False, release: InviteRelease | None = None):
         if cloud and request.host != hostname:
             return jsonify(error="Unrecognized application host."), 400
         if cloud and request.path.startswith("/api/"):
-            g.user_id = verify_user(url, publishable_key, request.headers.get("Authorization", ""))
+            auth_header = request.headers.get("Authorization", "")
+            if isinstance(release, PublicRelease):
+                g.user_id = verify_user(url, publishable_key, auth_header, require_verified_email=True)
+            else:
+                g.user_id = verify_user(url, publishable_key, auth_header)
             if g.user_id is None:
                 return jsonify(error="Sign in to continue."), 401
             if owner_id is not None and g.user_id != owner_id:
                 return jsonify(error="This preview is only available to its owner."), 403
-            if release and g.user_id not in release.allowed_users:
+            if isinstance(release, InviteRelease) and g.user_id not in release.allowed_users:
                 return jsonify(error="This release is limited to invited accounts."), 403
 
     @app.before_request
@@ -187,7 +191,8 @@ def create_api(*, owner_preview=False, release: InviteRelease | None = None):
 
     @app.after_request
     def response_headers(response):
-        return apply_security_headers(response, request, cloud=cloud, auth_url=url if cloud else None)
+        return apply_security_headers(response, request, cloud=cloud, auth_url=url if cloud else None,
+                                      turnstile=cloud and bool(os.getenv("EXPO_PUBLIC_TURNSTILE_SITE_KEY")))
 
     def body():
         value = request.get_json(silent=True)
