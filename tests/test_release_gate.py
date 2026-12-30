@@ -78,7 +78,8 @@ class ReleaseConfiguration(unittest.TestCase):
 
     def public_env(self):
         return self.env | {"INCOME_RELEASE_MODE":"public", "INCOME_RELEASE_ALLOWED_USERS":"",
-                           "INCOME_PUBLIC_AUTH_REVIEWED":"1", "INCOME_PUBLIC_AUTH_PROTECTION":"rate-limited",
+                           "INCOME_PUBLIC_AUTH_REVIEWED":"1", "INCOME_PUBLIC_AUTH_PROTECTION":"turnstile",
+                           "EXPO_PUBLIC_TURNSTILE_SITE_KEY":"fixture_public_key",
                            "INCOME_PUBLIC_EMAIL_HOURLY_LIMIT":"3"}
 
     def test_public_release_requires_review_explicit_budget_and_no_invites(self):
@@ -88,7 +89,7 @@ class ReleaseConfiguration(unittest.TestCase):
         self.assertEqual(config.host, HOST)
         for change in ({"INCOME_PUBLIC_AUTH_REVIEWED": ""}, {"INCOME_PUBLIC_AUTH_PROTECTION": "none"},
                        {"INCOME_PUBLIC_EMAIL_HOURLY_LIMIT": "4"}, {"INCOME_RELEASE_ALLOWED_USERS": str(A)},
-                       {"INCOME_ACCOUNT_DELETION": "0"}, {"INCOME_PUBLIC_AUTH_PROTECTION":"turnstile"}):
+                       {"INCOME_ACCOUNT_DELETION": "0"}, {"INCOME_PUBLIC_AUTH_PROTECTION":"rate-limited"}, {"EXPO_PUBLIC_TURNSTILE_SITE_KEY":""}):
             with self.subTest(change=change), self.assertRaises(RuntimeError):
                 load_release(self.static, env | change)
         self.assertIsInstance(load_release(self.static, env | {"INCOME_PUBLIC_AUTH_PROTECTION":"turnstile",
@@ -189,7 +190,7 @@ class PublicReleaseAPI(unittest.TestCase):
             self.assertFalse(prepare_runtime_role(conn, public=True))  # wrong login
             self.assertTrue(prepare_runtime_role(conn))  # unchanged owner runtime
         with patch.dict(os.environ,env), patch("expo_api.psycopg.connect",side_effect=fixture_connect), patch("expo_api.verify_user",side_effect=verify):
-            client=create_api(release=PublicRelease(HOST,VERSION,"rate-limited")).test_client()
+            client=create_api(release=PublicRelease(HOST,VERSION,"turnstile")).test_client()
             def call(token,path,data=None):
                 return client.open(path,base_url="https://"+HOST,method="GET" if data is None else "POST",
                     json=data,headers={"Authorization":"Bearer "+token} if token else {})
