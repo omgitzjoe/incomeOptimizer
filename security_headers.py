@@ -21,10 +21,15 @@ def apply_security_headers(response, request, *, cloud=False, auth_url=None, tur
     if turnstile:
         script += " https://challenges.cloudflare.com"
         frames = "frame-src https://challenges.cloudflare.com; "
+    native_challenge = turnstile and request.path == "/native-security-check"
+    if native_challenge:
+        # The token-only frame does not need access to Supabase or ledger endpoints.
+        connect = "https://challenges.cloudflare.com"
+    form_action = "'none'" if native_challenge else "'self'"
     response.headers["Content-Security-Policy"] = (
         f"default-src 'self'; script-src {script}; style-src 'self' 'unsafe-inline'; {frames}"
         f"connect-src {connect}; img-src 'self' data: blob:; font-src 'self' data:; "
-        "base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'"
+        f"base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action {form_action}"
     )
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"

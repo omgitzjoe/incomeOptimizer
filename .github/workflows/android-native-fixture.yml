@@ -1,23 +1,41 @@
-name: Android native bundle fixture
+name: Android native bundle
 on:
   pull_request:
     paths:
       - 'frontend/**'
       - 'tests/android_release_config.test.cjs'
+      - 'tests/native_challenge.test.mjs'
       - 'tests/printable_html.test.mjs'
       - '.github/workflows/android-native-fixture.yml'
+  workflow_dispatch:
+    inputs:
+      publishable_key:
+        description: Supabase public client key only
+        required: true
+        type: string
+      turnstile_site_key:
+        description: Cloudflare public client site key only
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
   native:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:
       run:
         working-directory: frontend
     env:
-      INCOME_ANDROID_VARIANT: fixture
-      EXPO_PUBLIC_API_URL: https://example.invalid
+      INCOME_ANDROID_VARIANT: ${{ github.event_name == 'workflow_dispatch' && 'store' || 'fixture' }}
+      INCOME_ANDROID_RELEASE_HOST: ${{ github.event_name == 'workflow_dispatch' && 'income-optimizer-app.vercel.app' || '' }}
+      EXPO_PUBLIC_API_URL: ${{ github.event_name == 'workflow_dispatch' && 'https://income-optimizer-app.vercel.app' || 'https://example.invalid' }}
+      EXPO_PUBLIC_SUPABASE_URL: ${{ github.event_name == 'workflow_dispatch' && 'https://zkryiveuemhvndnssrrm.supabase.co' || '' }}
+      EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ inputs.publishable_key || '' }}
+      EXPO_PUBLIC_TURNSTILE_SITE_KEY: ${{ inputs.turnstile_site_key || '' }}
+      EXPO_PUBLIC_SUPABASE_EMAIL_CODE_LENGTH: '8'
+      EXPO_PUBLIC_EXISTING_ACCOUNTS_ONLY: '0'
       EXPO_NO_DOTENV: '1'
       CI: '1'
     steps:
@@ -34,7 +52,7 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: npm ci
-      - run: node --test ../tests/android_release_config.test.cjs ../tests/printable_html.test.mjs
+      - run: node --test ../tests/android_release_config.test.cjs ../tests/printable_html.test.mjs ../tests/native_challenge.test.mjs
       - run: npm run typecheck
       - run: npx expo prebuild --platform android --no-install
       - name: Install Android command-line tools and SDK/NDK
@@ -55,7 +73,7 @@ jobs:
           yes | "$manager" --licenses >/dev/null
           set -o pipefail
           "$manager" --install 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.1.12297006'
-      - name: Compile unsigned fixture AAB (not uploadable)
+      - name: Compile unsigned AAB (owner signs outside CI)
         run: |
           python - <<'PY'
           from pathlib import Path
@@ -68,10 +86,13 @@ jobs:
           PY
           cd android
           ./gradlew --no-daemon :app:bundleRelease
+          if [[ "$INCOME_ANDROID_VARIANT" == store ]]; then
+            ./gradlew --no-daemon :app:assembleRelease
+          fi
       - name: Verify native package
         run: |
           python - <<'PY'
-          import zipfile
+          import os, struct, zipfile
           from pathlib import Path
           import xml.etree.ElementTree as ET
           aab=Path('android/app/build/outputs/bundle/release/app-release.aab')
@@ -81,11 +102,22 @@ jobs:
               assert any(n.startswith('base/dex/') for n in names)
               assert any(n.startswith('base/lib/arm64-v8a/') for n in names)
               assert not any(n.startswith('META-INF/') and n.upper().endswith(('.RSA','.DSA','.EC')) for n in names)
+              # Native ELF PT_LOAD segments must be aligned for 16 KB pages.
+              for name in names:
+                  if not name.endswith('.so') or not any('/'+arch+'/' in name for arch in ('arm64-v8a','x86_64')):
+                      continue
+                  data=z.read(name)
+                  assert data[:6]==b'\x7fELF\x02\x01', name
+                  off=struct.unpack_from('<Q',data,32)[0]
+                  size,count=struct.unpack_from('<HH',data,54)
+                  for i in range(count):
+                      hdr=struct.unpack_from('<IIQQQQQQ',data,off+i*size)
+                      if hdr[0]==1: assert hdr[-1]>=16384 and hdr[2]%16384==hdr[3]%16384, name
           manifests=list(Path('android/app/build/intermediates/merged_manifests/release').rglob('AndroidManifest.xml'))
           assert manifests, 'No final merged manifest found'
           manifest=manifests[0]
           root=ET.parse(manifest).getroot(); ns='{http://schemas.android.com/apk/res/android}'
-          assert root.attrib['package']=='com.incomeoptimizer.buildqa'
+          assert root.attrib['package']==('com.incomeoptimizer.app' if os.environ['INCOME_ANDROID_VARIANT']=='store' else 'com.incomeoptimizer.buildqa')
           assert int(root.find('uses-sdk').get(ns+'targetSdkVersion')) >= 36
           assert root.find('application').get(ns+'allowBackup')=='false'
           assert not root.find('application').get(ns+'usesCleartextTraffic')=='true'
@@ -93,10 +125,12 @@ jobs:
               'android.permission.CAMERA','android.permission.RECORD_AUDIO','android.permission.ACCESS_FINE_LOCATION',
               'android.permission.ACCESS_COARSE_LOCATION','android.permission.READ_EXTERNAL_STORAGE',
               'android.permission.WRITE_EXTERNAL_STORAGE','android.permission.READ_CONTACTS','android.permission.SYSTEM_ALERT_WINDOW'})
-          print('Preflight passed: unsigned build-only native app bundle', aab.stat().st_size)
+          print('Preflight passed: unsigned native app bundle', aab.stat().st_size)
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: unsigned-native-build-fixture-not-for-play
-          path: frontend/android/app/build/outputs/bundle/release/app-release.aab
+          name: ${{ github.event_name == 'workflow_dispatch' && 'unsigned-native-store-candidate' || 'unsigned-native-build-fixture-not-for-play' }}
+          path: |
+            frontend/android/app/build/outputs/bundle/release/app-release.aab
+            frontend/android/app/build/outputs/apk/release/*unsigned.apk
           retention-days: 3
