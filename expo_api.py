@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 from uuid import UUID
 
-from flask import Flask, g, jsonify, request, send_from_directory
+from flask import Flask, g, jsonify, request, send_from_directory, render_template_string
 from flask.json.provider import DefaultJSONProvider
 import psycopg
 from psycopg import sql
@@ -713,6 +713,23 @@ def create_api(*, owner_preview=False, release: InviteRelease | PublicRelease | 
     @app.get("/account-deletion")
     def public_account_deletion():
         return send_from_directory(PUBLIC_STATIC, "account-deletion.html")
+
+    @app.get("/native-security-check")
+    def native_security_check():
+        # Auth protection must remain enforced by Supabase, never by the
+        # client. This small page only provides a real, hosted widget.
+        site_key = os.getenv("EXPO_PUBLIC_TURNSTILE_SITE_KEY", "")
+        if not cloud or not isinstance(release, PublicRelease) or not re.fullmatch(r"[A-Za-z0-9_-]{10,100}", site_key):
+            return ("Native security check is unavailable.", 404)
+        response = app.make_response(render_template_string("""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Income Optimizer security check</title><style>
+body{margin:0;font:14px system-ui,sans-serif;background:white;color:#272239}
+#challenge-status{margin:0;padding:4px}#challenge{width:100%}
+</style><script defer src="/static/native-security-check.js"></script></head>
+<body><div id="challenge" data-site-key="{{ key }}"></div><p id="challenge-status" aria-live="polite"></p></body></html>""", key=site_key))
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.get("/<path:asset>")
     def static_asset(asset):

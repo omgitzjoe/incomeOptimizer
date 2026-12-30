@@ -7,7 +7,7 @@ module.exports = ({ config }) => {
   if (variant === 'fixture') {
     // CI must never have real auth credentials or a live ledger target.
     if (process.env.EXPO_PUBLIC_API_URL !== 'https://example.invalid' ||
-        process.env.EXPO_PUBLIC_SUPABASE_URL || process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY) {
+        process.env.EXPO_PUBLIC_SUPABASE_URL || process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.EXPO_PUBLIC_TURNSTILE_SITE_KEY) {
       throw new Error('Fixture build must use the reserved invalid domain and no auth credentials');
     }
   } else {
@@ -19,19 +19,20 @@ module.exports = ({ config }) => {
     if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(process.env.EXPO_PUBLIC_SUPABASE_URL || '') ||
         !/^sb_publishable_[a-zA-Z0-9_-]+$/.test(process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY || '') ||
         process.env.EXPO_PUBLIC_SUPABASE_EMAIL_CODE_LENGTH !== '8' ||
-        process.env.EXPO_PUBLIC_EXISTING_ACCOUNTS_ONLY !== '1') {
-      throw new Error('Store candidate requires configured publishable auth, eight-digit codes and invitation-only mode');
+        process.env.EXPO_PUBLIC_EXISTING_ACCOUNTS_ONLY !== '0' ||
+        !/^[a-zA-Z0-9_-]{10,100}$/.test(process.env.EXPO_PUBLIC_TURNSTILE_SITE_KEY || '')) {
+      throw new Error('Store candidate requires configured publishable auth, eight-digit codes, public enrollment and Turnstile');
     }
   }
   return {
     ...config,
     name: variant === 'fixture' ? 'Income Optimizer (Build QA)' : 'Income Optimizer',
-    version: '0.20.0',
+    version: '0.21.0',
     icon: './assets/income-optimizer-icon.png',
     android: {
       ...config.android,
       package: variant === 'fixture' ? 'com.incomeoptimizer.buildqa' : 'com.incomeoptimizer.app',
-      versionCode: 20,
+      versionCode: 21,
       allowBackup: false,
       blockedPermissions: [
         'android.permission.READ_EXTERNAL_STORAGE',

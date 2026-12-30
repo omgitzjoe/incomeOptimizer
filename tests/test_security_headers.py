@@ -70,6 +70,37 @@ class SecurityHeadersTest(unittest.TestCase):
                 self.assertIn("script-src 'self' https://challenges.cloudflare.com;",r.headers["Content-Security-Policy"])
                 self.assertIn("frame-src https://challenges.cloudflare.com;",r.headers["Content-Security-Policy"])
 
+    def test_native_widget_is_token_only_and_public_release_scoped(self):
+        from release_config import PublicRelease
+        env = {
+            "INCOME_EXPO_CLOUD":"1", "INCOME_EXPO_DEMO":"",
+            "INCOME_ACCOUNT_DELETION":"1","INCOME_APP_HOST":"ledger.test",
+            "INCOME_PREVIEW_OWNER_ID":"00000000-0000-4000-8000-000000000001",
+            "SUPABASE_URL":"https://fixture.supabase.co","SUPABASE_PUBLISHABLE_KEY":"sb_publishable_fixture",
+            "INCOME_DATABASE_URL":"user=income_cloud","INCOME_DATABASE_CA":"fixture.pem",
+            "EXPO_PUBLIC_TURNSTILE_SITE_KEY":"fixture_public_key",
+        }
+        with patch.dict(os.environ, env), patch("expo_api.psycopg.connect") as connect:
+            app = create_api(release=PublicRelease("ledger.test", "release-v1:fixture", "turnstile"))
+            client = app.test_client()
+            result = client.get("/native-security-check", base_url="https://ledger.test")
+            self.assertEqual(result.status_code, 200)
+            self.assertIn('data-site-key="fixture_public_key"', result.get_data(as_text=True))
+            self.assertNotIn("sb_publishable_fixture", result.get_data(as_text=True))
+            self.assertIn("connect-src https://challenges.cloudflare.com;", result.headers["Content-Security-Policy"])
+            self.assertNotIn("fixture.supabase.co", result.headers["Content-Security-Policy"])
+            self.assertIn("form-action 'none'", result.headers["Content-Security-Policy"])
+            self.assertEqual(result.headers["Cache-Control"], "no-store")
+            js = client.get("/static/native-security-check.js", base_url="https://ledger.test")
+            self.assertEqual(js.status_code, 200)
+            self.assertIn("ReactNativeWebView.postMessage", js.get_data(as_text=True))
+            js.close()
+            self.assertEqual(client.get("/native-security-check", base_url="https://wrong.test").status_code, 400)
+            self.assertEqual(create_api(owner_preview=True).test_client().get("/native-security-check", base_url="https://ledger.test").status_code, 404)
+            with patch.dict(os.environ, {"EXPO_PUBLIC_TURNSTILE_SITE_KEY": "not valid"}):
+                self.assertEqual(client.get("/native-security-check", base_url="https://ledger.test").status_code, 404)
+            connect.assert_not_called()
+
     def test_auth_errors_are_not_cached_and_vary_by_authorization(self):
         response = self.fixture(True, "https://fixture.supabase.co").get("/api/v1/dashboard")
         self.assertEqual(response.status_code, 401)
