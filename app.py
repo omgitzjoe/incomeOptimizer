@@ -1,4 +1,4 @@
-"""Vercel entrypoint: protected preview or explicitly gated invite-only release."""
+"""Vercel entrypoint: protected preview or explicitly gated public or invite-only release."""
 import os
 from pathlib import Path
 import re
@@ -7,8 +7,8 @@ import tempfile
 from flask import Flask, jsonify
 import psycopg
 
-from expo_api import create_owner_preview, create_invite_release
-from release_config import verify_invite_auth_settings
+from expo_api import create_owner_preview, create_api, PUBLIC_STATIC
+from release_config import load_release, verify_release_auth_settings
 
 
 def create_vercel_preview():
@@ -34,9 +34,10 @@ def create_vercel_preview():
         ca.write("\n")
         os.environ["INCOME_DATABASE_CA"] = str(Path(ca.name))
     os.environ["INCOME_APP_HOST"] = hostname
-    app = create_owner_preview() if owner else create_invite_release()
-    if release:
-        verify_invite_auth_settings()
+    configuration = load_release(PUBLIC_STATIC) if release else None
+    if configuration:
+        verify_release_auth_settings(configuration)
+    app = create_owner_preview() if owner else create_api(release=configuration)
 
     # Access to this preview host is independently gated by Vercel Authentication.
     @app.get("/readyz")

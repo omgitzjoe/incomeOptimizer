@@ -7,7 +7,8 @@ import {
   acceptPreviewNotice, getPreviewNotice, getAccountDeletionStatus, onAccountDeletionPending, setApiAccountIdentity, PossibleDuplicateExpense, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, changePerson, renamePerson, remove, update,
 } from './api';
 import type { AccountDeletionStatus, Dashboard, Kind, Mileage, Period, Person, Reminder, Totals, VehicleTotal } from './api';
-import { auth, createRecoveryAuth, emailCodeLength, existingAccountsOnly, socialProviders, takeSocialCallback } from './auth';
+import { Challenge } from './TurnstileChallenge';
+import { auth, createRecoveryAuth, emailCodeLength, existingAccountsOnly, turnstileSiteKey, socialProviders, takeSocialCallback } from './auth';
 import type { SocialProvider } from './auth';
 import { ExpenseTagField, IncomeSourceField } from './IncomeSourceField';
 import { DocumentResources } from './DocumentResources';
@@ -181,6 +182,15 @@ function AccountGate() {
   const [notice, setNotice] = useState('');
   const [resendAt, setResendAt] = useState(0);
   const [now, setNow] = useState(Date.now);
+  const [captchaToken, setCaptchaToken] = useState('');
+  const [captchaGeneration, setCaptchaGeneration] = useState(0);
+  const resetChallenge = () => { setCaptchaToken(''); setCaptchaGeneration(n => n + 1); };
+  const captchaOptions = () => {
+    if (turnstileSiteKey && !captchaToken) throw new Error('Complete the security check first.');
+    const options = captchaToken ? { captchaToken } : {};
+    resetChallenge(); // token is single-use, including a failed request
+    return options;
+  };
   const lock = useRef(false);
   const recovery = useRef<ReturnType<typeof createRecoveryAuth> | null>(null);
 
@@ -264,7 +274,7 @@ function AccountGate() {
 
   const clearPasswords = () => { setPassword(''); setConfirm(''); };
   const next = (destination: LoginStep) => {
-    setStep(destination); setCode(''); clearPasswords(); setError(''); setNotice('');
+    setStep(destination); setCode(''); clearPasswords(); setError(''); setNotice(''); resetChallenge();
   };
   const cooldown = () => {
     const time = Date.now();
@@ -280,11 +290,12 @@ function AccountGate() {
     next('login');
   });
   const login = () => void run(async () => {
-    const result = await auth!.signInWithPassword({ email: email.trim(), password });
+    const result = await auth!.signInWithPassword({ email: email.trim(), password, options: captchaOptions() });
     clearPasswords();
     if (result.error?.code === 'email_not_confirmed' && !existingAccountsOnly) {
       setTarget(email.trim()); next('signup-code'); return;
     }
+    if (result.error?.status === 429) throw new Error('Too many sign-in requests. Wait a little and try again.');
     if (result.error || !result.data.session) {
       throw new Error('Could not sign in. Check your email and password, or reset your password.');
     }
@@ -293,7 +304,8 @@ function AccountGate() {
   const signup = () => void run(async () => {
     if (existingAccountsOnly || password.length < minPasswordLength || password !== confirm) return;
     const address = email.trim();
-    const result = await auth!.signUp({ email: address, password });
+    const result = await auth!.signUp({ email: address, password, options: captchaOptions() });
+    if (result.error?.status === 429) throw new Error('The email service is temporarily at its limit. Try again later.');
     if (result.error) throw new Error('Could not start sign-up. Check the address and try a stronger password.');
     if (result.data.session) {
       await auth!.signOut({ scope: 'local' });
@@ -303,12 +315,14 @@ function AccountGate() {
   });
   const reset = (address: string) => void run(async () => {
     recovery.current ??= createRecoveryAuth();
-    const result = await recovery.current.resetPasswordForEmail(address);
+    const result = await recovery.current.resetPasswordForEmail(address, captchaOptions());
+    if (result.error?.status === 429) throw new Error('The email service is temporarily at its limit. Try again later.');
     if (result.error) throw new Error('Could not request a code. Try again shortly.');
     setTarget(address); next('reset-code'); cooldown();
   });
   const resendSignup = () => void run(async () => {
-    const result = await auth!.resend({ email: target, type: 'signup' });
+    const result = await auth!.resend({ email: target, type: 'signup', options: captchaOptions() });
+    if (result.error?.status === 429) throw new Error('The email service is temporarily at its limit. Try again later.');
     if (result.error) throw new Error('Could not resend a code. Try again shortly.');
     cooldown();
   });
@@ -406,7 +420,8 @@ function AccountGate() {
   const verifying = step === 'signup-code' || step === 'reset-code';
   const allowNew = password.length >= minPasswordLength && password === confirm;
   const validAddress = validEmail.test(email.trim());
-  const authDisabled = busy || (step === 'login' ? !validAddress || !password
+  const needsChallenge = !!turnstileSiteKey && step !== 'new-password';
+  const authDisabled = busy || (needsChallenge && !verifying && !captchaToken) || (step === 'login' ? !validAddress || !password
     : step === 'signup' ? !validAddress || !allowNew || existingAccountsOnly
     : step === 'reset' ? !validAddress || seconds > 0
     : verifying ? code.length !== emailCodeLength : !allowNew);
@@ -436,6 +451,8 @@ function AccountGate() {
                 autoComplete="new-password" />
               <Text style={styles.mute}>Use at least {minPasswordLength} characters.</Text>
             </>}
+            {needsChallenge && (!verifying || seconds === 0) && <Challenge key={captchaGeneration}
+              siteKey={turnstileSiteKey} onToken={setCaptchaToken} />}
             {verifying && <>
               <Text style={styles.text}>{step === 'reset-code'
                 ? 'If that address has an account, a reset code was sent.'
@@ -445,7 +462,7 @@ function AccountGate() {
                 maxLength={emailCodeLength} keyboardType="number-pad" autoComplete="one-time-code" />
               <Button text="Verify code" disabled={authDisabled} onPress={submitAuth} />
               <AuthAction label={seconds ? `Resend in ${seconds}s` : 'Resend code'}
-                disabled={busy || seconds > 0} onPress={step === 'reset-code' ? () => reset(target) : resendSignup} />
+                disabled={busy || seconds > 0 || (needsChallenge && !captchaToken)} onPress={step === 'reset-code' ? () => reset(target) : resendSignup} />
             </>}
             {step === 'signup' && <Button text="Create account" disabled={authDisabled} onPress={submitAuth} />}
             {step === 'reset' && <Button text="Send reset code" disabled={authDisabled}

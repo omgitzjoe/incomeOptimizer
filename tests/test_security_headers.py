@@ -10,12 +10,12 @@ from expo_api import create_api
 
 
 class SecurityHeadersTest(unittest.TestCase):
-    def fixture(self, cloud, auth_url=None):
+    def fixture(self, cloud, auth_url=None, turnstile=False):
         app = Flask(__name__)
 
         @app.after_request
         def security(response):
-            return apply_security_headers(response, request, cloud=cloud, auth_url=auth_url)
+            return apply_security_headers(response, request, cloud=cloud, auth_url=auth_url, turnstile=turnstile)
 
         @app.get("/")
         def index():
@@ -43,6 +43,14 @@ class SecurityHeadersTest(unittest.TestCase):
             self.assertEqual(result.headers["X-Content-Type-Options"], "nosniff")
             self.assertEqual(result.headers["X-Frame-Options"], "DENY")
             self.assertIn("geolocation=()", result.headers["Permissions-Policy"])
+
+    def test_turnstile_policy_only_permits_exact_challenge_origin(self):
+        result = self.fixture(True, "https://fixture.supabase.co", True).get("/")
+        csp = result.headers["Content-Security-Policy"]
+        self.assertIn("script-src 'self' https://challenges.cloudflare.com;", csp)
+        self.assertIn("frame-src https://challenges.cloudflare.com;", csp)
+        self.assertNotIn("'unsafe-eval'", csp)
+        self.assertNotIn("*.cloudflare.com", csp)
 
     def test_auth_errors_are_not_cached_and_vary_by_authorization(self):
         response = self.fixture(True, "https://fixture.supabase.co").get("/api/v1/dashboard")

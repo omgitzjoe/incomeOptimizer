@@ -29,3 +29,5 @@ frontend/credentials.json
 *.jks
 *.keystore
 *.aab
+
+frontend/dist-public-auth-test/

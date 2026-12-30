@@ -5,6 +5,10 @@ const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
 const key = process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 const configuredCodeLength = process.env.EXPO_PUBLIC_SUPABASE_EMAIL_CODE_LENGTH || '6';
 export const emailCodeLength = Number(configuredCodeLength);
+export const turnstileSiteKey = process.env.EXPO_PUBLIC_TURNSTILE_SITE_KEY || '';
+if (turnstileSiteKey && !/^[a-zA-Z0-9_-]{10,100}$/.test(turnstileSiteKey)) {
+  throw new Error('Configure a valid Turnstile public site key.');
+}
 export const existingAccountsOnly = process.env.EXPO_PUBLIC_EXISTING_ACCOUNTS_ONLY === '1';
 
 if (!/^(6|7|8|9|10)$/.test(configuredCodeLength)) {
