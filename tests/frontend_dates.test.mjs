@@ -12,3 +12,17 @@ test('spreadsheet opens the ISO week-year, not necessarily the calendar year', (
     assert.equal(spreadsheetYear(day), expected, day);
   }
 });
+
+import { datedMileageRate } from '../frontend/src/mileageRates.ts';
+
+test('dated mileage reference covers both 2026 rates and the 2027 rate but never guesses', () => {
+  for (const [start,end,rate] of [
+    ['2026-01-01','2026-06-30','0.725'], ['2026-06-30','2026-06-30','0.725'],
+    ['2026-07-01','2026-12-31','0.76'], ['2026-12-31','2026-12-31','0.76'],
+    ['2027-01-01','2027-12-31','0.765'], ['2027-01-01','2027-01-01','0.765'],
+    ['2026-06-30','2026-07-01',''], ['2026-12-31','2027-01-01',''],
+    ['2026-01-01','2026-12-31',''], ['2027-12-31','2028-01-01',''],
+    ['2025-01-01','2026-01-01',''], ['2026-02-30','2026-03-01',''],
+    ['2027-02-01','2027-01-01',''], ['invalid','2027-01-01',''],
+  ]) assert.equal(datedMileageRate(start,end), rate, start + '–' + end);
+});

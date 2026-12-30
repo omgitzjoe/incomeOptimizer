@@ -1,7 +1,7 @@
 import { CalendarDateField } from './CalendarDateField';
 import { useEffect, useRef, useState } from 'react';
 import type { ComponentProps, ComponentRef } from 'react';
-import { ActivityIndicator, AppState, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Linking, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
   acceptPreviewNotice, getPreviewNotice, getAccountDeletionStatus, onAccountDeletionPending, setApiAccountIdentity, PossibleDuplicateExpense, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, changePerson, renamePerson, remove, update,
@@ -17,6 +17,7 @@ import { MonthSummary } from './MonthSummary';
 import { PrintableMonth } from './PrintableMonth';
 import { WeeklySheet } from './WeeklySheet';
 import { spreadsheetYear } from './reportDates';
+import { datedMileageRate, mileageReferenceUrl } from './mileageRates';
 import { groupRecentRecords } from './recentRecordGroups';
 import { WeeklyRecentRecords } from './WeeklyRecentRecords';
 import { RecordEditor } from './RecordEditor';
@@ -29,8 +30,7 @@ import { ExpectedEntries } from './ExpectedEntries';
 import { ExpenseDuplicatePrompt, AppearanceSwitch, Button, Field, Heading, MileageEstimateNotice, Panel, SubmitFields, ThemeProvider, palettes, useTheme } from './ui';
 import type { Palette } from './ui';
 
-const federalMileageRate = '0.76';
-const demoPeriod: Period = { start: '2026-01-01', end: '2026-12-31', vehicle_method: 'actual', rate: federalMileageRate };
+const demoPeriod: Period = { start: '2026-01-01', end: '2026-12-31', vehicle_method: 'actual', rate: datedMileageRate('2026-01-01','2026-12-31') };
 const title: Record<Kind, string> = { income: 'Income', expense: 'Business expense', mileage: 'Mileage' };
 const labels: Record<string, string> = {
   paycheck: 'Paycheck (W-2)', gig: 'Self-employment', other: 'Other income', work: 'Other business expense', vehicle: 'Vehicle',
@@ -498,7 +498,7 @@ function AppShell({ signOut, accountError, accountId, deletionEnabled, onDeletio
   const { styles, color, mode } = useTheme();
   const screen = screens[mode];
   const year = currentDate().slice(0, 4);
-  const initialPeriod: Period = signOut ? { start: year + "-01-01", end: currentDate(), vehicle_method: "actual", rate: federalMileageRate } : demoPeriod;
+  const initialPeriod: Period = signOut ? { start: year + "-01-01", end: currentDate(), vehicle_method: "actual", rate: datedMileageRate(year + "-01-01", currentDate()) } : demoPeriod;
   const [data, setData] = useState<Dashboard>();
   const [draft, setDraft] = useState<Period>(initialPeriod);
   const [applied, setApplied] = useState<Period>(initialPeriod);
@@ -525,7 +525,8 @@ function AppShell({ signOut, accountError, accountId, deletionEnabled, onDeletio
   const [pendingPerson, setPendingPerson] = useState<number>();
   const [reportTools, setReportTools] = useState(false);
   const [editRate, setEditRate] = useState(false);
-  const [rateInput, setRateInput] = useState(federalMileageRate);
+  const [rateInput, setRateInput] = useState(initialPeriod.rate);
+  const [manualRate, setManualRate] = useState(false);
   const [byPerson, setByPerson] = useState(false);
   const [filterKind, setFilterKind] = useState<Kind>('income');
   const [recentEditor, setRecentEditor] = useState<{ key: string; mode: RecordEditorMode }>();
@@ -775,11 +776,17 @@ function AppShell({ signOut, accountError, accountId, deletionEnabled, onDeletio
 
   const runReport = () => void run(async () => {
     if (!household) return;
-    await load({ ...draft, rate: applied.rate }, household.id); setReportTools(false);
+    await load({ ...draft, rate: manualRate ? applied.rate : datedMileageRate(draft.start, draft.end) }, household.id); setReportTools(false);
   });
   const updateRate = () => void run(async () => {
     if (!household) return;
-    await load({ ...applied, rate: rateInput.trim() }, household.id); setEditRate(false);
+    await load({ ...applied, rate: rateInput.trim() }, household.id); setManualRate(true); setEditRate(false);
+  });
+
+  const useDatedRate = () => void run(async () => {
+    if (!household) return;
+    await load({ ...applied, rate: datedMileageRate(applied.start, applied.end) }, household.id);
+    setManualRate(false); setEditRate(false);
   });
 
   const ledger: LedgerRow[] = (data?.mileage || []).map((row) => ({
@@ -969,7 +976,7 @@ function AppShell({ signOut, accountError, accountId, deletionEnabled, onDeletio
            {comparison && <Panel>
              <Heading>Vehicle deduction comparison</Heading>
              {data?.mileage_missing && <Text style={styles.mute}>Both methods assume no vehicle deduction for members without positive total mileage.</Text>}
-             <Text style={styles.text}>{!bothAvailable ? 'Not enough information to compare both methods.'
+             <Text style={styles.text}>{!bothAvailable ? (!applied.rate ? 'Select a mileage rate or a report period with one published rate to compare both methods.' : 'Not enough information to compare both methods.')
                : sameEstimate ? 'Both methods show the same estimated deduction.'
                : mileageFirst ? 'Standard mileage gives the larger estimated deduction.'
                : 'Actual work expenses give the larger estimated deduction.'}</Text>
@@ -979,17 +986,21 @@ function AppShell({ signOut, accountError, accountId, deletionEnabled, onDeletio
                    amounts={comparison[method]} />)}
              </View>
              <Text style={styles.mute}>These estimates combine mileage across vehicles. Actual costs use each person’s overall business-use percentage, not a per-vehicle calculation.</Text>
-             <Text style={styles.mute}>Comparison rate: ${Number(applied.rate)} per business mile. The IRS rate is $0.76 for July–December 2026 and $0.725 for January–June 2026.</Text>
-             {(applied.start < '2026-07-01' || applied.end > '2026-12-31') &&
-               <Text style={styles.mute}>This comparison uses one rate across the selected dates. Use separate date ranges and the rate in effect for each.</Text>}
+             {applied.rate && <Text style={styles.mute}>Comparison rate: ${Number(applied.rate)} per business mile{manualRate ? ' (manual estimate)' : ' (dated IRS rate)'}.</Text>}
+             <Text style={styles.mute}>IRS business rates: $0.725 January–June 2026, $0.76 July–December 2026, and $0.765 January–December 2027.</Text>
+             <Text accessibilityRole="link" style={styles.label} onPress={() => void Linking.openURL(mileageReferenceUrl)}>Verify current IRS mileage rates</Text>
+             {!datedMileageRate(applied.start, applied.end) &&
+               <Text style={styles.mute}>These report dates span multiple rates or go outside the verified rate schedule. Choose separate date ranges or enter a single rate as a manual estimate.</Text>}
+             <Text style={styles.mute}>Mileage is assigned by week-ending date, not prorated. If a week spans a rate change, use your daily mileage records to calculate the actual deduction.</Text>
              <View style={styles.row}>
                <Button text={editRate ? 'Cancel rate change' : 'Change mileage rate'} variant="line"
                  expanded={editRate} disabled={busy} onPress={() => {
                    setRateInput(applied.rate); setEditRate(!editRate);
                  }} />
+               {manualRate && <Button text="Use dated IRS rate" variant="line" disabled={busy} onPress={useDatedRate} />}
              </View>
              {editRate && <>
-               <Field label="Mileage rate for comparison" placeholder="0.76" value={rateInput} maxLength={8}
+               <Field label="Mileage rate for comparison" placeholder={datedMileageRate(applied.start, applied.end) || "Enter rate"} value={rateInput} maxLength={8}
                  keyboardType="decimal-pad" change={setRateInput} onSubmit={updateRate} submitDisabled={busy || !rateInput.trim()} />
                <View style={styles.row}>
                  <Button text="Update comparison" disabled={busy || !rateInput.trim()}

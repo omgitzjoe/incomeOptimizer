@@ -63,7 +63,26 @@ try {
   await head('Vehicle deduction comparison').waitFor();
   await see('Actual work expenses');
   await see('Standard mileage deduction');
-  await page.getByText(/^Comparison rate: \$0\.76 per business mile/).waitFor();
+  await page.getByText(/^These report dates span multiple rates/).waitFor();
+  assert.equal(await page.getByText(/^Comparison rate:/).count(),0);
+  // Date-aware rate through the actual report form.
+  async function selectRange(start,end) {
+    await button('Report dates').click();
+    await button('Start date: enter manually').click();
+    await button('End date (inclusive): enter manually').click();
+    await page.getByRole('textbox',{name:'Start date',exact:true}).fill(start);
+    await page.getByRole('textbox',{name:'End date (inclusive)',exact:true}).fill(end);
+    const dashboard=page.waitForResponse(r => r.url().includes('/dashboard?') && r.url().includes('start='+start) && r.ok());
+    await button('Run report').click();
+    await dashboard;
+    await button('Report dates').waitFor();
+  }
+  await selectRange('2027-01-01','2027-01-31');
+  await page.getByText(/^Comparison rate: \$0\.765 per business mile/).waitFor();
+  await selectRange('2026-01-01','2026-06-30');
+  await page.getByText(/^Comparison rate: \$0\.725 per business mile/).waitFor();
+  await selectRange('2026-01-01','2026-12-31');
+  await page.getByText(/^These report dates span multiple rates/).waitFor();
   await button('Change mileage rate').click();
   await page.getByRole('textbox',{name:'Mileage rate for comparison'}).fill('.725');
   const report = page.waitForResponse(r => r.url().includes('/dashboard?') && r.url().includes('rate=.725') && r.ok());
@@ -81,7 +100,10 @@ try {
   await button('Report dates').click();
   await button('Run report').click();
   await button('Report dates').waitFor();
-  await page.getByText(/^Comparison rate: \$0\.725 per business mile/).waitFor();
+  await page.getByText(/^Comparison rate: \$0\.725 per business mile \(manual estimate\)/).waitFor();
+  await button('Use dated IRS rate').click();
+  await page.getByText(/^These report dates span multiple rates/).waitFor();
+  await page.getByText(/^Comparison rate:/).waitFor({state:'hidden'});
   assert.equal(await head('Entry reminders').count(),0);
   assert.equal(await button('Manage reminders').count(),0);
   await button('Log a record').click();

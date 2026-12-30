@@ -277,6 +277,10 @@ export function MedicaidCard({ asOf, householdId, refreshToken, openProfile, ope
           onPress={() => openRecord(detail.mileage_missing || detail.reason === 'missing_vehicle_mileage' ? 'mileage' : 'income')} />}
     </>}
     <Text style={styles.mute}>Income estimate only. Not an eligibility decision.</Text>
+    {referenceState === 'ID' && <Text accessibilityRole="link" style={styles.label}
+      onPress={() => void Linking.openURL('https://healthandwelfare.idaho.gov/services-programs/medicaid-health/medicaid-expansion')}>
+      Idaho Medicaid Expansion: work-activity reviews begin for affected members whose coverage periods end January 1, 2027 or later. Check DHW requirements and exemptions.
+    </Text>}
     {!saved && !edit && <>
       <Text style={styles.text}>Set your state and household size in Profile for automatic estimates.</Text>
       <Button text="Open Profile" variant="line" onPress={openProfile} />
