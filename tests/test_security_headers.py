@@ -106,11 +106,13 @@ class SecurityHeadersTest(unittest.TestCase):
         }
         with patch.dict(os.environ, env), patch("expo_api.psycopg.connect") as connect:
             client = create_api().test_client()
-            for route, title in (("/privacy", "Privacy Policy"), ("/account-deletion", "Delete your Income Optimizer account")):
+            for route, title in (("/privacy", "Privacy Policy"), ("/terms", "Income Optimizer Terms of Use"), ("/account-deletion", "Delete your Income Optimizer account")):
                 response = client.get(route, base_url="https://ledger.test")
                 self.assertEqual(response.status_code, 200)
                 self.assertIn(title, response.get_data(as_text=True))
-                self.assertIn("Release candidate", response.get_data(as_text=True))
+                self.assertIn("December 30, 2026", response.get_data(as_text=True))
+                self.assertIn("<strong>Version:</strong> 1.0", response.get_data(as_text=True))
+                self.assertNotIn("Release candidate", response.get_data(as_text=True))
                 self.assertIn("script-src 'self'", response.headers["Content-Security-Policy"])
                 self.assertIn("no-referrer", response.headers["Referrer-Policy"])
                 response.close()

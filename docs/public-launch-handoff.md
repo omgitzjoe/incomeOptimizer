@@ -5,18 +5,22 @@ The stable launch address is [income-optimizer-app.vercel.app](https://income-op
 ## Before replacing the static landing
 
 - Confirm the operator will run this as an independent, noncommercial project while using the [Vercel Hobby plan](https://vercel.com/legal/terms). Keep the private owner preview protected. No paid features or plan upgrades are required for the landing.
-- Verify the next unattended encrypted backup and configure seven-day rotation with explicit approval, preserve a secure separate recovery-key copy, and perform an isolated full restoration of a real encrypted dump with reconciliation. The manual scheduler trigger passed; that is not evidence that unattended scheduling and recovery are complete. The dump contains the ledger schema only, not Auth-service credentials.
-- Confirm support inbox monitoring, a verified identity process for deletion requests, retention practices and review of the three draft pages. Include the exact effective date and permitted jurisdictions. Review the terms with qualified counsel; do not promise immunity from liability. Update native-device statements when the native Android implementation is released.
+- Verify the next unattended encrypted backup, preserve a secure separate recovery-key copy, and perform an isolated full restoration of a real encrypted dump with reconciliation. The operator chose to retain existing backups; automated expiry or deletion requires separate approval. The manual scheduler trigger passed; that is not evidence that unattended scheduling and recovery are complete. The dump contains the ledger schema only, not Auth-service credentials.
+- The operator confirmed inbox monitoring, the 30-day verified-deletion aim and policy wording for the U.S.-focused project on December 30, 2026. Verify the actual support and identity process. Review the terms with qualified counsel; do not promise immunity from liability. Update native-device statements when the native Android implementation is released.
 - Confirm federal mileage reference periods and current Medicaid reference handling before beta. The [IRS published the 2027 business rate of 76.5 cents](https://www.irs.gov/newsroom/irs-sets-an-increase-in-the-business-standard-mileage-rate-to-76-point-5-cents-per-mile-for-2027). Preserve historic rates; never backfill or overwrite individual mileage records with a new default. Avoid asserting unverified 2027 state eligibility amounts.
 - Approve a small list of specific testers. Provision only approved addresses through supported Auth administration with verified email. Disable public self-signup, keep anonymous disabled, validate effects on the existing owner login/reset, and test deliverability. No broad enrollment until bot/rate controls and cost/usage monitoring have been verified.
 - Complete `docs/release-operations.md` steps 3–5: finalize the reviewed policy files before hashing, set the reviewed digest and exact stable host plus allowlisted UUIDs server-side, configure the limited DB role and TLS and safe publishable Auth settings. Leave owner-preview variables off the separate release deployment. Build only from a reviewed source revision. Publish policy/deletion routes without Vercel login, but require Auth for ledger access.
 - Verify independently from signed-out browser and two disposable invited accounts with only fictional data: successful invite and password recovery, old consent rejected, new consent required, non-invite login and cross-account access denied, full deletion workflow and revoked tokens, correct no-data signed-out responses. Complete tests before introducing real external tester records. Keep prior static landing as rollback; rollback must not open private owner access.
 
-## Proposed wording for retention review — not yet policy
+## Approved policy version 1.0
 
-"Active account and ledger records are retained while your account is open or until you remove them or request account deletion. After a verified deletion request we restrict account access; an authorized operator aims to complete deletion within 30 days, subject to applicable legal or security obligations. A limited pseudonymous account-identifier digest and completion timestamp are kept for as long as needed to prevent stale sessions or backup restoration from recreating deleted accounts. We maintain encrypted ledger backups in restricted storage for disaster recovery; they are retained only for the documented recovery window and are not used to reinstate deleted accounts. Before recovery, we reconcile restored data with current account identities and deletion safeguards, and verify isolation before service resumes. Hosting, authentication and email delivery providers retain limited operational records under their own documented practices; their confirmed periods and any applicable legal exceptions will be stated here before enrollment. Supporting documents and reports you export remain under your own control."
-
-Operator review must replace the non-specific backup-window/provider-period language with the verified policy. Do not promise seven-day deletion of all copies until both local and Google Drive rotation (including trash/retention behavior) are established. Keep pending requests and anti-resurrection markers long enough for maximum token life, in-flight operations, every retained copy and reconciliation. Separately confirm support correspondence retention and any obligations in launch jurisdictions.
+The operator reviewed the privacy policy, terms and account deletion instructions
+on December 30, 2026. The effective date is December 30, 2026. The approved
+privacy policy discloses that encrypted ledger backups have no automatic expiry;
+do not promise seven-day deletion or remove existing backups without separate
+approval. Keep pending requests and anti-resurrection markers long enough for
+maximum token life, in-flight operations, every retained copy and reconciliation.
+Provider log availability is not proof of provider deletion.
 
 ## Public self-registration mode
 
@@ -57,7 +61,7 @@ inspect and verify the hosted Auth dashboard **before** deployment:
 - Create a free managed Turnstile widget for the exact production host
   (no pre-clearance) and configure its public site key
   `EXPO_PUBLIC_TURNSTILE_SITE_KEY`. Configure the **secret** only at Supabase;
-  validate its enforcement on direct Auth endpoints. The policy review draft
+  validate its enforcement on direct Auth endpoints. The approved privacy policy
   discloses Cloudflare's role. Stage and verify updated owner web sign-in or
   an alternative protected access path first. Enabling Supabase CAPTCHA is
   global: legacy APKs or web versions lacking the widget cannot log in.
@@ -77,7 +81,7 @@ inspect and verify the hosted Auth dashboard **before** deployment:
   existing users. Corrections to reference calculations must preserve historical
   records; verify the 2027 rate and Medicaid caveats before publication.
 
-Policy drafts remain deliberately non-effective until separately confirmed.
+Policy version 1.0 is approved; public startup still requires the exact digest, reviewed provider protections, restricted role and the explicit production flags. Future drafts must remain non-effective until separately reviewed.
 
 
 ### Separate public database credential

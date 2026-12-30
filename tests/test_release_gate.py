@@ -98,6 +98,17 @@ class ReleaseConfiguration(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             load_release(self.static, env | {"INCOME_RELEASE_POLICY_DIGEST":policy_digest(self.static)})
 
+    def test_reviewed_current_policy_files_load_only_with_exact_digest(self):
+        static = Path(__file__).resolve().parents[1] / "static"
+        env = self.public_env()
+        for name in ("privacy.html", "terms.html", "account-deletion.html"):
+            self.assertIn("December 30, 2026", (static / name).read_text(encoding="utf-8"))
+        digest = policy_digest(static)
+        with self.assertRaises(RuntimeError):
+            load_release(static, env)
+        config = load_release(static, env | {"INCOME_RELEASE_POLICY_DIGEST": digest})
+        self.assertEqual(config.policy_version, "release-v1:" + digest)
+
     def test_public_provider_requires_signup_confirmed_email_and_no_other_providers(self):
         release = load_release(self.static, self.public_env())
         config = {"SUPABASE_URL":"https://fixture.supabase.co","SUPABASE_PUBLISHABLE_KEY":"sb_publishable_fixture",
