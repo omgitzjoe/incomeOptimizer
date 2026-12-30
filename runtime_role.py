@@ -7,6 +7,22 @@ this transaction only. This isolates credential rotation, not ledger rights.
 """
 
 
+def transport_tls_ready(conn):
+    """Check both app-to-pooler and PostgreSQL backend TLS before role changes.
+
+    The connection must already have been established with verify-full,
+    the project's trusted CA, and GSS encryption disabled. The client's
+    libpq flag attests to the app-to-pooler socket. Server statistics
+    attest to the PostgreSQL connection but can become invisible after
+    switching SQL role, so query them before SET LOCAL ROLE. Fail closed
+    if either peer's actual TLS status is false or unavailable.
+    """
+    if getattr(conn.pgconn, "ssl_in_use", False) is not True:
+        return False
+    ssl = conn.execute("SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()").fetchone()
+    return ssl is not None and ssl.get("ssl") is True
+
+
 def prepare_runtime_role(conn, *, public=False):
     if public:
         result = conn.execute("""
