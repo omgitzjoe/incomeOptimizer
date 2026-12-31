@@ -444,7 +444,7 @@ class ExpoAPI(unittest.TestCase):
             return time_summary(conn, household_id, end, rate, today=date(2026, 4, 15), benefits=benefits)
 
         dashboard = f"/api/v1/dashboard?household={household}&start=2026-01-01&end=2026-04-15"
-        with patch("web_app.time_summary", side_effect=summary):
+        with patch("ledger_records.time_summary", side_effect=summary):
             report = client.get(dashboard).json
             self.assertEqual(report["history_months"], ["2026-01", "2026-02", "2026-03"])
             january = next(row for row in report["monthly"] if row["month"] == "2026-01")
@@ -673,7 +673,7 @@ class ExpoAPI(unittest.TestCase):
         def in_january(conn, household, end, rate, *, benefits=None):
             return time_summary(conn, household, end, rate, today=date(2025, 1, 9), benefits=benefits)
 
-        with patch("web_app.time_summary", side_effect=in_january):
+        with patch("ledger_records.time_summary", side_effect=in_january):
             result = client.get(f"/api/v1/dashboard?start=2025-01-01&end=2025-01-09&household={household}").json
         self.assertEqual(result["previous_month"]["month"], "2024-12")
         self.assertEqual(result["previous_month"]["gross"], "90.00")
