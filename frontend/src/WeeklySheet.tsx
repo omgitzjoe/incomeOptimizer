@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { dollars, getSheetEntries, getSheetWeeks } from './api';
-import type { Person, SheetEntry, SheetWeek } from './api';
+import type { Person, SheetBreakdown, SheetColumn, SheetEntry, SheetWeek } from './api';
 import { Button, Heading, useTheme } from './ui';
 
 const columns = [
@@ -12,6 +12,18 @@ const columns = [
 const names: Record<string, string> = {
   paycheck: 'Paycheck', gig: 'Self-employment', other: 'Other income', vehicle: 'Vehicle expense', work: 'Business expense',
 };
+const categoryNames: Record<string, string> = {
+  paycheck: 'Paychecks', gig: 'Self-employed', other: 'Other income', vehicle: 'Vehicle expenses', work: 'Business expenses',
+};
+const columnLabel = (column: SheetColumn) => column.subtotal
+  ? categoryNames[column.category] + ' total'
+  : (column.label ?? '') + '\n' + categoryNames[column.category];
+const columnKey = (column: SheetColumn) => JSON.stringify([column.category, column.subtotal, column.source]);
+type SheetMode = 'summary' | 'income' | 'expense';
+const modes: { value: SheetMode; label: string }[] = [
+  { value: 'summary', label: 'Summary' }, { value: 'income', label: 'Income sources' },
+  { value: 'expense', label: 'Expense categories' },
+];
 const weekLabel = (value: string) => new Date(value + 'T12:00:00Z')
   .toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const digits = (value: string | null) => value == null ? '—' : Number(value)
@@ -47,7 +59,7 @@ function Entries({ household, year, person, week }: {
     {state.records.map((entry, index) => <View key={index} style={[table.entry, { borderColor: color.border }]}>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={styles.text}>{entry.label || names[entry.kind] || 'Mileage'}</Text>
-        <Text style={styles.mute}>{entry.person} · {weekLabel(entry.day)}{entry.type === 'mileage' ? ' · Week ending' : ''}</Text>
+        <Text style={styles.mute}>{entry.person} · {weekLabel(entry.day)} · {entry.type === 'mileage' ? 'Week ending' : names[entry.kind]}</Text>
       </View>
       <Text style={styles.label}>{entry.type === 'mileage'
         ? digits(entry.work_miles) + ' / ' + digits(entry.total_miles) + ' mi'
@@ -68,7 +80,8 @@ export function WeeklySheet({ household, people, initialYear, revision }: {
   const [year, setYear] = useState(initialYear);
   const [pickedPerson, setPerson] = useState<number>();
   const [selectedWeek, setWeek] = useState<string>();
-  const [state, setState] = useState<{ key: string; weeks?: SheetWeek[]; error?: boolean }>();
+  const [mode, setMode] = useState<SheetMode>('summary');
+  const [state, setState] = useState<{ key: string; weeks?: SheetWeek[]; breakdown?: SheetBreakdown; error?: boolean }>();
   const [retry, setRetry] = useState(0);
   const person = people.some((p) => p.person_id === pickedPerson) ? pickedPerson : undefined;
   const key = [household, year, person ?? 'all', retry].join(':');
@@ -78,7 +91,7 @@ export function WeeklySheet({ household, people, initialYear, revision }: {
     setState(undefined);
     setWeek(undefined);
     getSheetWeeks(household, year, person).then(
-      ({ weeks }) => { if (current) setState({ key, weeks }); },
+      ({ weeks, breakdown }) => { if (current) setState({ key, weeks, breakdown }); },
       () => { if (current) setState({ key, error: true }); },
     );
     return () => { current = false; };
@@ -86,6 +99,12 @@ export function WeeklySheet({ household, people, initialYear, revision }: {
 
   const visible = state?.key === key ? state : undefined;
   const selected = visible?.weeks?.some((row) => row.week === selectedWeek) ? selectedWeek : undefined;
+  const breakdown = visible?.breakdown;
+  const detail = breakdown && mode !== 'summary'
+    ? { mode, columns: breakdown[mode], total: breakdown.totals[mode] } : undefined;
+  const detailMode = detail?.mode;
+  const detailColumns = detail?.columns ?? [];
+  const detailTotal = detailMode === 'income' ? 'Gross income' : 'Recorded costs';
   return <View style={table.frame}>
     <Heading>Weekly spreadsheet</Heading>
     <Text style={styles.mute}>Weeks start Monday. Tap a week to see its entries. A dash means nothing was recorded.</Text>
@@ -105,26 +124,60 @@ export function WeeklySheet({ household, people, initialYear, revision }: {
       <Button text="Retry spreadsheet" variant="line" onPress={() => setRetry(retry + 1)} />
     </>}
     {!!visible?.weeks?.length && <>
+      {breakdown && <View style={styles.row}>
+        {modes.map(({ value, label }) => <Button key={value} text={label} variant="line"
+          selected={mode === value} onPress={() => { setMode(value); setWeek(undefined); }} />)}
+      </View>}
       <Text style={styles.mute}>Swipe sideways for all columns. Costs are recorded spending, not deductions.</Text>
-      <ScrollView horizontal style={[table.scroller, { borderColor: color.border }]} accessibilityLabel="Weekly ledger columns">
+      {detailMode && <Text style={styles.mute}>
+        Category totals include the source columns that follow them. Year totals cover the selected people and ISO year.
+      </Text>}
+      {detailMode && !detailColumns.length && <Text style={styles.mute}>
+        {detailMode === 'income' ? 'No income recorded in this selection.' : 'No expenses recorded in this selection.'}
+      </Text>}
+      {(!detailMode || !!detailColumns.length) && <ScrollView key={detailMode ?? 'summary'} horizontal style={[table.scroller, { borderColor: color.border }]} accessibilityLabel="Weekly ledger columns">
         <View>
           <View style={[table.row, { backgroundColor: color.tint, borderColor: color.border }]}>
             <Text style={[table.cell, table.date, styles.label]}>Week of</Text>
-            {columns.map(([label, k]) => <Text key={k} style={[table.cell, styles.label]}>{label}</Text>)}
-            <Text style={[table.cell, table.miles, styles.label]}>Work / total mi</Text>
+            {detailMode ? <>
+              <Text style={[table.cell, styles.label]}>{detailTotal}</Text>
+              {detailColumns.map((column) => <Text key={columnKey(column)}
+                style={[table.cell, table.source, styles.label, column.subtotal && { color: color.accent }]}>
+                {columnLabel(column)}
+              </Text>)}
+            </> : <>
+              {columns.map(([label, k]) => <Text key={k} style={[table.cell, styles.label]}>{label}</Text>)}
+              <Text style={[table.cell, table.miles, styles.label]}>Work / total mi</Text>
+            </>}
           </View>
+          {detailMode && <View style={[table.row, { backgroundColor: color.tint, borderColor: color.border }]}>
+            <Text style={[table.cell, table.date, styles.label]}>Year total</Text>
+            <Text style={[table.cell, styles.label]}>{money(detail?.total ?? null)}</Text>
+            {detailColumns.map((column) => <Text key={columnKey(column)}
+              style={[table.cell, table.source, styles.label]}>{money(column.total)}</Text>)}
+          </View>}
           {visible.weeks.map((row, index) => <Pressable key={row.week} accessibilityRole="button"
             accessibilityState={{ expanded: selected === row.week }} aria-expanded={selected === row.week}
-            accessibilityLabel={`Week of ${weekLabel(row.week)}, recorded income ${money(row.gross)}, recorded costs ${money(row.expenses)}`}
+            accessibilityLabel={`Week of ${weekLabel(row.week)}, recorded income ${money(row.gross)}, recorded costs ${money(row.expenses)}`
+              + (detailMode ? detailColumns.map((column) =>
+                ', ' + columnLabel(column).replace('\n', ', ') + ': ' + money(column.amounts[row.week] ?? null)).join('') : '')}
             onPress={() => setWeek(selected === row.week ? undefined : row.week)}
             style={({ pressed }) => [table.row, { borderColor: color.border,
               backgroundColor: pressed || selected === row.week ? color.pale : index % 2 ? color.background : color.surface }]}>
             <Text style={[table.cell, table.date, styles.label, { color: color.accent }]}>{weekLabel(row.week)}</Text>
-            {columns.map(([, k]) => <Text key={k} style={[table.cell, k === 'gross' ? styles.label : styles.text]}>{money(row[k])}</Text>)}
-            <Text style={[table.cell, table.miles, styles.text]}>{row.total_miles == null ? '—' : digits(row.work_miles) + ' / ' + digits(row.total_miles)}</Text>
+            {detailMode ? <>
+              <Text style={[table.cell, styles.label]}>{money(detailMode === 'income' ? row.gross : row.expenses)}</Text>
+              {detailColumns.map((column) => <Text key={columnKey(column)}
+                style={[table.cell, table.source, column.subtotal ? styles.label : styles.text]}>
+                {money(column.amounts[row.week] ?? null)}
+              </Text>)}
+            </> : <>
+              {columns.map(([, k]) => <Text key={k} style={[table.cell, k === 'gross' ? styles.label : styles.text]}>{money(row[k])}</Text>)}
+              <Text style={[table.cell, table.miles, styles.text]}>{row.total_miles == null ? '—' : digits(row.work_miles) + ' / ' + digits(row.total_miles)}</Text>
+            </>}
           </Pressable>)}
         </View>
-      </ScrollView>
+      </ScrollView>}
       {selected && <Modal transparent visible onRequestClose={() => setWeek(undefined)} animationType="fade">
         <View style={table.overlay} accessibilityViewIsModal>
           <View style={[styles.panel, table.dialog]}>
@@ -147,6 +200,7 @@ const table = StyleSheet.create({
   cell: { width: 116, textAlign: 'right', paddingHorizontal: 10, paddingVertical: 12, fontVariant: ['tabular-nums'] },
   date: { width: 86, textAlign: 'left' },
   miles: { width: 145 },
+  source: { width: 148 },
   overlay: { flex: 1, backgroundColor: '#0009', padding: 14, alignItems: 'center', justifyContent: 'center' },
   dialog: { width: '100%', maxWidth: 580, maxHeight: '84%' },
   controls: { flexDirection: 'row', justifyContent: 'flex-end' },

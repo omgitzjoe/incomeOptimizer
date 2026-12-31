@@ -58,7 +58,7 @@ export function StatePicker({ value, onChange, disabled, onOpen, label }: {
 const status = { under_limit: 'Under the benchmark', at_limit: 'At the benchmark', over_limit: 'Over the benchmark' };
 const pendingReasons: Record<string, string> = {
   no_income_records: 'No income recorded. That is not a zero-income estimate.',
-  missing_vehicle_mileage: 'Add mileage for the vehicle expenses, or enter a manual estimate.',
+  missing_vehicle_mileage: 'Add household mileage for this month, or enter a manual estimate.',
   review_business_loss: 'A recorded business loss needs review. Enter a manual estimate if you know the countable amount.',
   review_negative_income: 'Negative income needs review. Enter a manual estimate if you know the countable amount.',
   no_verified_limit: 'No verified limit for this month.',
@@ -88,7 +88,7 @@ function PeriodTile({ item, expanded, onPress }: { item: BenefitsPeriod; expande
   const amount = under ? dollars(item.amount_below) + ' under' : over ? dollars(item.amount_over) + ' over'
     : item.status === 'at_limit' ? 'At limit' : (pendingLabels[item.reason] ?? 'No estimate');
   return <Pressable onPress={onPress} accessibilityRole="button"
-    accessibilityLabel={displayMonth(item) + ', ' + amount + (item.ongoing ? ' so far' : '') + (item.mileage_missing ? ', zero vehicle deduction assumed for missing mileage' : '')}
+    accessibilityLabel={displayMonth(item) + ', ' + amount + (item.ongoing ? ' so far' : '') + (item.mileage_missing ? ', zero vehicle deduction assumed for missing household mileage' : '')}
     accessibilityState={{ expanded }} aria-expanded={expanded}
     style={({ pressed }) => [tile.card, { backgroundColor: background, borderColor: expanded ? accent : color.border,
       opacity: pressed ? 0.8 : 1 }]}>
@@ -101,7 +101,7 @@ function PeriodTile({ item, expanded, onPress }: { item: BenefitsPeriod; expande
       <Text style={[tile.amount, { color: accent }]}>{amount}</Text>
     </View>
     <Text style={{ fontSize: 12, color: color.mute }}>{item.ongoing ? 'So far' : 'Full month'}</Text>
-    {item.mileage_missing && <Text style={{fontSize:12,color:color.neutral}}>Mileage missing · $0 vehicle deduction for affected members</Text>}
+    {item.mileage_missing && <Text style={{fontSize:12,color:color.neutral}}>Household mileage missing · $0 vehicle deduction</Text>}
   </Pressable>;
 }
 
@@ -172,8 +172,8 @@ function PeriodDetail({ item }: { item: BenefitsPeriod }) {
     {item.status === 'not_enough_info' && <Text style={styles.text}>
       {pendingReasons[item.reason] || 'Not enough information to compare.'}
     </Text>}
-    {item.mileage_missing && <Text style={styles.mute}>Missing or zero mileage: $0 vehicle deduction assumed for affected members. Recorded nonvehicle business expenses still count.</Text>}
-    <Text style={styles.mute}>Uses combined mileage to estimate the business share of vehicle costs; not a per-vehicle calculation. {item.ongoing ? 'Not a forecast. ' : ''}Medicaid may count income differently.</Text>
+    {item.mileage_missing && <Text style={styles.mute}>Missing or zero household mileage for {item.month}: $0 vehicle deduction assumed. Other business expenses still count.</Text>}
+    <Text style={styles.mute}>Uses combined household mileage to estimate the business share of vehicle costs; not a per-vehicle calculation. {item.ongoing ? 'Not a forecast. ' : ''}Medicaid may count income differently.</Text>
     <ComparisonSource item={item} />
   </View>;
 }

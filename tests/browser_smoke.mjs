@@ -16,7 +16,8 @@ try {
   await page.goto(base);
   await see('LOCAL DEMO'); // Never write fixtures to an authenticated preview.
   await head('Income summary').waitFor();
-  await head('Selected report').locator('..').getByText('Missing or zero mileage: $0 vehicle deduction assumed for affected members.', {exact:true}).waitFor();
+  assert.equal(await head('Selected report').locator('..').getByText(/Missing or zero household mileage/).count(),0);
+  await head('Selected report').locator('..').getByText('Household work / total miles',{exact:true}).waitFor();
   const headings = await page.getByRole('heading').allTextContents();
   assert.ok(headings.indexOf('Income summary') < headings.indexOf('Selected report'));
   assert.equal(await head('By person').count(),0);
@@ -267,11 +268,21 @@ try {
   await head('Weekly spreadsheet').waitFor();
   const gridRows = page.getByRole('button',{name:/^Week of .*, recorded income/});
   await gridRows.first().waitFor();
+  await button('Income sources').click();
+  await see('Year total');
+  await see('Self-employed total');
+  await page.getByText(/Example Delivery.*Self-employed/s).first().waitFor();
+  await button('Expense categories').click();
+  await see('Vehicle expenses total');
+  await page.getByText(/Example fuel.*Vehicle expenses/s).first().waitFor();
   for (const width of [320,360,768,1280]) {
     await page.setViewportSize({width,height:790});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth), 'sheet overflow at '+width);
   }
   await button('Demo Courier').click();
+  await gridRows.first().waitFor();
+  await button('Summary').click();
+  await page.getByText('Work / total mi',{exact:true}).waitFor();
   await gridRows.first().click();
   await page.getByRole('heading',{name:/Entries for the week of/}).waitFor();
   await button('Close week').click();

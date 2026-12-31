@@ -137,11 +137,11 @@ try {
       await heading('Income summary').waitFor();
       demo.setBenefits([{...item, monthly_income:'500.00', amount_below:'1336.00', status:'under_limit', reason:'', mileage_missing:true}]);
       await button('Refresh').click();
-      const warned = button('This month, $1,336.00 under so far, zero vehicle deduction assumed for missing mileage');
+      const warned = button('This month, $1,336.00 under so far, zero vehicle deduction assumed for missing household mileage');
       await warned.waitFor();
-      await page.getByText('Mileage missing · $0 vehicle deduction for affected members',{exact:true}).waitFor();
+      await page.getByText('Household mileage missing · $0 vehicle deduction',{exact:true}).waitFor();
       await warned.click();
-      await page.getByText('Missing or zero mileage: $0 vehicle deduction assumed for affected members. Recorded nonvehicle business expenses still count.',{exact:true}).waitFor();
+      await page.getByText('Missing or zero household mileage for '+item.month+': $0 vehicle deduction assumed. Other business expenses still count.',{exact:true}).waitFor();
       await button('Log mileage').waitFor();
     }
     assert.deepEqual(unexpected, []);

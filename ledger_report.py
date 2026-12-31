@@ -21,23 +21,46 @@ def report_rows(conn, household, start, end, rate=None):
         SELECT * FROM income_optimizer.household_report(%s::bigint, daterange(%s, %s, '[]'))
         ORDER BY person_id
     """, (household, start, end)).fetchall()
-    return [calculate(row, rate) for row in rows]
+    return calculate_rows(rows, rate)
 
 
-def calculate(row, rate):
+def mileage_basis(rows):
+    """Return combined mileage for active members in a single report period."""
+    recorded = [row for row in rows if row["total_miles"] is not None]
+    if not recorded:
+        return None, None
+    return (sum((row["work_miles"] for row in recorded), ZERO),
+            sum((row["total_miles"] for row in recorded), ZERO))
+
+
+def calculate_rows(rows, rate):
+    rows = list(rows)
+    household_work, household_total = mileage_basis(rows)
+    return [calculate(row, rate, household_work, household_total) for row in rows]
+
+
+def calculate(row, rate, household_work, household_total):
     row = row.copy()
     row["business_use_pct"] = business_use(row["work_miles"], row["total_miles"])
-    # Missing or zero total mileage cannot establish business use. Keep the
-    # underlying spending and missing-mileage state intact, but apply no
-    # vehicle deduction for this person. Separately recorded work costs count.
-    row["mileage_missing"] = not row["total_miles"] and bool(
+    # Mileage may be logged by one member for the whole household. Actual
+    # expenses use the pooled work/total ratio once for each recorded cost.
+    # Standard mileage belongs to the person who recorded the miles; never
+    # copy the shared mileage to each member or multiply the deduction.
+    row["mileage_missing"] = not household_total and bool(
         row["gig_income"] or row["vehicle_spending"])
-    if not row["total_miles"]:
-        vehicle = ZERO
-    elif rate is None:
-        vehicle = row["actual_vehicle_estimate"]
+    actual = (rounded(row["vehicle_spending"] * household_work / household_total)
+              if household_total else None if row["vehicle_spending"] else ZERO)
+    # Keep the older report fields aligned with the shared actual-method
+    # estimate as well as the selected-method fields used by current clients.
+    row["actual_vehicle_estimate"] = actual
+    row["net_gig_estimate"] = (row["gig_income"] - row["other_work_spending"] - actual
+                               if actual is not None else None)
+    if rate is None:
+        vehicle = actual or ZERO
+    elif household_total:
+        vehicle = rounded((row["work_miles"] or ZERO) * rate)
     else:
-        vehicle = rounded(row["work_miles"] * rate)
+        vehicle = ZERO
     row["vehicle_expenses"] = vehicle
     row["gross"] = row["paycheck_income"] + row["gig_income"] + row["other_income"]
     row["business_expenses"] = row["other_work_spending"] + vehicle
@@ -83,7 +106,7 @@ def time_summary(conn, household, end, rate, today=None):
         ) h
     """, (names, starts, ends, household)).fetchall()
     for row in records:
-        grouped[row.pop("report_key")].append(calculate(row, rate))
+        grouped[row.pop("report_key")].append(row)
 
     # A logged $0 or offsetting entries still belong in History. Check for records,
     # not nonzero totals, and use the same active people and date range as History.
@@ -102,13 +125,16 @@ def time_summary(conn, household, end, rate, today=None):
         )
         SELECT DISTINCT date_trunc('month', recorded_on::timestamp)::date AS month FROM recorded
     """, (household, initial, as_of, initial, as_of, initial, as_of)).fetchall()
-    months = [{"month": name, **totals(grouped[name])} for name in names]
+    months = [{"month": name, **totals(calculate_rows(grouped[name], rate))} for name in names]
     ytd = months[-as_of.month:]
 
     def average(items):
         combined = totals(items)
-        return {**{field: rounded(combined[field] / len(items)) for field in MONEY_FIELDS},
-                "mileage_missing": combined["mileage_missing"]}
+        result = {**{field: rounded(combined[field] / len(items)) for field in MONEY_FIELDS},
+                  "mileage_missing": combined["mileage_missing"]}
+        if combined["mileage_missing"]:
+            result["mileage_missing_months"] = [item["month"] for item in items if item["mileage_missing"]]
+        return result
 
     current = months[-1]
     previous = months[-2]
@@ -124,7 +150,7 @@ def time_summary(conn, household, end, rate, today=None):
 
 def vehicle_comparison(rows, rate):
     def option(method_rate):
-        calculated = [calculate(row, method_rate) for row in rows]
+        calculated = calculate_rows(rows, method_rate)
         return {
             **totals(calculated),
             "vehicle_expenses": sum((r["vehicle_expenses"] for r in calculated), ZERO),

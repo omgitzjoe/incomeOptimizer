@@ -80,18 +80,21 @@ class ReleaseEdges(unittest.TestCase):
             if i%7==6:
                 self.post(self.root+f"/people/{pid}/archive",{"confirm":"yes"})
                 continue
-            actual=cents(vehicle*work/total) if total else D(0)
-            mileage=cents(work*D(".7625")) if total else D(0)
-            oracle.append((pay+gig+other,costs+actual,costs+mileage, costs+vehicle, bool(not total)))
-        gross,actual,standard,recorded=map(sum,zip(*(row[:4] for row in oracle)))
+            oracle.append((pay+gig+other,costs,vehicle,work,total or D(0)))
+        household_work=sum(row[3] for row in oracle)
+        household_total=sum(row[4] for row in oracle)
+        gross=sum(row[0] for row in oracle)
+        actual=sum(costs+cents(vehicle*household_work/household_total) for _,costs,vehicle,_,_ in oracle)
+        standard=sum(costs+cents(work*D(".7625")) for _,costs,_,work,_ in oracle)
+        recorded=sum(costs+vehicle for _,costs,vehicle,_,_ in oracle)
         report=self.report("&rate=.7625")
         for method,deduction in (("actual",actual),("mileage",standard)):
             option=report["vehicle_comparison"][method]
             self.assertEqual(tuple(D(option[k]) for k in ("gross","business_expenses","net")),(gross,deduction,gross-deduction))
-        self.assertTrue(report["mileage_missing"])
+        self.assertFalse(report["mileage_missing"])
         statement=self.get(self.root+"/history/2026-05/summary?end=2026-05-31")
         self.assertEqual(tuple(D(statement[k]) for k in ("gross","business_expenses","net","recorded_expenses")),(gross,actual,gross-actual,recorded))
-        self.assertTrue(statement["mileage_missing"])
+        self.assertFalse(statement["mileage_missing"])
         weeks=self.get(self.root+"/weekly-sheet?year=2026")["weeks"]
         self.assertEqual(sum(D(w["gross"] or 0) for w in weeks),gross)
         self.assertEqual(sum(D(w["expenses"] or 0) for w in weeks),recorded)

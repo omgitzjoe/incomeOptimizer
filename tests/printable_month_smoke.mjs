@@ -73,7 +73,7 @@ try {
       await button('Retry').click();
     }
     await page.getByRole('heading', { name: 'Income by source', exact: true }).waitFor();
-    await page.getByText('Missing or zero mileage: $0 vehicle deduction assumed for affected members. Recorded nonvehicle business expenses still count.',{exact:true}).waitFor();
+    await page.getByText('Missing or zero household mileage for this month: $0 vehicle deduction assumed. Other business expenses still count.',{exact:true}).waitFor();
     assert.equal(await page.getByText('Gig source 80', { exact: true }).count(), 1);
     assert.equal(await page.getByText('Example & Co <script>fixture only</script>', { exact: true }).count(), 1);
     assert.equal(await page.getByText('February 2026', { exact: true }).count(), 1);

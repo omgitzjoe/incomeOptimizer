@@ -52,7 +52,7 @@ The application does not read from the database directly in client code. Server 
 |---|---|
 | Overview | Medicaid comparison (and optional manual check), expected-entry notices, income summaries, vehicle-method estimates, optional report details, theme switch. |
 | Log a record | Compact income/expense/mileage form, then Recent records with income sources, expense sources, or per-person mileage. |
-| View History | Expandable monthly totals/records, printable summary, read-only weekly spreadsheet. |
+| View History | Expandable monthly totals/records, printable summary, read-only weekly spreadsheet with a summary and optional normalized source/category breakdowns. |
 | Profile | Household preferences, member management, recurring entries, tutorial replay, and forms/document resources at the bottom. |
 
 The selected record kind controls the form. Recent activity may be inspected independently; opening a source expands it and positions it below the form without discarding the user's draft. Each expanded source displays weekly totals and counts (13 weeks); individual records load only on opening a populated week, using bounded pages. Historical dates and records are preserved rather than rewritten as weekly totals. A count distinguishes no entries from a net-zero total. Edit/remove actions shared with monthly History operate on specific original record IDs (mileage uses its original person/date).
@@ -134,22 +134,22 @@ The API namespace is `/api/v1`; configured hosted routes require a valid Supabas
 | `/households/:id/income-sources`, `/households/:id/expense-tags` | Read/add scoped saved labels, returning canonical name. |
 | `/households/:id/records/:kind`, `/update`, `/remove` suffixes | Add, edit, or remove exact income/expense/mileage records. |
 | `/households/:id/recent-source-weeks` | Source totals across a bounded recent interval; optional category/source/week/offset query for entries. |
-| `/households/:id/history/:month`, `/summary`, `/weekly-sheet` | Paged month records, printable statements and weekly spreadsheet with detail. |
+| `/households/:id/history/:month`, `/summary`, `/weekly-sheet` | Paged month records, printable statements and weekly spreadsheet with reconciled category/source subtotals (one scoped query) and paged raw entries. |
 | `/benefits/household`, `/benefits/medicaid`, `/benefits/medicaid/reference/:state`, `/households/:id/benefits/summary` | Profile statistics, manual/automatic comparisons and state reference. |
 | `/households/:id/reminders` (+ `/:reminder/skip`, `/:reminder/remove`) | Read/create recurrence and skip/delete specific rule. |
 
-JSON money uses exact decimal representations. SQL function `income_optimizer.household_report` aggregates the three record families independently by person, then joins their totals. This avoids multiplying income by expenses or mileage rows. Python `ledger_report.calculate` performs method selection and derives net and percentage values.
+JSON money uses exact decimal representations. SQL function `income_optimizer.household_report` aggregates the three record families independently by person, then joins their totals. This avoids multiplying income by expenses or mileage rows. Python `ledger_report.calculate_rows` combines active members’ mileage within each report period, then performs method selection and derives net and percentage values. The printable report applies the same calculation within its single SQL snapshot.
 
 Per member and period:
 
 - Gross = paycheck + self-employment + other income.
-- Business-use proportion = work miles / total miles, if total miles are positive.
-- Actual method = vehicle spending × business-use proportion.
-- Mileage method = work miles × selected rate.
+- Household business-use proportion = combined household work miles / combined household total miles, if total miles are positive. The per-person mileage percentage still describes that person’s recorded mileage.
+- Actual method = each member’s recorded vehicle spending × household business-use proportion.
+- Mileage method = that member’s recorded work miles × selected rate; never copy shared mileage to another member.
 - Business expenses = nonvehicle costs + **one** vehicle estimate.
 - Net = gross − business expenses; self-employment net = gig income − business expenses.
 
-Amounts are rounded to cents where allocated. When total mileage is missing or zero, the reporting layer assumes a $0 vehicle deduction for that member (both methods), without altering stored mileage or expenses. Recorded nonvehicle business costs remain deductible in the estimate. A warning flag accompanies affected people, report totals, monthly averages and statements; the raw allocation remains unknown. The period comparison shows both methods without combining them; the higher estimate appears first rather than making a legal recommendation. Monthly averages compute each month's own business-use share, then average monthly totals.
+Amounts are rounded to cents where allocated. When the household’s total mileage is missing or zero for that period, the reporting layer assumes a $0 vehicle deduction (both methods), without altering stored mileage or expenses. Recorded nonvehicle costs remain in the estimate. Household warnings identify the affected date range or missing months on report totals, monthly averages and statements. Shared mileage is counted exactly once. The pooled actual-expense estimate is not a vehicle-specific tax calculation. The period comparison shows both methods without combining them; the higher estimate appears first rather than making a legal recommendation. Monthly averages compute each month's own business-use share, then average monthly totals.
 
 **Medicaid preview:** `benefits_snapshot.py` independently evaluates the previous full month and current month-to-date. It checks for income records and potentially ambiguous losses, using the same warned zero-vehicle-deduction fallback when mileage is missing. It passes an estimate to `medicaid_limits.py`, which distinguishes dated state dollar tables from federal poverty guideline benchmarks. Reference metrics for all jurisdictions are separate from supported adult-expansion comparisons. Automatic comparisons are not changed by the displayed report date or adjusted mileage rate and cannot establish coverage eligibility.
 

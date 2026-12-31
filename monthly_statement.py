@@ -19,9 +19,9 @@ def get_month_statement(conn, household, month, as_of, owner=None):
         raise InputError("That household was not found.")
 
     # One statement: all breakdowns and totals see the same database snapshot.
-    # Use the existing ledger report's per-person allocation; don't deduct mileage
-    # again. When mileage is missing or zero, omit the vehicle deduction and
-    # explicitly report the assumption; do not change recorded costs.
+    # Use the same pooled mileage ratio as ledger_report.calculate_rows.
+    # A missing household total implies an
+    # estimated zero vehicle deduction. Preserve recorded costs and person ownership.
     data = conn.execute("""
         WITH active_people AS (
             SELECT id FROM income_optimizer.people WHERE household_id = %(household)s AND NOT archived
@@ -39,13 +39,16 @@ def get_month_statement(conn, household, month, as_of, owner=None):
                 AND s.category=e.kind AND lower(s.name)=lower(income_optimizer.normalize_source(e.tag))
             WHERE e.paid_on BETWEEN %(first)s AND %(last)s
             GROUP BY e.kind, lower(nullif(income_optimizer.normalize_source(e.tag),'')), s.name
+        ), member_reports AS (
+            SELECT r.*, sum(work_miles) OVER () AS household_work, sum(total_miles) OVER () AS household_total
+            FROM income_optimizer.household_report(%(household)s::bigint, daterange(%(first)s, %(last)s, '[]')) r
         ), summary AS (
             SELECT coalesce(sum(paycheck_income + gig_income + other_income), 0) AS gross,
-                   coalesce(sum(other_work_spending + coalesce(actual_vehicle_estimate, 0)), 0) AS business_expenses,
-                   coalesce(bool_or(coalesce(total_miles, 0) = 0 AND
+                   coalesce(sum(other_work_spending + coalesce(round(vehicle_spending * household_work / nullif(household_total, 0), 2), 0)), 0) AS business_expenses,
+                   coalesce(bool_or(coalesce(household_total, 0) = 0 AND
                        (gig_income <> 0 OR vehicle_spending <> 0)), false) AS mileage_missing,
                    sum(work_miles) AS work_miles, sum(total_miles) AS total_miles
-            FROM income_optimizer.household_report(%(household)s::bigint, daterange(%(first)s, %(last)s, '[]'))
+            FROM member_reports
         )
         SELECT s.*,
                coalesce((SELECT jsonb_agg(i ORDER BY i.kind, lower(i.label), i.label) FROM income i), '[]') AS income,

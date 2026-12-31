@@ -14,16 +14,18 @@ WITH people AS (
       AND (%(person)s::bigint IS NULL OR id=%(person)s)
 ), records AS (
     SELECT i.received_on AS day, p.id AS person_id, p.name AS person, 'income' AS type,
-        i.kind, i.source AS label, i.amount, NULL::numeric AS work_miles, NULL::numeric AS total_miles, i.id AS entry_id
+        i.kind, i.source AS label, i.amount, NULL::numeric AS work_miles, NULL::numeric AS total_miles, i.id AS entry_id,
+        nullif(income_optimizer.normalize_source(i.source), '') AS source_label
     FROM income_optimizer.income_entries i JOIN people p ON p.id=i.person_id
     WHERE i.received_on >= %(first)s AND i.received_on < %(until)s
     UNION ALL
     SELECT e.paid_on, p.id, p.name, 'expense', e.kind,
-        concat_ws(' · ', nullif(e.tag,''), nullif(e.description,'')), e.amount, NULL, NULL, e.id
+        concat_ws(' · ', nullif(e.tag,''), nullif(e.description,'')), e.amount, NULL, NULL, e.id,
+        coalesce(nullif(income_optimizer.normalize_source(e.tag), ''), nullif(income_optimizer.normalize_source(e.description), ''))
     FROM income_optimizer.expense_entries e JOIN people p ON p.id=e.person_id
     WHERE e.paid_on >= %(first)s AND e.paid_on < %(until)s
     UNION ALL
-    SELECT m.week_ending, p.id, p.name, 'mileage', 'mileage', '', NULL, m.work_miles, m.total_miles, 0
+    SELECT m.week_ending, p.id, p.name, 'mileage', 'mileage', '', NULL, m.work_miles, m.total_miles, 0, NULL
     FROM income_optimizer.mileage_weeks m JOIN people p ON p.id=m.person_id
     WHERE m.week_ending >= %(first)s AND m.week_ending < %(until)s
 )
@@ -56,16 +58,67 @@ def get_weekly_sheet(conn, household, person, year, week=None, offset=0, owner=N
         """, args).fetchall()
         return dict(records=rows[:PAGE_SIZE], next_offset=offset + PAGE_SIZE if len(rows) > PAGE_SIZE else None)
     rows = conn.execute(_RECORDS + """
-        SELECT date_trunc('week', day::timestamp)::date AS week,
-            sum(amount) FILTER (WHERE type='income' AND kind='paycheck') AS paycheck,
-            sum(amount) FILTER (WHERE type='income' AND kind='gig') AS gig,
-            sum(amount) FILTER (WHERE type='income' AND kind='other') AS other,
-            sum(amount) FILTER (WHERE type='income') AS gross,
-            sum(amount) FILTER (WHERE type='expense') AS expenses,
-            sum(work_miles) AS work_miles, sum(total_miles) AS total_miles
-        FROM records GROUP BY 1 ORDER BY 1 DESC
+        , weekly AS (
+            SELECT date_trunc('week', day::timestamp)::date AS week,
+                sum(amount) FILTER (WHERE type='income' AND kind='paycheck') AS paycheck,
+                sum(amount) FILTER (WHERE type='income' AND kind='gig') AS gig,
+                sum(amount) FILTER (WHERE type='income' AND kind='other') AS other,
+                sum(amount) FILTER (WHERE type='income') AS gross,
+                sum(amount) FILTER (WHERE type='expense') AS expenses,
+                sum(work_miles) AS work_miles, sum(total_miles) AS total_miles
+            FROM records GROUP BY 1
+        ), sources AS (
+            SELECT date_trunc('week', day::timestamp)::date AS week, type, kind,
+                lower(source_label) AS source,
+                (array_agg(source_label ORDER BY day DESC, entry_id DESC))[1] AS label,
+                sum(amount) AS amount
+            FROM records WHERE type IN ('income', 'expense')
+            GROUP BY 1, type, kind, lower(source_label)
+        ), details AS (
+            SELECT week, jsonb_agg(jsonb_build_object('type', type, 'kind', kind,
+                'source', source, 'label', label, 'amount', amount::text)
+                ORDER BY type, kind, source) AS groups
+            FROM sources GROUP BY week
+        )
+        SELECT w.*, coalesce(d.groups, '[]'::jsonb) AS groups
+        FROM weekly w LEFT JOIN details d USING (week) ORDER BY week DESC
     """, args).fetchall()
-    return dict(weeks=rows)
+    # Use one statement for both the summary and source breakdown so the
+    # subtotals always reconcile. Only recorded groups are returned, and a
+    # recorded net-zero amount remains distinct from an absent week (dash).
+    breakdown = _sheet_breakdown(rows)
+    return dict(weeks=rows, breakdown=breakdown)
+
+
+def _sheet_breakdown(rows):
+    columns = {"income": {}, "expense": {}}
+    category_order = {"income": ("paycheck", "gig", "other"), "expense": ("vehicle", "work")}
+    fallback = {"income": "Unspecified source", "expense": "Untagged expense"}
+    totals = {"income": None, "expense": None}
+
+    def add(column, week, amount):
+        column["total"] += amount
+        column["amounts"][week] = column["amounts"].get(week, Decimal("0.00")) + amount
+
+    for row in rows:
+        week = row["week"].isoformat()
+        for group in row.pop("groups"):
+            record_type, category, source = group["type"], group["kind"], group["source"]
+            amount = Decimal(group["amount"])
+            totals[record_type] = (totals[record_type] or Decimal("0.00")) + amount
+            category_column = columns[record_type].setdefault((category, True, None), dict(
+                category=category, subtotal=True, source=None, label=None,
+                amounts={}, total=Decimal("0.00")))
+            source_column = columns[record_type].setdefault((category, False, source), dict(
+                category=category, subtotal=False, source=source,
+                label=group["label"] or fallback[record_type], amounts={}, total=Decimal("0.00")))
+            add(category_column, week, amount)
+            add(source_column, week, amount)
+
+    return {**{record_type: sorted(items.values(), key=lambda c: (
+                    category_order[record_type].index(c["category"]),
+                    not c["subtotal"], c["source"] or ""))
+                for record_type, items in columns.items()}, "totals": totals}
 
 
 def recent_source_weeks(conn, household, kind, as_of, week=None, category=None, source=None,

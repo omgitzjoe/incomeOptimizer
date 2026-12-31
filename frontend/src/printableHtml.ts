@@ -28,7 +28,7 @@ export function monthStatementHtml(report: MonthStatement) {
     escape(report.month)+'</strong>'+ (report.partial ? ' · Partial month' : '')+'</p><p>Records dated '+escape(report.start)+' through '+escape(report.end)+'.</p>'+
     '<p><strong>Gross income:</strong> '+escape(money(report.gross))+'</p><p><strong>Business expenses applied:</strong> '+escape(money(report.business_expenses))+
     '</p><p><strong>Net income:</strong> '+escape(money(report.net))+'</p>'+
-    (report.mileage_missing ? '<p>Missing or zero mileage: $0 vehicle deduction assumed for affected members. Recorded nonvehicle business expenses still count.</p>' : '')+
+    (report.mileage_missing ? '<p>Missing or zero household mileage for this month: $0 vehicle deduction assumed. Other business expenses still count.</p>' : '')+
     breakdown('Income by source',report.income,'Source')+breakdown('Recorded business expenses',report.expenses,'Expense source')+
     (report.expenses.length ? '<p><strong>Recorded expenses total:</strong> '+escape(money(report.recorded_expenses))+'</p>' : '')+
     (report.total_miles !== null ? '<h2>Recorded mileage</h2><p>'+escape(report.work_miles)+' work miles / '+escape(report.total_miles)+' total miles, based on the weeks ending in this period.</p>':'')+

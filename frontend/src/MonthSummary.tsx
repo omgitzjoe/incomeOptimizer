@@ -89,7 +89,7 @@ export function MonthSummary({ title, month, totals, household, period, revision
       <Text style={styles.label}>{title}</Text><Text style={styles.label}>{open ? 'Hide details' : 'Show details'}</Text>
     </Pressable>
     <Text style={styles.mute}>Gross {dollars(totals.gross)} · Expenses {dollars(totals.business_expenses)} · Net {dollars(totals.net)}</Text>
-    {totals.mileage_missing && <MileageEstimateNotice />}
+    {totals.mileage_missing && <MileageEstimateNotice period={title} />}
     {openPrint && <View style={styles.row}>
       <Button text="Printable summary" accessibilityLabel={`Printable summary for ${title}`} variant="line" disabled={locked} onPress={openPrint} />
     </View>}

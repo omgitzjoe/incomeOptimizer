@@ -97,7 +97,6 @@ function PersonCard({ person }: { person: Person }) {
     {showMileage && <Line label="Work / total miles" value={milesText(person.work_miles, person.total_miles, person.business_use_pct)} />}
     {visible.map(([label, value]) => <Line key={label} label={label} value={dollars(value)} />)}
     {!showMileage && !visible.length && <Text style={styles.mute}>No amounts to show for this period.</Text>}
-    {person.mileage_missing && <MileageEstimateNotice />}
   </View>;
 }
 
@@ -109,7 +108,7 @@ function PeriodAmounts({ label, amounts }: { label: string; amounts: Totals }) {
     <Line label="Gross Income" value={dollars(amounts.gross)} />
     <Line label="Business Expenses" value={dollars(amounts.business_expenses)} />
     <Line label="Net Income" value={dollars(amounts.net)} />
-    {amounts.mileage_missing && <MileageEstimateNotice />}
+    {amounts.mileage_missing && <MileageEstimateNotice period={amounts.mileage_missing_months?.map(monthLabel).join(', ') || label} />}
   </View>;
 }
 
@@ -955,7 +954,9 @@ function AppShell({ signOut, accountError, accountId, deletionEnabled, onDeletio
               <Text style={styles.mute}>{label}</Text><Text style={screen.statValue}>{value}</Text>
             </View>)}
           </View>
-            {data?.mileage_missing && <MileageEstimateNotice />}
+            {data?.household_total_miles != null && <Line label="Household work / total miles"
+              value={milesText(data.household_work_miles ?? null, data.household_total_miles, data.household_business_use_pct ?? null)} />}
+            {data?.mileage_missing && <MileageEstimateNotice period={applied.start + ' through ' + applied.end} />}
             <View style={styles.row}>
               <Button text={reportTools ? 'Hide report dates' : 'Report dates'} variant="line"
                 expanded={reportTools} onPress={() => setReportTools((open) => !open)} />
@@ -975,7 +976,6 @@ function AppShell({ signOut, accountError, accountId, deletionEnabled, onDeletio
            </Panel>}
            {comparison && <Panel>
              <Heading>Vehicle deduction comparison</Heading>
-             {data?.mileage_missing && <Text style={styles.mute}>Both methods assume no vehicle deduction for members without positive total mileage.</Text>}
              <Text style={styles.text}>{!bothAvailable ? (!applied.rate ? 'Select a mileage rate or a report period with one published rate to compare both methods.' : 'Not enough information to compare both methods.')
                : sameEstimate ? 'Both methods show the same estimated deduction.'
                : mileageFirst ? 'Standard mileage gives the larger estimated deduction.'
@@ -985,7 +985,7 @@ function AppShell({ signOut, accountError, accountId, deletionEnabled, onDeletio
                  <VehicleAmounts key={method} label={method === 'actual' ? 'Actual work expenses' : 'Standard mileage deduction'}
                    amounts={comparison[method]} />)}
              </View>
-             <Text style={styles.mute}>These estimates combine mileage across vehicles. Actual costs use each person’s overall business-use percentage, not a per-vehicle calculation.</Text>
+             <Text style={styles.mute}>Actual costs use the household’s combined business-use percentage for the selected dates. Standard mileage counts each recorded work mile once. These are shared-vehicle estimates, not per-vehicle calculations.</Text>
              {applied.rate && <Text style={styles.mute}>Comparison rate: ${Number(applied.rate)} per business mile{manualRate ? ' (manual estimate)' : ' (dated IRS rate)'}.</Text>}
              <Text style={styles.mute}>IRS business rates: $0.725 January–June 2026, $0.76 July–December 2026, and $0.765 January–December 2027.</Text>
              <Text accessibilityRole="link" style={styles.label} onPress={() => void Linking.openURL(mileageReferenceUrl)}>Verify current IRS mileage rates</Text>
@@ -1068,7 +1068,7 @@ function AppShell({ signOut, accountError, accountId, deletionEnabled, onDeletio
               </View>
             </View>
             {kind === 'mileage' ? <>
-              <Text style={styles.mute}>Enter one weekly total per person, across all vehicles.</Text>
+              <Text style={styles.mute}>Enter combined weekly mileage once. Household members can log separate mileage if it was not already included.</Text>
               <View style={styles.row}>
               <CalendarDateField label="Week ending" value={date} change={setDate} disabled={busy} rowLayout />
               <Field label="Work miles" value={work} change={setWork} keyboardType="decimal-pad" maxLength={15} />
