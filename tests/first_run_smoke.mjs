@@ -139,7 +139,7 @@ try {
       await button('Refresh').click();
       const warned = button('This month, $1,336.00 under so far, zero vehicle deduction assumed for missing household mileage');
       await warned.waitFor();
-      await page.getByText('Household mileage missing · $0 vehicle deduction',{exact:true}).waitFor();
+      await page.getByText(item.month+' · Household mileage missing · $0 vehicle deduction',{exact:true}).waitFor();
       await warned.click();
       await page.getByText('Missing or zero household mileage for '+item.month+': $0 vehicle deduction assumed. Other business expenses still count.',{exact:true}).waitFor();
       await button('Log mileage · '+january).waitFor();
