@@ -850,7 +850,7 @@ function AppShell({ signOut, accountError, accountId, deletionEnabled, onDeletio
           </View>
         </Panel>}
         {tab === 'Overview' && <>
-        <MedicaidCard key={'medicaid:' + (household?.id ?? 'default')} asOf={currentDate()} householdId={household?.id} refreshToken={data}
+        <MedicaidCard key={'medicaid:' + (household?.id ?? 'default')} asOf={currentDate()} householdId={household?.id} refreshToken={data} onReviewChange={refreshVisible}
           openProfile={() => selectTab('Profile')} openReview={openBusinessReview} openRecord={(recordKind, asOf) => {
             if (!amount && !note && !expenseTag && !work && !total) {
               setKind(recordKind); setFilterKind(recordKind);
@@ -1073,7 +1073,7 @@ function AppShell({ signOut, accountError, accountId, deletionEnabled, onDeletio
           }).map((row) => <MonthSummary
             key={household.id + ':' + row.month + ':' + JSON.stringify(applied) + (row.month === historyFocus?.date.slice(0, 7) ? ':' + historyFocus.kind : '')}
             initialKind={row.month === historyFocus?.date.slice(0, 7) ? historyFocus.kind : undefined}
-            benefits={row.benefits} onReview={row.benefits?.loss_members?.length ? () => openBusinessReview(row.benefits!) : undefined}
+            benefits={row.benefits} onReview={row.benefits?.loss_members?.length && !row.benefits.review_alerts?.some(alert => alert.kind === "business_loss" && alert.dismissed) ? () => openBusinessReview(row.benefits!) : undefined}
             openPrint={() => setPrintMonth(row.month)}
             household={household.id} period={applied} month={row.month} totals={row} revision={data} locked={busy}
             onChangeRecord={(recordKind, action, fields) => changeHistoryRecord(row.month, recordKind, action, fields)}

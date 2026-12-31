@@ -14,6 +14,7 @@ from flask.json.provider import DefaultJSONProvider
 import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 from waitress import serve
 from werkzeug.exceptions import HTTPException
 
@@ -157,7 +158,7 @@ def create_api(*, owner_preview=False, release: InviteRelease | PublicRelease | 
         # without that connection need this additional check; keep this set
         # in sync when adding API routes that return without using ledger().
         if deletion_enabled and not consent_enabled and request.endpoint in {
-            "preview_notice", "benefits_household", "benefits_summary",
+            "preview_notice", "benefits_household", "benefits_summary", "benefits_review",
             "medicaid_reference", "medicaid_comparison", "add_household",
         }:
             with ledger():
@@ -335,13 +336,58 @@ def create_api(*, owner_preview=False, release: InviteRelease | PublicRelease | 
             ).fetchone():
                 raise InputError("That household was not found.")
             profile = conn.execute("""
-                SELECT state, household_size FROM income_optimizer.benefits_household_setup WHERE user_id = %s
+                SELECT state, household_size, to_jsonb(profile)->'review_dismissals' AS review_dismissals
+                FROM income_optimizer.benefits_household_setup AS profile WHERE user_id = %s
             """, (g.user_id,)).fetchone()
             if not profile or not profile["state"]:
                 return jsonify(periods=[], configured=False)
             return jsonify(configured=True, periods=snapshot(
-                conn, household_id, profile["state"], profile["household_size"], today=as_of,
+                conn, household_id, profile["state"], profile["household_size"], today=as_of, dismissals=profile["review_dismissals"],
             ))
+
+    @app.post("/api/v1/households/<household>/benefits/review")
+    def benefits_review(household):
+        if not consent_enabled:
+            return jsonify(error="Review preferences are unavailable."), 409
+        values = body()
+        as_of = day(values.get("as_of", ""))
+        if abs((as_of - date.today()).days) > 1:
+            raise InputError("Check the date on your device.")
+        month, kind, token, action = (values.get(k, "") for k in ("month", "kind", "token", "action"))
+        if (action not in ("dismiss", "restore") or kind not in ("business_loss", "mileage", "income", "negative_income")
+                or not re.fullmatch(r"[0-9]{4}-[0-9]{2}", month)
+                or not re.fullmatch(r"[0-9a-f]{64}", token)):
+            raise InputError("Choose a valid review item.")
+        with ledger() as conn:
+            household_id = key(household)
+            if not conn.execute("SELECT 1 FROM income_optimizer.households WHERE id=%s AND owner_id=%s",
+                                (household_id, g.user_id)).fetchone():
+                raise InputError("That household was not found.")
+            profile = conn.execute("""
+                SELECT state, household_size, to_jsonb(profile)->'review_dismissals' AS review_dismissals
+                FROM income_optimizer.benefits_household_setup AS profile WHERE user_id=%s FOR UPDATE
+            """, (g.user_id,)).fetchone()
+            if not profile or not profile["state"] or profile["review_dismissals"] is None:
+                return jsonify(error="Review preferences are unavailable. Refresh and try again."), 409
+            dismissals = profile["review_dismissals"]
+            periods = snapshot(conn, household_id, profile["state"], profile["household_size"],
+                               today=as_of, dismissals=dismissals)
+            period = next((p for p in periods if p["month"] == month), None)
+            target = next((a for a in period["review_alerts"] if a["kind"] == kind and a["token"] == token), None) if period else None
+            if not target:
+                return jsonify(error="This review item has changed. Refresh before dismissing it."), 409
+            pref_key = month + ":" + kind
+            if action == "dismiss":
+                dismissals[pref_key] = token
+            else:
+                dismissals.pop(pref_key, None)
+            # A bounded acknowledgment history protects the free database.
+            # New writes are limited to the two current review periods.
+            dismissals = dict(sorted(dismissals.items())[-480:])
+            conn.execute("UPDATE income_optimizer.benefits_household_setup SET review_dismissals=%s WHERE user_id=%s",
+                         (Jsonb(dismissals), g.user_id))
+            target["dismissed"] = action == "dismiss"
+            return jsonify(configured=True, periods=periods)
 
     @app.get("/api/v1/benefits/medicaid/reference/<state>")
     def medicaid_reference(state):
@@ -432,12 +478,13 @@ def create_api(*, owner_preview=False, release: InviteRelease | PublicRelease | 
             benefits = None
             if consent_enabled and cloud:
                 profile = conn.execute("""
-                    SELECT state, household_size FROM income_optimizer.benefits_household_setup WHERE user_id = %s
+                    SELECT state, household_size, to_jsonb(profile)->'review_dismissals' AS review_dismissals
+                    FROM income_optimizer.benefits_household_setup AS profile WHERE user_id = %s
                 """, (g.user_id,)).fetchone()
                 if profile and profile["state"]:
                     def benefits(first, last, ongoing, rows, has_income):
                         return period_comparison(profile["state"], profile["household_size"],
-                                                 first, last, ongoing, rows, has_income)
+                                                 first, last, ongoing, rows, has_income, profile["review_dismissals"])
             data = dashboard_data(conn, chosen, start, end, method, rate,
                                   owner=g.user_id if cloud else None, benefits=benefits)
             if data.get("selected") and (not cloud or conn.execute("""

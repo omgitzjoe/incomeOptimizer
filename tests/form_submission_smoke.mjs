@@ -81,8 +81,8 @@ async function businessReviewTest() {
   const {button, see} = controls(page);
   const loss={month,as_of:today,ongoing:true,status:'not_enough_info',reason:'review_business_loss',
     monthly_income:null,monthly_limit:'1836.00',amount_below:null,amount_over:null,source_url:null,effective_month:null,
-    loss_members:[{person_id:2,person_name:'Review member'}], review_estimate:{status:'under_limit',monthly_income:'100.00',monthly_limit:'1836.00',amount_below:'1736.00',reason:''}};
-  const under={...loss,month:'2026-11',as_of:'2026-11-30',ongoing:false,status:'under_limit',reason:'',loss_members:[],review_estimate:null,monthly_income:'100.00',amount_below:'1736.00'};
+    loss_members:[{person_id:2,person_name:'Review member'}], review_alerts:[{kind:'business_loss',token:'fixture-token',dismissed:false}], review_estimate:{status:'under_limit',monthly_income:'100.00',monthly_limit:'1836.00',amount_below:'1736.00',reason:''}};
+  const under={...loss,month:'2026-11',as_of:'2026-11-30',ongoing:false,status:'under_limit',reason:'',loss_members:[],review_alerts:[],review_estimate:null,monthly_income:'100.00',amount_below:'1736.00'};
   const over={...under,month:'2026-10',as_of:'2026-10-31',status:'over_limit',monthly_income:'2000.00',amount_over:'164.00',amount_below:null};
   const requestFilters=[];
   const record={id:99,entry_date:today,note:'',tag:'Review expense',kind:'work',amount:'200.00',person:'Review member'};
@@ -101,6 +101,14 @@ async function businessReviewTest() {
     }
     if(path==='/benefits/household') return route.fulfill({json:{enabled:true,state:'ID',household_size:1,verified_states:['ID']}});
     if(path==='/households/1/benefits/summary') return route.fulfill({json:{configured:true,periods:[under,loss]}});
+    if(path==='/households/1/benefits/review') {
+      const request=route.request().postDataJSON();
+      assert.equal(request.kind,'business_loss');
+      assert.equal(request.month,month);
+      assert.equal(request.token,'fixture-token');
+      loss.review_alerts[0].dismissed=request.action==='dismiss';
+      return route.fulfill({json:{configured:true,periods:[under,loss]}});
+    }
     if(path==='/households/1/reminders') return route.fulfill({json:{enabled:true,reminders:[]}});
     if(path==='/households/1/history/'+month){
       const kind=url.searchParams.get('kind');
@@ -128,6 +136,13 @@ async function businessReviewTest() {
   await see('Review business records · December 2026');
   await button('Back to Medicaid check').click();
   await button('This month, $1,736.00 under so far, estimate excludes unresolved business losses').waitFor();
+  await button('Dismiss Business loss · 2026-12').click();
+  await button('Show dismissed (1)').waitFor();
+  assert.equal(await button('Review business loss · 2026-12').count(),0);
+  await page.reload();
+  await button('Show dismissed (1)').click();
+  await button('Restore Business loss · 2026-12').click();
+  await button('Review business loss · 2026-12').waitFor();
   await page.close();
 }
 
