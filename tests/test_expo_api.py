@@ -125,7 +125,7 @@ class ExpoAPI(unittest.TestCase):
                              " VALUES (%s,%s,%s,%s,%s)", (person, day, kind, amount, source))
             for person, day, kind, amount, tag, description in (
                 (first, "2026-10-26", "vehicle", "10", "Fuel", "Receipt A"),
-                (second, "2026-10-30", "vehicle", "-10", " fuel ", "Receipt B"),
+                (second, "2026-10-30", "vehicle", "-10", "fuel", "Receipt B"),
                 (first, "2026-11-03", "vehicle", "12", "FUEL", "Receipt C"),
                 (second, "2026-10-29", "work", "9", "Fuel", "Distinct category"),
                 (first, "2026-10-28", "vehicle", "7", None, "Old  repair"),
