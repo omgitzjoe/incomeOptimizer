@@ -440,8 +440,8 @@ class ExpoAPI(unittest.TestCase):
             result = fixture_post(client, root + "/records/" + kind, json=base | body)
             self.assertEqual(result.status_code, 201, result.json)
 
-        def summary(conn, household_id, end, rate):
-            return time_summary(conn, household_id, end, rate, today=date(2026, 4, 15))
+        def summary(conn, household_id, end, rate, *, benefits=None):
+            return time_summary(conn, household_id, end, rate, today=date(2026, 4, 15), benefits=benefits)
 
         dashboard = f"/api/v1/dashboard?household={household}&start=2026-01-01&end=2026-04-15"
         with patch("web_app.time_summary", side_effect=summary):
@@ -670,8 +670,8 @@ class ExpoAPI(unittest.TestCase):
             data = dict(person=person, date=date_text, amount=amount, note="Fictional", category="gig")
             self.assertEqual(fixture_post(client, root + "/records/income", json=data).status_code, 201)
 
-        def in_january(conn, household, end, rate):
-            return time_summary(conn, household, end, rate, today=date(2025, 1, 9))
+        def in_january(conn, household, end, rate, *, benefits=None):
+            return time_summary(conn, household, end, rate, today=date(2025, 1, 9), benefits=benefits)
 
         with patch("web_app.time_summary", side_effect=in_january):
             result = client.get(f"/api/v1/dashboard?start=2025-01-01&end=2025-01-09&household={household}").json
