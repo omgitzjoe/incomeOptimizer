@@ -786,7 +786,7 @@ class ExpoAPI(unittest.TestCase):
     def test_automatic_benefits_uses_prior_month_and_current_to_date(self):
         from datetime import date
         from benefits_snapshot import snapshot
-        from web_app import connection
+        from ledger_records import connection
 
         client = create_api().test_client()
         household = client.post("/api/v1/households", json={"name": "Synthetic income check"}).json["id"]

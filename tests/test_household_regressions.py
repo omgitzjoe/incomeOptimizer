@@ -228,7 +228,7 @@ class HouseholdRegressions(unittest.TestCase):
     def test_shared_household_mileage_clears_month_specific_medicaid_warning(self):
         from datetime import date
         from benefits_snapshot import snapshot
-        from web_app import connection
+        from ledger_records import connection
 
         driver = self.member("Driver who logs combined miles")
         worker = self.member("Member who logs gig and vehicle expense")

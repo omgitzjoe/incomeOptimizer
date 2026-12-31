@@ -1,3 +1,4 @@
+import { categoryLabels as categories } from './ledgerPresentation';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { dollars, entryLabel, getRecentSourceWeeks, getRecentWeekEntries } from './api';
@@ -6,7 +7,6 @@ import { Button, useTheme } from './ui';
 import { RecordEditor, recordKey } from './RecordEditor';
 import type { RecordChangeHandler, RecordEditorMode } from './RecordEditor';
 
-const categories: Record<string,string> = { paycheck:'Paycheck (W-2)', gig:'Self-employment', other:'Other income', vehicle:'Vehicle', work:'Other business expense' };
 const groupKey = (group: RecentSource) => JSON.stringify([group.category, group.source]);
 const formatDay = (value: string) => new Intl.DateTimeFormat(undefined, { month:'short', day:'numeric', year:'numeric', timeZone:'UTC' }).format(new Date(value + 'T00:00:00Z'));
 const countLabel = (count: number) => count + (count === 1 ? ' entry' : ' entries');

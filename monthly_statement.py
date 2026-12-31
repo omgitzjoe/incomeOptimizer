@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from ledger_report import shift_month
 from monthly_details import month_window
-from web_app import InputError
+from ledger_records import InputError
 
 
 def get_month_statement(conn, household, month, as_of, owner=None):

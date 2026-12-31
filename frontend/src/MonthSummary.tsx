@@ -1,3 +1,4 @@
+import { categoryLabels as category } from './ledgerPresentation';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { dollars, entryLabel, kinds, monthRecords } from './api';
@@ -8,9 +9,6 @@ import { Button, MileageEstimateNotice, palettes, useTheme } from './ui';
 import type { Palette } from './ui';
 
 const names: Record<Kind, string> = { income: 'Income', expense: 'Expenses', mileage: 'Mileage' };
-const category: Record<string, string> = {
-  paycheck: 'Paycheck (W-2)', gig: 'Self-employment', other: 'Other income', vehicle: 'Vehicle', work: 'Other business expense',
-};
 
 function AmountBars({ amounts }: { amounts: Totals }) {
   const { styles, mode } = useTheme();

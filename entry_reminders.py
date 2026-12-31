@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from psycopg import sql
 
 from ledger_report import shift_month
-from web_app import ENTRY_TABLES, InputError, day, key, label, person_in_household
+from ledger_records import ENTRY_TABLES, InputError, day, key, label, person_in_household
 
 WEEK_STEPS = {"weekly": 7, "biweekly": 14}
 MONTH_STEPS = {"monthly": 1, "quarterly": 3, "semiannual": 6, "yearly": 12}

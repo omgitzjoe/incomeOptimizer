@@ -1,3 +1,4 @@
+import { incomeCategories, expenseCategories } from './ledgerPresentation';
 import { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { addReminder, getReminders, removeReminder, skipReminder } from './api';
@@ -6,8 +7,6 @@ import { IncomeSourceField, ExpenseTagField } from './IncomeSourceField';
 import { Button, Heading, Panel, useTheme } from './ui';
 
 const recordKinds: [Kind, string][] = [['income', 'Income'], ['expense', 'Business expense'], ['mileage', 'Mileage']];
-const incomeCategories = [['paycheck', 'Paycheck (W-2)'], ['gig', 'Self-employment'], ['other', 'Other income']];
-const expenseCategories = [['vehicle', 'Vehicle'], ['work', 'Other business expense']];
 const cadenceLabels = { weekly: 'Weekly', biweekly: 'Every 2 weeks', monthly: 'Monthly', quarterly: 'Every 3 months', semiannual: 'Every 6 months', yearly: 'Yearly' } as const;
 
 function ruleTypeLabel(row: Reminder) {

@@ -1,3 +1,4 @@
+import { categoryLabels as categories, categoryChoices as choices } from './ledgerPresentation';
 import { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { PossibleDuplicateExpense } from './api';
@@ -6,11 +7,6 @@ import { CalendarDateField } from './CalendarDateField';
 import { ExpenseTagField, IncomeSourceField } from './IncomeSourceField';
 import { Button, ExpenseDuplicatePrompt, Field, SubmitFields, useTheme } from './ui';
 
-const categories: Record<string, string> = {
-  paycheck: 'Paycheck (W-2)', gig: 'Self-employment', other: 'Other income',
-  vehicle: 'Vehicle', work: 'Other business expense',
-};
-const choices = { income: ['paycheck', 'gig', 'other'], expense: ['vehicle', 'work'] };
 type Draft = { date: string; amount: string; category: string; note: string; tag: string; work: string; total: string };
 export type RecordEditorMode = 'edit' | 'remove';
 export type RecordChangeHandler = (kind: Kind, action: 'update' | 'remove', fields: Record<string, string>) => Promise<string>;

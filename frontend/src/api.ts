@@ -177,13 +177,7 @@ export const update = (id: number, kind: Kind, data: Record<string, string>) =>
 export const remove = (id: number, kind: Kind, data: Record<string, string>) =>
   request<{ removed: boolean }>(`/households/${id}/records/${kind}/remove`, { ...data, confirm: 'yes' });
 
-export function dollars(input?: string | null) {
-  if (input == null) return 'Unavailable';
-  const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(String(input));
-  if (!match) return 'Unavailable';
-  const [, sign, whole, cents] = match;
-  return sign + '$' + whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '.' + (cents || '').padEnd(2, '0');
-}
+export { dollars } from './ledgerPresentation';
 
 export type MonthlyRecord = Entry | Mileage;
 export function monthRecords(household: number, month: string, period: Period, kind: Kind, offset = 0, reviewPerson?: number) {

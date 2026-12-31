@@ -1,18 +1,9 @@
+import { categoryLabels as categories, dollars as money } from './ledgerPresentation.ts';
 import type { MonthStatement, StatementLine } from './api';
-const categories: Record<string, string> = {
-  paycheck: 'Paycheck (W-2)', gig: 'Self-employment', other: 'Other income',
-  vehicle: 'Vehicle', work: 'Other business expense',
-};
 function escape(value: unknown) {
   return String(value ?? '').replace(/[&<>"']/g, c => ({
     '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;',
   })[c]!);
-}
-function money(value?: string | null) {
-  const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(String(value));
-  if (!match) return 'Unavailable';
-  const [, sign, whole, cents] = match;
-  return sign +'$'+ whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '.' + (cents || '').padEnd(2, '0');
 }
 function breakdown(title: string, lines: StatementLine[], label: string) {
   return '<h2>'+escape(title)+'</h2>'+(lines.length ? '<table><thead><tr><th>'+escape(label)+

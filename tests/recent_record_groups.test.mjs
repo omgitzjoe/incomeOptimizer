@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { groupRecentRecords, recentRecordGroup } from '../frontend/src/recentRecordGroups.ts';
+import { groupRecentRecords, recentRecordGroup, sourceIdentity } from '../frontend/src/recentRecordGroups.ts';
 
 test('income sources group case and whitespace variants without merging categories or losing entries', () => {
   const rows = [
@@ -35,4 +35,9 @@ test('mileage records group by person and preserve each week', () => {
     { groupCategory: 'mileage', groupName: 'A', groupId: '1', date: '2026-12-13' },
   ];
   assert.deepEqual(groupRecentRecords(rows).map(group => group.rows.length), [2, 1]);
+});
+
+test("source identity normalizes case and whitespace for both picker and grouping", () => {
+  assert.equal(sourceIdentity("  Spark  Driver "), sourceIdentity("spark driver"));
+  assert.notEqual(sourceIdentity("Spark Driver"), sourceIdentity("Spark"));
 });
