@@ -1,0 +1,161 @@
+name: Capture Android listing screenshots (isolated fictional ledger)
+on:
+  push:
+    branches: [qa/play-listing-screenshots-021]
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      CI: '1'
+      EXPO_NO_DOTENV: '1'
+      INCOME_ANDROID_VARIANT: development
+      EXPO_PUBLIC_API_URL: http://10.0.2.2:5051
+      PGDATABASE: income_optimizer_demo
+      INCOME_EXPO_DEMO: '1'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify emulator acceleration
+        run: |
+          test -c /dev/kvm || { echo 'Android emulator requires KVM on the disposable runner'; exit 1; }
+          sudo chmod 666 /dev/kvm
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install official Android tooling
+        run: |
+          SDK="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$SDK/cmdline-tools/latest"
+          curl --fail --silent --show-error --location --retry 2 https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip -o "$RUNNER_TEMP/android-tools.zip"
+          echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $RUNNER_TEMP/android-tools.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/android-tools.zip" -d "$RUNNER_TEMP/android-tools"
+          mv "$RUNNER_TEMP/android-tools/cmdline-tools/"* "$SDK/cmdline-tools/latest/"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          export ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK"
+          manager="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          set +o pipefail
+          yes | "$manager" --licenses >/dev/null
+          set -o pipefail
+          "$manager" --install 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.1.12297006' 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
+          echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n income-screens -k 'system-images;android-35;google_apis;x86_64' --device pixel_2
+      - name: Build unmodified native interface for local fictional-data testing
+        working-directory: frontend
+        run: |
+          npm ci
+          npx expo prebuild --platform android --no-install
+          # Only this throwaway generated manifest uses emulator-local HTTP.
+          python - <<'PY'
+          from pathlib import Path
+          p = Path('android/app/src/main/AndroidManifest.xml')
+          s = p.read_text()
+          if 'android:usesCleartextTraffic=' not in s:
+              s = s.replace('<application ', '<application android:usesCleartextTraffic="true" ', 1)
+          else:
+              s = s.replace('android:usesCleartextTraffic="false"', 'android:usesCleartextTraffic="true"')
+          p.write_text(s)
+          PY
+          cd android
+          ./gradlew --no-daemon :app:assembleRelease -PreactNativeArchitectures=x86_64
+          APK="$(find app/build/outputs/apk/release -name '*.apk' | head -1)"
+          test -n "$APK"
+          APKSIGNER="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          if ! "$APKSIGNER" verify "$APK"; then
+            keytool -genkeypair -keystore "$RUNNER_TEMP/screenshot-only.p12" -storetype PKCS12 -storepass android -keypass android -alias screenshot -keyalg RSA -keysize 2048 -validity 30 -dname 'CN=Disposable screenshot test' -noprompt
+            "$APKSIGNER" sign --ks "$RUNNER_TEMP/screenshot-only.p12" --ks-pass pass:android --key-pass pass:android --out "$RUNNER_TEMP/income-screenshot.apk" "$APK"
+          else
+            cp "$APK" "$RUNNER_TEMP/income-screenshot.apk"
+          fi
+          "$APKSIGNER" verify "$RUNNER_TEMP/income-screenshot.apk"
+      - name: Create disposable PostgreSQL demo
+        run: |
+          if ! command -v psql; then sudo apt-get update && sudo apt-get install -y postgresql; fi
+          sudo service postgresql start
+          sudo -u postgres createuser --superuser "$USER"
+          createdb income_optimizer_demo
+          psql -X -v ON_ERROR_STOP=1 -f db/schema.sql -f db/entry_reminders.sql -f db/sunday_reminder_check.sql -f db/household_person_archive.sql -f db/profile_member_names.sql -f db/income_sources.sql -f db/expense_tags.sql -f db/expected_entry_matching.sql -f db/sunday_rolling_lookback.sql -f db/mileage_vehicle_labels.sql -f db/weekly_mileage_totals.sql -f db/demo.sql
+          psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO income_optimizer.income_entries(person_id, received_on, kind, amount, source) VALUES
+            (1, (date_trunc('month', current_date) - interval '1 month' + interval '4 days')::date, 'paycheck', 1225, 'Example Employer'),
+            (1, (date_trunc('month', current_date) - interval '1 month' + interval '14 days')::date, 'gig', 430, 'Example Delivery'),
+            (2, (date_trunc('month', current_date) - interval '1 month' + interval '20 days')::date, 'gig', 360, 'Example Design'),
+            (1, current_date - 4, 'gig', 285, 'Example Delivery');
+          INSERT INTO income_optimizer.expense_entries(person_id, paid_on, kind, amount, description) VALUES
+            (1, current_date - 6, 'vehicle', 48.50, 'Example fuel'),
+            (2, current_date - 2, 'work', 55, 'Example supplies');
+          SQL
+          psql -X -v ON_ERROR_STOP=1 -f db/income_source_backfill.sql -f db/expense_source_backfill.sql -f db/canonical_saved_sources.sql -f db/record_request_receipts.sql
+          python -m pip install -r requirements.txt
+          nohup python expo_api.py > "$RUNNER_TEMP/demo-api.log" 2>&1 &
+          for i in $(seq 1 30); do if curl -fsS 'http://127.0.0.1:5051/api/v1/dashboard?start=2026-01-01&end=2026-12-31&vehicle_method=actual&rate=0.76' >/dev/null; then exit 0; fi; sleep 1; done
+          tail -20 "$RUNNER_TEMP/demo-api.log"
+          exit 1
+      - name: Start Android emulator and capture actual app views
+        run: |
+          "$ANDROID_HOME/emulator/emulator" -avd income-screens -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 150 adb wait-for-device
+          for i in $(seq 1 90); do if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi; sleep 2; done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb shell wm size 1080x1920
+          adb shell wm density 420
+          adb shell input keyevent 82
+          adb install "$RUNNER_TEMP/income-screenshot.apk"
+          adb shell monkey -p com.incomeoptimizer.demo -c android.intent.category.LAUNCHER 1
+          mkdir -p listing-screenshots
+          python - <<'PY'
+          import re, subprocess, time, xml.etree.ElementTree as ET
+          from pathlib import Path
+          def adb(*args):
+              return subprocess.check_output(['adb', *args])
+          def tree():
+              adb('shell','uiautomator','dump','/sdcard/income-view.xml')
+              raw = adb('exec-out','cat','/sdcard/income-view.xml')
+              return ET.fromstring(raw)
+          def wait_for(label):
+              for _ in range(12):
+                  try:
+                      roots = list(tree().iter('node'))
+                      target = next((n for n in roots if n.attrib.get('text')==label or n.attrib.get('content-desc')==label), None)
+                      if target is not None: return target
+                  except Exception: pass
+                  time.sleep(2)
+              raise RuntimeError('Expected native control not found: '+label)
+          def tap(label):
+              target=wait_for(label)
+              x1,y1,x2,y2=map(int,re.findall(r'\d+',target.attrib['bounds']))
+              adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
+              time.sleep(2)
+          def capture(name):
+              root=tree()
+              labels=[n.attrib.get('text','') for n in root.iter('node')]
+              if any('Could not reach' in t or 'Could not connect' in t for t in labels):
+                  raise RuntimeError('App could not load isolated ledger')
+              if not any('Income Optimizer' in t for t in labels):
+                  raise RuntimeError('Expected app title absent')
+              Path('listing-screenshots',name+'.png').write_bytes(adb('exec-out','screencap','-p'))
+          wait_for('Overview')
+          time.sleep(4)
+          capture('01-overview')
+          tap('Log a record')
+          capture('02-log-record')
+          tap('View History')
+          capture('03-history')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: actual-native-021-fictional-ledger-screenshots
+          path: listing-screenshots/*.png
+          if-no-files-found: error
+          retention-days: 3
