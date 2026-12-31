@@ -290,6 +290,9 @@ class ReleaseEdges(unittest.TestCase):
         self.assertEqual(result["reason"],"review_business_loss")
         self.assertEqual(result["status"],"not_enough_info")
         self.assertEqual(result["loss_members"], [{"person_id": int(self.pid), "person_name": "Fixture member"}])
+        self.assertEqual(result["review_estimate"]["monthly_income"], "1800.00")
+        self.assertEqual(result["review_estimate"]["status"], "under_limit")
+        self.assertEqual(result["review_estimate"]["amount_below"], "36.00")
 
     def test_business_loss_review_filters_member_month_category_and_history_colors(self):
         other = self.member("Other member")

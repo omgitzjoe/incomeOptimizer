@@ -81,8 +81,8 @@ async function businessReviewTest() {
   const {button, see} = controls(page);
   const loss={month,as_of:today,ongoing:true,status:'not_enough_info',reason:'review_business_loss',
     monthly_income:null,monthly_limit:'1836.00',amount_below:null,amount_over:null,source_url:null,effective_month:null,
-    loss_members:[{person_id:2,person_name:'Review member'}]};
-  const under={...loss,month:'2026-11',as_of:'2026-11-30',ongoing:false,status:'under_limit',reason:'',loss_members:[],monthly_income:'100.00',amount_below:'1736.00'};
+    loss_members:[{person_id:2,person_name:'Review member'}], review_estimate:{status:'under_limit',monthly_income:'100.00',monthly_limit:'1836.00',amount_below:'1736.00',reason:''}};
+  const under={...loss,month:'2026-11',as_of:'2026-11-30',ongoing:false,status:'under_limit',reason:'',loss_members:[],review_estimate:null,monthly_income:'100.00',amount_below:'1736.00'};
   const over={...under,month:'2026-10',as_of:'2026-10-31',status:'over_limit',monthly_income:'2000.00',amount_over:'164.00',amount_below:null};
   const requestFilters=[];
   const record={id:99,entry_date:today,note:'',tag:'Review expense',kind:'work',amount:'200.00',person:'Review member'};
@@ -110,7 +110,8 @@ async function businessReviewTest() {
     return route.fulfill({status:404,json:{}});
   });
   await page.goto(demo);
-  await button('This month, Review business loss so far, Review member, 2026-12, open affected records').click();
+  await button('This month, $1,736.00 under so far, estimate excludes unresolved business losses').waitFor();
+  await button('Review business loss · 2026-12').click();
   await see('Review business records · December 2026');
   await see('Review member');
   await see('Review expense · $200.00');
@@ -124,7 +125,7 @@ async function businessReviewTest() {
   await button('Review affected records').click();
   await see('Review business records · December 2026');
   await button('Back to Medicaid check').click();
-  await button('This month, Review business loss so far, Review member, 2026-12, open affected records').waitFor();
+  await button('This month, $1,736.00 under so far, estimate excludes unresolved business losses').waitFor();
   await page.close();
 }
 

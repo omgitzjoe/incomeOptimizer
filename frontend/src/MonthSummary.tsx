@@ -32,8 +32,9 @@ export function MonthSummary({ title, month, totals, household, period, revision
   const { styles, mode, color } = useTheme();
   const card = cards[mode];
   const review = reviewPerson !== undefined;
-  const tone = review || benefits?.mileage_missing || benefits?.status === "not_enough_info" || benefits?.status === "at_limit" ? "amber"
-    : benefits?.status === "under_limit" ? "green" : benefits?.status === "over_limit" ? "red" : undefined;
+  const comparison = benefits?.review_estimate ?? benefits;
+  const tone = review || comparison?.status === "not_enough_info" || comparison?.status === "at_limit" ? "amber"
+    : comparison?.status === "under_limit" ? "green" : comparison?.status === "over_limit" ? "red" : undefined;
   const badge = tone === "green" ? "✓ Under benchmark" : tone === "red" ? "× Over benchmark"
     : review ? "Business records to review" : benefits?.reason === "review_business_loss" ? "Review business loss"
     : benefits?.mileage_missing ? "Mileage missing · estimate only" : benefits?.status === "at_limit" ? "At benchmark" : "Review / no verified estimate";
@@ -97,7 +98,8 @@ export function MonthSummary({ title, month, totals, household, period, revision
       <Text style={styles.label}>{title}</Text><Text style={styles.label}>{open ? 'Hide details' : 'Show details'}</Text>
     </Pressable>
     {tone && <Text style={[styles.label, {color: accent}]}>{badge}{benefits?.ongoing ? " · So far" : ""}</Text>}
-    {benefits?.reason === "review_business_loss" && onReview && <Button text="Review affected records" variant="line" onPress={onReview} disabled={locked} />}
+    {benefits?.review_estimate && <Text style={styles.mute}>Benchmark estimate excludes unresolved business-loss offsets.</Text>}
+    {benefits?.reason === "review_business_loss" && onReview && <View style={{padding:8, borderRadius:8, backgroundColor:color.neutralBg}}><Text style={[styles.mute,{color:color.neutral}]}>Business-loss review · {benefits.loss_members?.map(member => member.person_name).join(", ")}</Text><Button text="Review affected records" variant="line" onPress={onReview} disabled={locked} /></View>}
     {totals && <Text style={styles.mute}>Gross {dollars(totals.gross)} · Expenses {dollars(totals.business_expenses)} · Net {dollars(totals.net)}</Text>}
     {totals?.mileage_missing && <MileageEstimateNotice period={title} />}
     {openPrint && <View style={styles.row}>

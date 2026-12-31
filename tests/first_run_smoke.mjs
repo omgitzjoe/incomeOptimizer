@@ -72,7 +72,7 @@ try {
     await banner.waitFor();
     assert.equal(await heading('Income summary').count(), 0);
     await button('This month, No income logged so far').click();
-    await button('Log income').waitFor();
+    await button('Log income · '+january).waitFor();
     await button('Try the quick tutorial').click();
     assert.equal(await button('Continue').isDisabled(), true);
     await button(choice).click();
@@ -142,7 +142,7 @@ try {
       await page.getByText('Household mileage missing · $0 vehicle deduction',{exact:true}).waitFor();
       await warned.click();
       await page.getByText('Missing or zero household mileage for '+item.month+': $0 vehicle deduction assumed. Other business expenses still count.',{exact:true}).waitFor();
-      await button('Log mileage').waitFor();
+      await button('Log mileage · '+january).waitFor();
     }
     assert.deepEqual(unexpected, []);
     assert.deepEqual(errors, []);

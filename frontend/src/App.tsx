@@ -1064,7 +1064,7 @@ function AppShell({ signOut, accountError, accountId, deletionEnabled, onDeletio
           {historyMode === 'weekly' ? <WeeklySheet key={household.id} household={household.id}
             people={people} initialYear={spreadsheetYear(historyFocus?.date ?? initialPeriod.end)} revision={data} /> : <>
           <Heading>Monthly history</Heading>
-          {historyMonths.some(row => row.benefits) && <Text style={styles.mute}>Colors compare recorded income with the saved state and household size, using actual business expenses. Green: under; orange: review or at limit; red: over. Not an eligibility decision.</Text>}
+          {historyMonths.some(row => row.benefits) && <Text style={styles.mute}>Colors compare recorded income with the saved state and household size, using actual business expenses. Green: under; orange: at limit or no estimate; red: over. Review items appear separately. Not an eligibility decision.</Text>}
           {historyMonths.length ? <Text style={styles.mute}>Monthly ledger figures through {data?.as_of}, using recorded expenses.</Text>
             : <Text style={styles.mute}>No records in this period.</Text>}
           {historyMonths.slice().reverse().sort((a, b) => {
