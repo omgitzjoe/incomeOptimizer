@@ -1,6 +1,6 @@
 # Android / Google Play candidate (not published)
 The current private APK is a browser launcher. The Play candidate compiles the actual Expo/React Native app, not that launcher. The old APK remains available and unchanged.
-The intended new package is `com.incomeoptimizer.app` (separate from `com.incomeoptimizer.prototype`; it installs alongside the existing preview). Version 0.22.0 / version code 22. Confirm package identifier before registering in Play Console; package IDs cannot be changed after publishing.
+The intended new package is `com.incomeoptimizer.app` (separate from `com.incomeoptimizer.prototype`; it installs alongside the existing preview). Version 0.23.0 / version code 23. Confirm package identifier before registering in Play Console; package IDs cannot be changed after publishing.
 ## Build and test
 - Current Android baseline from installed Expo 58 / React Native 0.88 toolchain: target API 36, compile API 37, min API 24; confirm merged manifest and bundle before uploading. Google currently requires target API 36 or higher for new apps. Verify 16 KB page-size compliance on the actual native libraries, and both arm64 and x86_64 device/emulator support.
 - `cd frontend && npm ci`. `node --test ../tests/android_release_config.test.cjs ../tests/printable_html.test.mjs ../tests/native_challenge.test.mjs`. `npm run typecheck`.
@@ -18,7 +18,7 @@ The intended new package is `com.incomeoptimizer.app` (separate from `com.income
 4. On the owner's Windows PC, sign both files with the existing upload keystore using one command (replace the ZIP path, checksum and version code with the verified release details):
 
    ```powershell
-   powershell -NoProfile -File .\scripts\sign-android-release.ps1 -BundleZip "$env:USERPROFILE\Downloads\Income-Optimizer-0.22.0-Unsigned-Android.zip" -ZipSha256 "<verified ZIP SHA256>" -ExpectedVersionCode 22
+   powershell -NoProfile -File .\scripts\sign-android-release.ps1 -BundleZip "$env:USERPROFILE\Downloads\Income-Optimizer-0.23.0-Unsigned-Android.zip" -ZipSha256 "<verified ZIP SHA256>" -ExpectedVersionCode 23
    ```
 
    The helper validates the package/version and checksum, prompts for the existing upload-key password locally, signs and verifies both outputs and clears the transient password. It defaults to the existing local PKCS12 key under `%LOCALAPPDATA%\IncomeOptimizer\Signing`, alias `income-upload`, and writes signed files into `Downloads\IncomeOptimizer-<version>`. It never creates a key, transmits it, uploads the app, or stores the password. A self-signed upload certificate warning from jarsigner is expected; a failed signature verification or mismatched certificate is not.

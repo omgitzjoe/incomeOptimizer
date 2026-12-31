@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import psycopg
 from expo_api import create_api
-from benefits_snapshot import snapshot
+from benefits_snapshot import period_comparison, snapshot
 from psycopg.rows import dict_row
 
 D = Decimal
@@ -289,6 +289,42 @@ class ReleaseEdges(unittest.TestCase):
             result=snapshot(conn,self.hid,"ID",1,today=date(2026,5,31))[1]
         self.assertEqual(result["reason"],"review_business_loss")
         self.assertEqual(result["status"],"not_enough_info")
+        self.assertEqual(result["loss_members"], [{"person_id": int(self.pid), "person_name": "Fixture member"}])
+
+    def test_business_loss_review_filters_member_month_category_and_history_colors(self):
+        other = self.member("Other member")
+        archived = self.member("Archived member")
+        self.income("100", category="gig", name="Review gig")
+        self.income("900", category="paycheck", name="Review wages")
+        self.expense("200", name="Review costs")
+        self.income("300", person=other, name="Other gig")
+        self.expense("10", person=other, name="Other cost")
+        self.expense("900", person=archived, name="Archived cost")
+        self.post(self.root+f"/people/{archived}/archive", {"confirm":"yes"})
+        self.income("100", day="2026-04-10", category="paycheck")
+        self.income("2500", day="2026-03-10", category="paycheck")
+        self.income("30", day="2026-06-10", name="Future gig")
+        query = self.root+"/history/2026-05?end=2026-05-31&person="+self.pid
+        self.assertEqual([r["note"] for r in self.get(query+"&kind=income&business_only=1")["records"]], ["Review gig"])
+        self.assertEqual([r["tag"] for r in self.get(query+"&kind=expense")["records"]], ["Review costs"])
+        self.assertEqual(len(self.get(query+"&kind=income")["records"]), 2)
+        self.assertEqual(self.get(self.root+f"/history/2026-05?end=2026-05-31&person={archived}&kind=expense")["records"], [])
+        foreign_household=self.post("/households",{"name":"Unrelated fixture"},201)["id"]
+        foreign=self.post(f"/households/{foreign_household}/people",{"name":"Unrelated person"},201)["id"]
+        self.assertEqual(self.get(self.root+f"/history/2026-05?end=2026-05-31&person={foreign}&kind=income")["records"], [])
+        self.get(query+"&kind=expense&business_only=1",400)
+        self.get(self.root+"/history/2026-05?end=2026-05-31&person=invalid&kind=income",400)
+        from ledger_report import time_summary
+        with psycopg.connect(row_factory=dict_row) as conn:
+            compare=lambda first,last,ongoing,rows,has_income: period_comparison("ID",1,first,last,ongoing,rows,has_income)
+            history=time_summary(conn,self.hid,date(2026,5,31),D(".76"),today=date(2026,5,31),benefits=compare)
+        statuses={m["month"]:m["benefits"] for m in history["monthly"] if "benefits" in m}
+        self.assertEqual(statuses["2026-03"]["status"],"over_limit")
+        self.assertEqual(statuses["2026-04"]["status"],"under_limit")
+        self.assertEqual(statuses["2026-05"]["reason"],"review_business_loss")
+        self.assertEqual(statuses["2026-05"]["loss_members"],[{"person_id":int(self.pid),"person_name":"Fixture member"}])
+        self.assertNotIn("2026-06",statuses)
+        self.assertNotIn("2026-02",statuses)
 
     def test_empty_pages_and_invalid_pagination(self):
         self.income()

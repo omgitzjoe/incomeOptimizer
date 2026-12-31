@@ -59,7 +59,7 @@ const status = { under_limit: 'Under the benchmark', at_limit: 'At the benchmark
 const pendingReasons: Record<string, string> = {
   no_income_records: 'No income recorded. That is not a zero-income estimate.',
   missing_vehicle_mileage: 'Add household mileage for this month, or enter a manual estimate.',
-  review_business_loss: 'A recorded business loss needs review. Enter a manual estimate if you know the countable amount.',
+  review_business_loss: 'Recorded business costs exceed self-employment income for a member. Review the entries; a genuine loss is not necessarily an error.',
   review_negative_income: 'Negative income needs review. Enter a manual estimate if you know the countable amount.',
   no_verified_limit: 'No verified limit for this month.',
   unsupported_program: 'No ACA adult expansion benchmark for this state.',
@@ -78,29 +78,30 @@ function displayMonth(item: BenefitsPeriod) {
   return item.ongoing ? 'This month' : 'Last month';
 }
 
-function PeriodTile({ item, expanded, onPress }: { item: BenefitsPeriod; expanded: boolean; onPress: () => void }) {
+function PeriodTile({ item, expanded, onPress, directReview }: { item: BenefitsPeriod; expanded: boolean; onPress: () => void; directReview?: boolean }) {
   const { color } = useTheme();
   const under = item.status === 'under_limit';
   const over = item.status === 'over_limit';
-  const mark = under ? '✓' : over ? '×' : item.status === 'at_limit' ? '=' : '…';
-  const accent = under ? color.success : over ? color.error : color.neutral;
-  const background = under ? color.successBg : over ? color.errorBg : color.neutralBg;
+  const mark = item.mileage_missing ? '…' : under ? '✓' : over ? '×' : item.status === 'at_limit' ? '=' : '…';
+  const accent = item.mileage_missing ? color.neutral : under ? color.success : over ? color.error : color.neutral;
+  const background = item.mileage_missing ? color.neutralBg : under ? color.successBg : over ? color.errorBg : color.neutralBg;
   const amount = under ? dollars(item.amount_below) + ' under' : over ? dollars(item.amount_over) + ' over'
     : item.status === 'at_limit' ? 'At limit' : (pendingLabels[item.reason] ?? 'No estimate');
   return <Pressable onPress={onPress} accessibilityRole="button"
-    accessibilityLabel={displayMonth(item) + ', ' + amount + (item.ongoing ? ' so far' : '') + (item.mileage_missing ? ', zero vehicle deduction assumed for missing household mileage' : '')}
-    accessibilityState={{ expanded }} aria-expanded={expanded}
+    accessibilityLabel={displayMonth(item) + ', ' + amount + (item.ongoing ? ' so far' : '') + (directReview ? ', ' + item.loss_members?.map(member => member.person_name).join(', ') + ', ' + item.month + ', open affected records' : '') + (item.mileage_missing ? ', zero vehicle deduction assumed for missing household mileage' : '')}
+    accessibilityState={directReview ? undefined : { expanded }} aria-expanded={directReview ? undefined : expanded}
     style={({ pressed }) => [tile.card, { backgroundColor: background, borderColor: expanded ? accent : color.border,
       opacity: pressed ? 0.8 : 1 }]}>
     <View style={tile.top}>
       <Text style={[tile.period, { color: color.ink }]}>{displayMonth(item)}</Text>
-      <Text accessible={false} style={[tile.toggle, { color: accent }]}>{expanded ? '−' : '+'}</Text>
+      <Text accessible={false} style={[tile.toggle, { color: accent }]}>{directReview ? '›' : expanded ? '−' : '+'}</Text>
     </View>
     <View style={tile.reading}>
       <Text accessible={false} style={[tile.mark, { color: accent, backgroundColor: color.surface }]}>{mark}</Text>
       <Text style={[tile.amount, { color: accent }]}>{amount}</Text>
     </View>
     <Text style={{ fontSize: 12, color: color.mute }}>{item.ongoing ? 'So far' : 'Full month'}</Text>
+    {directReview && <Text style={{fontSize:12,color:accent}}>{item.loss_members?.map(member => member.person_name).join(', ')} · {item.month} · Tap to review</Text>}
     {item.mileage_missing && <Text style={{fontSize:12,color:color.neutral}}>Household mileage missing · $0 vehicle deduction</Text>}
   </Pressable>;
 }
@@ -192,8 +193,8 @@ const tile = StyleSheet.create({
   metric: { flexGrow: 1, minWidth: 92 },
 });
 
-export function MedicaidCard({ asOf, householdId, refreshToken, openProfile, openRecord }: {
-  asOf: string; householdId?: number; refreshToken?: object; openProfile: () => void; openRecord?: (kind: "income" | "mileage") => void;
+export function MedicaidCard({ asOf, householdId, refreshToken, openProfile, openRecord, openReview }: {
+  asOf: string; householdId?: number; refreshToken?: object; openProfile: () => void; openRecord?: (kind: "income" | "mileage", asOf: string) => void; openReview?: (period: BenefitsPeriod) => void;
 }) {
   const { styles } = useTheme();
   const [expanded, setExpanded] = useState<string>();
@@ -269,12 +270,16 @@ export function MedicaidCard({ asOf, householdId, refreshToken, openProfile, ope
     {!!automatic.length && <>
       <View style={tile.row}>{automatic.map((item) => <PeriodTile key={item.month} item={item}
         expanded={expanded === item.month}
-        onPress={() => setExpanded((old) => old === item.month ? undefined : item.month)} />)}</View>
+        directReview={!!openReview && item.reason === "review_business_loss" && !!item.loss_members?.length}
+        onPress={() => {
+          if (openReview && item.reason === "review_business_loss" && item.loss_members?.length) openReview(item);
+          else setExpanded((old) => old === item.month ? undefined : item.month);
+        }} />)}</View>
       {detail && <PeriodDetail item={detail} />}
       {detail && openRecord && (detail.mileage_missing || (detail.status === 'not_enough_info' &&
         (detail.reason === 'no_income_records' || detail.reason === 'missing_vehicle_mileage'))) &&
         <Button text={detail.mileage_missing || detail.reason === 'missing_vehicle_mileage' ? 'Log mileage' : 'Log income'} variant="line"
-          onPress={() => openRecord(detail.mileage_missing || detail.reason === 'missing_vehicle_mileage' ? 'mileage' : 'income')} />}
+          onPress={() => openRecord(detail.mileage_missing || detail.reason === 'missing_vehicle_mileage' ? 'mileage' : 'income', detail.as_of)} />}
     </>}
     <Text style={styles.mute}>Income estimate only. Not an eligibility decision.</Text>
     {referenceState === 'ID' && <Text accessibilityRole="link" style={styles.label}

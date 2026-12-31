@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { dollars, entryLabel, kinds, monthRecords } from './api';
-import type { Kind, MonthlyRecord, Period, Totals } from './api';
+import type { BenefitsPeriod, Kind, MonthlyRecord, Period, Totals } from './api';
 import { RecordEditor, recordKey } from './RecordEditor';
 import type { RecordEditorMode, RecordChangeHandler } from './RecordEditor';
 import { Button, MileageEstimateNotice, palettes, useTheme } from './ui';
@@ -25,12 +25,20 @@ function AmountBars({ amounts }: { amounts: Totals }) {
   </View>)}</View>;
 }
 
-export function MonthSummary({ title, month, totals, household, period, revision, locked, onChangeRecord, initialKind, openPrint }: {
-  title: string; month: string; totals: Totals; household: number; period: Period; revision?: object; locked: boolean; initialKind?: Kind; openPrint?: () => void;
-  onChangeRecord: RecordChangeHandler;
+export function MonthSummary({ title, month, totals, household, period, revision, locked, onChangeRecord, initialKind, openPrint, reviewPerson, benefits, onReview }: {
+  title: string; month: string; totals?: Totals; household: number; period: Period; revision?: object; locked: boolean; initialKind?: Kind; openPrint?: () => void;
+  reviewPerson?: number; benefits?: BenefitsPeriod; onReview?: () => void; onChangeRecord: RecordChangeHandler;
 }) {
-  const { styles, mode } = useTheme();
+  const { styles, mode, color } = useTheme();
   const card = cards[mode];
+  const review = reviewPerson !== undefined;
+  const tone = review || benefits?.mileage_missing || benefits?.status === "not_enough_info" || benefits?.status === "at_limit" ? "amber"
+    : benefits?.status === "under_limit" ? "green" : benefits?.status === "over_limit" ? "red" : undefined;
+  const badge = tone === "green" ? "✓ Under benchmark" : tone === "red" ? "× Over benchmark"
+    : review ? "Business records to review" : benefits?.reason === "review_business_loss" ? "Review business loss"
+    : benefits?.mileage_missing ? "Mileage missing · estimate only" : benefits?.status === "at_limit" ? "At benchmark" : "Review / no verified estimate";
+  const accent = tone === "green" ? color.success : tone === "red" ? color.error : color.neutral;
+  const background = tone === "green" ? color.successBg : tone === "red" ? color.errorBg : color.neutralBg;
   const [open, setOpen] = useState(!!initialKind);
   const [kind, setKind] = useState<Kind>(initialKind ?? 'income');
   const [records, setRecords] = useState<MonthlyRecord[]>([]);
@@ -50,7 +58,7 @@ export function MonthSummary({ title, month, totals, household, period, revision
       let cursor = start;
       let next: number | null;
       do {
-        const response = await monthRecords(household, month, period, type, cursor);
+        const response = await monthRecords(household, month, period, type, cursor, reviewPerson);
         if (id !== generation.current) return;
         batch.push(...response.records);
         next = response.next_offset;
@@ -71,7 +79,7 @@ export function MonthSummary({ title, month, totals, household, period, revision
     if (!open) return;
     void load(kind, 0, lastLoadedPage.current);
     return () => { generation.current++; };
-  }, [open, kind, revision, household, month, period]);
+  }, [open, kind, revision, household, month, period, reviewPerson]);
   const resetEditor = () => { setSelection(undefined); setNotice(undefined); };
   const resetPage = () => {
     resetEditor();
@@ -84,18 +92,20 @@ export function MonthSummary({ title, month, totals, household, period, revision
     setNotice(message);
     if (message.includes('Use Refresh')) void load(kind, 0, lastLoadedPage.current);
   };
-  return <View style={card.root}>
+  return <View style={[card.root, tone && {borderColor: accent, borderLeftWidth: 5, backgroundColor: background}]}>
     <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} aria-expanded={open} disabled={locked} onPress={toggle} style={card.head}>
       <Text style={styles.label}>{title}</Text><Text style={styles.label}>{open ? 'Hide details' : 'Show details'}</Text>
     </Pressable>
-    <Text style={styles.mute}>Gross {dollars(totals.gross)} · Expenses {dollars(totals.business_expenses)} · Net {dollars(totals.net)}</Text>
-    {totals.mileage_missing && <MileageEstimateNotice period={title} />}
+    {tone && <Text style={[styles.label, {color: accent}]}>{badge}{benefits?.ongoing ? " · So far" : ""}</Text>}
+    {benefits?.reason === "review_business_loss" && onReview && <Button text="Review affected records" variant="line" onPress={onReview} disabled={locked} />}
+    {totals && <Text style={styles.mute}>Gross {dollars(totals.gross)} · Expenses {dollars(totals.business_expenses)} · Net {dollars(totals.net)}</Text>}
+    {totals?.mileage_missing && <MileageEstimateNotice period={title} />}
     {openPrint && <View style={styles.row}>
       <Button text="Printable summary" accessibilityLabel={`Printable summary for ${title}`} variant="line" disabled={locked} onPress={openPrint} />
     </View>}
     {open && <>
-      <AmountBars amounts={totals} />
-      <View style={styles.row}>{kinds.map((type) => <Button key={type} text={names[type]} variant="line"
+      {totals && <AmountBars amounts={totals} />}
+      <View style={styles.row}>{kinds.filter(type => !review || type !== "mileage").map((type) => <Button key={type} text={review && type === "income" ? "Self-employment income" : names[type]} variant="line"
         selected={type === kind} disabled={locked} onPress={() => { if (type !== kind) { resetPage(); setKind(type); } }} />)}</View>
       {notice && <Text style={styles.text} accessibilityRole="alert">{notice}</Text>}
       {records.map((row) => {

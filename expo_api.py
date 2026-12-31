@@ -26,7 +26,7 @@ from web_app import (
 from monthly_details import get_month
 from monthly_statement import get_month_statement
 from weekly_sheet import get_weekly_sheet, recent_source_weeks
-from benefits_snapshot import snapshot
+from benefits_snapshot import period_comparison, snapshot
 from medicaid_limits import STATE_CODES, compare_monthly_income, supported_states
 from medicaid_reference import state_reference
 from security_headers import apply_security_headers
@@ -404,7 +404,13 @@ def create_api(*, owner_preview=False, release: InviteRelease | PublicRelease | 
         with ledger() as conn:
             if not cloud:
                 conn.read_only = True
-            return jsonify(get_month(conn, key(household), month, end, kind, int(offset)))
+            person = request.args.get("person")
+            business_only = request.args.get("business_only", "0")
+            if business_only not in ("0", "1") or (business_only == "1" and kind != "income"):
+                raise InputError("Choose a valid record filter.")
+            return jsonify(get_month(conn, key(household), month, end, kind, int(offset),
+                                     person=key(person) if person is not None else None,
+                                     business_only=business_only == "1"))
 
     @app.get("/api/v1/households/<household>/history/<month>/summary")
     def monthly_statement(household, month):
@@ -423,7 +429,17 @@ def create_api(*, owner_preview=False, release: InviteRelease | PublicRelease | 
         with ledger() as conn:
             if not cloud:
                 conn.read_only = True
-            data = dashboard_data(conn, chosen, start, end, method, rate, owner=g.user_id if cloud else None)
+            benefits = None
+            if consent_enabled and cloud:
+                profile = conn.execute("""
+                    SELECT state, household_size FROM income_optimizer.benefits_household_setup WHERE user_id = %s
+                """, (g.user_id,)).fetchone()
+                if profile and profile["state"]:
+                    def benefits(first, last, ongoing, rows, has_income):
+                        return period_comparison(profile["state"], profile["household_size"],
+                                                 first, last, ongoing, rows, has_income)
+            data = dashboard_data(conn, chosen, start, end, method, rate,
+                                  owner=g.user_id if cloud else None, benefits=benefits)
             if data.get("selected") and (not cloud or conn.execute("""
                 SELECT 1 FROM income_optimizer.households WHERE id=%s AND owner_id=%s
             """, (data["selected"]["id"], g.user_id)).fetchone()):

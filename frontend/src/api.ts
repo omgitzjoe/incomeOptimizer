@@ -16,7 +16,7 @@ export type Dashboard = Partial<Totals> & {
   households: Household[]; selected?: Household; rows?: Person[]; archived_people?: { id: number; name: string }[]; self_person_id?: number | null;
   income?: Entry[]; expenses?: Entry[]; mileage?: Mileage[];
   household_work_miles?: string | null; household_total_miles?: string | null; household_business_use_pct?: string | null;
-  as_of?: string; monthly?: (Totals & { month: string })[]; history_months?: string[];
+  as_of?: string; monthly?: (Totals & { month: string; benefits?: BenefitsPeriod })[]; history_months?: string[];
   previous_month?: Totals & { month: string }; ongoing_month?: string | null; partial_month?: string | null;
   trailing_average?: Totals; year_to_date_average?: Totals;
   vehicle_comparison?: { actual: VehicleTotal; mileage: VehicleTotal | null };
@@ -186,8 +186,12 @@ export function dollars(input?: string | null) {
 }
 
 export type MonthlyRecord = Entry | Mileage;
-export function monthRecords(household: number, month: string, period: Period, kind: Kind, offset = 0) {
+export function monthRecords(household: number, month: string, period: Period, kind: Kind, offset = 0, reviewPerson?: number) {
   const query = new URLSearchParams({ ...period, kind, offset: String(offset) });
+  if (reviewPerson !== undefined) {
+    query.set("person", String(reviewPerson));
+    if (kind === "income") query.set("business_only", "1");
+  }
   return request<{ records: MonthlyRecord[]; next_offset: number | null }>(
     `/households/${household}/history/${month}?${query}`);
 }
@@ -221,7 +225,7 @@ export const readBenefitsHousehold = () => request<BenefitsHousehold>('/benefits
 export const storeBenefitsHousehold = (household_size: string, state: string) =>
   request<BenefitsHousehold>('/benefits/household', { household_size, state });
 
-export type BenefitsPeriod = MedicaidComparison & { as_of: string; ongoing: boolean; amount_below: string | null; mileage_missing?: boolean };
+export type BenefitsPeriod = MedicaidComparison & { as_of: string; ongoing: boolean; amount_below: string | null; mileage_missing?: boolean; loss_members?: {person_id: number; person_name: string}[] };
 export const getAutomaticBenefits = (household: number, asOf: string) =>
   request<{ configured: boolean; periods: BenefitsPeriod[] }>(
     `/households/${household}/benefits/summary?as_of=${encodeURIComponent(asOf)}`);
