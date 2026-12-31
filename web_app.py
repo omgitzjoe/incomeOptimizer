@@ -109,7 +109,7 @@ def recent_entries(conn, household, kind):
     ).fetchall()
 
 
-def dashboard_data(conn, chosen, start, end, method, rate, *, owner=None):
+def dashboard_data(conn, chosen, start, end, method, rate, *, owner=None, benefits=None):
     query = "SELECT id, name FROM income_optimizer.households"
     households = conn.execute(query + " WHERE owner_id=%s ORDER BY id", (owner,)).fetchall() if owner is not None else conn.execute(query + " ORDER BY id").fetchall()
     if not households:
@@ -136,7 +136,7 @@ def dashboard_data(conn, chosen, start, end, method, rate, *, owner=None):
         income=recent_entries(conn, household, "income"),
         expenses=recent_entries(conn, household, "expense"),
         vehicle_comparison=vehicle_comparison(rows, rate),
-        **totals(rows), **time_summary(conn, household, end, applied_rate),
+        **totals(rows), **time_summary(conn, household, end, applied_rate, benefits=benefits),
     )
 
 

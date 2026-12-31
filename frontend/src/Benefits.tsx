@@ -59,7 +59,7 @@ const status = { under_limit: 'Under the benchmark', at_limit: 'At the benchmark
 const pendingReasons: Record<string, string> = {
   no_income_records: 'No income recorded. That is not a zero-income estimate.',
   missing_vehicle_mileage: 'Add household mileage for this month, or enter a manual estimate.',
-  review_business_loss: 'A recorded business loss needs review. Enter a manual estimate if you know the countable amount.',
+  review_business_loss: 'Recorded business costs exceed self-employment income for a member. Review the entries; a genuine loss is not necessarily an error.',
   review_negative_income: 'Negative income needs review. Enter a manual estimate if you know the countable amount.',
   no_verified_limit: 'No verified limit for this month.',
   unsupported_program: 'No ACA adult expansion benchmark for this state.',
@@ -80,15 +80,16 @@ function displayMonth(item: BenefitsPeriod) {
 
 function PeriodTile({ item, expanded, onPress }: { item: BenefitsPeriod; expanded: boolean; onPress: () => void }) {
   const { color } = useTheme();
-  const under = item.status === 'under_limit';
-  const over = item.status === 'over_limit';
-  const mark = under ? '✓' : over ? '×' : item.status === 'at_limit' ? '=' : '…';
+  const comparison = item.review_estimate ?? item;
+  const under = comparison.status === 'under_limit';
+  const over = comparison.status === 'over_limit';
+  const mark = under ? '✓' : over ? '×' : comparison.status === 'at_limit' ? '=' : '…';
   const accent = under ? color.success : over ? color.error : color.neutral;
   const background = under ? color.successBg : over ? color.errorBg : color.neutralBg;
-  const amount = under ? dollars(item.amount_below) + ' under' : over ? dollars(item.amount_over) + ' over'
-    : item.status === 'at_limit' ? 'At limit' : (pendingLabels[item.reason] ?? 'No estimate');
+  const amount = under ? dollars(comparison.amount_below) + ' under' : over ? dollars(comparison.amount_over) + ' over'
+    : comparison.status === 'at_limit' ? 'At limit' : (pendingLabels[comparison.reason] ?? 'No estimate');
   return <Pressable onPress={onPress} accessibilityRole="button"
-    accessibilityLabel={displayMonth(item) + ', ' + amount + (item.ongoing ? ' so far' : '') + (item.mileage_missing ? ', zero vehicle deduction assumed for missing household mileage' : '')}
+    accessibilityLabel={displayMonth(item) + ', ' + amount + (item.ongoing ? ' so far' : '') + (item.mileage_missing ? ', zero vehicle deduction assumed for missing household mileage' : '') + (item.review_estimate ? ', estimate excludes unresolved business losses' : '')}
     accessibilityState={{ expanded }} aria-expanded={expanded}
     style={({ pressed }) => [tile.card, { backgroundColor: background, borderColor: expanded ? accent : color.border,
       opacity: pressed ? 0.8 : 1 }]}>
@@ -100,8 +101,7 @@ function PeriodTile({ item, expanded, onPress }: { item: BenefitsPeriod; expande
       <Text accessible={false} style={[tile.mark, { color: accent, backgroundColor: color.surface }]}>{mark}</Text>
       <Text style={[tile.amount, { color: accent }]}>{amount}</Text>
     </View>
-    <Text style={{ fontSize: 12, color: color.mute }}>{item.ongoing ? 'So far' : 'Full month'}</Text>
-    {item.mileage_missing && <Text style={{fontSize:12,color:color.neutral}}>Household mileage missing · $0 vehicle deduction</Text>}
+    <Text style={{ fontSize: 12, color: color.mute }}>{item.ongoing ? 'So far' : 'Full month'}{item.review_estimate ? ' · Loss offset excluded' : ''}</Text>
   </Pressable>;
 }
 
@@ -160,16 +160,18 @@ function StateIncomeReference({ state }: { state: string }) {
 
 function PeriodDetail({ item }: { item: BenefitsPeriod }) {
   const { styles, color } = useTheme();
+  const comparison = item.review_estimate ?? item;
   return <View style={[tile.detail, { borderColor: color.border, backgroundColor: color.tint }]}>
     <Text style={styles.label}>{displayMonth(item)} · {item.month}</Text>
     <View style={tile.metrics}>
-      {item.monthly_income !== null && <View style={tile.metric}><Text style={styles.mute}>Recorded estimate</Text>
-        <Text style={styles.label}>{dollars(item.monthly_income)}</Text></View>}
+      {comparison.monthly_income !== null && <View style={tile.metric}><Text style={styles.mute}>Recorded estimate</Text>
+        <Text style={styles.label}>{dollars(comparison.monthly_income)}</Text></View>}
       {item.monthly_limit !== null && <View style={tile.metric}><Text style={styles.mute}>{item.limit_basis === 'fpl_benchmark' ? 'Monthly benchmark' : 'Monthly limit'}</Text>
         <Text style={styles.label}>{dollars(item.monthly_limit)}</Text></View>}
       {item.ongoing && <View style={tile.metric}><Text style={styles.mute}>Through</Text><Text style={styles.label}>{item.as_of}</Text></View>}
     </View>
-    {item.status === 'not_enough_info' && <Text style={styles.text}>
+    {item.review_estimate && <Text style={styles.mute}>Estimate excludes unresolved business-loss offsets. Review the affected records below.</Text>}
+    {item.status === 'not_enough_info' && !item.review_estimate && <Text style={styles.text}>
       {pendingReasons[item.reason] || 'Not enough information to compare.'}
     </Text>}
     {item.mileage_missing && <Text style={styles.mute}>Missing or zero household mileage for {item.month}: $0 vehicle deduction assumed. Other business expenses still count.</Text>}
@@ -192,10 +194,10 @@ const tile = StyleSheet.create({
   metric: { flexGrow: 1, minWidth: 92 },
 });
 
-export function MedicaidCard({ asOf, householdId, refreshToken, openProfile, openRecord }: {
-  asOf: string; householdId?: number; refreshToken?: object; openProfile: () => void; openRecord?: (kind: "income" | "mileage") => void;
+export function MedicaidCard({ asOf, householdId, refreshToken, openProfile, openRecord, openReview }: {
+  asOf: string; householdId?: number; refreshToken?: object; openProfile: () => void; openRecord?: (kind: "income" | "mileage", asOf: string) => void; openReview?: (period: BenefitsPeriod) => void;
 }) {
-  const { styles } = useTheme();
+  const { styles, color } = useTheme();
   const [expanded, setExpanded] = useState<string>();
   const [edit, setEdit] = useState(false);
   const [month, setMonth] = useState(asOf.slice(0, 7));
@@ -271,10 +273,20 @@ export function MedicaidCard({ asOf, householdId, refreshToken, openProfile, ope
         expanded={expanded === item.month}
         onPress={() => setExpanded((old) => old === item.month ? undefined : item.month)} />)}</View>
       {detail && <PeriodDetail item={detail} />}
-      {detail && openRecord && (detail.mileage_missing || (detail.status === 'not_enough_info' &&
-        (detail.reason === 'no_income_records' || detail.reason === 'missing_vehicle_mileage'))) &&
-        <Button text={detail.mileage_missing || detail.reason === 'missing_vehicle_mileage' ? 'Log mileage' : 'Log income'} variant="line"
-          onPress={() => openRecord(detail.mileage_missing || detail.reason === 'missing_vehicle_mileage' ? 'mileage' : 'income')} />}
+      {automatic.some(item => item.mileage_missing || item.reason === 'review_business_loss' || item.reason === 'no_income_records' || item.reason === 'missing_vehicle_mileage') && <View style={{gap: 6, padding: 10, borderRadius: 12, backgroundColor: color.neutralBg}}>
+        <Text style={styles.label}>Items to review</Text>
+        {automatic.map(item => <View key={item.month} style={{gap: 4}}>
+          {item.reason === 'review_business_loss' && openReview && !!item.loss_members?.length && <>
+            <Text style={styles.mute}>{item.month} · {item.loss_members.map(member => member.person_name).join(', ')} · Business loss</Text>
+            <Button text={'Review business loss · ' + item.month} variant="line" onPress={() => openReview(item)} />
+          </>}
+          {(item.mileage_missing || item.reason === 'missing_vehicle_mileage') && <>
+            <Text style={styles.mute}>Household mileage missing · $0 vehicle deduction</Text>
+            {openRecord && <Button text={'Log mileage · ' + item.month} variant="line" onPress={() => openRecord('mileage', item.as_of)} />}
+          </>}
+          {item.reason === 'no_income_records' && openRecord && <Button text={'Log income · ' + item.month} variant="line" onPress={() => openRecord('income', item.as_of)} />}
+        </View>)}
+      </View>}
     </>}
     <Text style={styles.mute}>Income estimate only. Not an eligibility decision.</Text>
     {referenceState === 'ID' && <Text accessibilityRole="link" style={styles.label}

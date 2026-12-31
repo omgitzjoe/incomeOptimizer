@@ -1,12 +1,12 @@
 import { CalendarDateField } from './CalendarDateField';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentProps, ComponentRef } from 'react';
 import { ActivityIndicator, AppState, Linking, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
   acceptPreviewNotice, getPreviewNotice, getAccountDeletionStatus, onAccountDeletionPending, setApiAccountIdentity, PossibleDuplicateExpense, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, changePerson, renamePerson, remove, update,
 } from './api';
-import type { AccountDeletionStatus, Dashboard, Kind, Mileage, Period, Person, Reminder, Totals, VehicleTotal } from './api';
+import type { AccountDeletionStatus, BenefitsPeriod, Dashboard, Kind, Mileage, Period, Person, Reminder, Totals, VehicleTotal } from './api';
 import { Challenge } from './TurnstileChallenge';
 import { auth, createRecoveryAuth, emailCodeLength, existingAccountsOnly, turnstileSiteKey, socialProviders, takeSocialCallback } from './auth';
 import type { SocialProvider } from './auth';
@@ -506,6 +506,8 @@ function AppShell({ signOut, accountError, accountId, deletionEnabled, onDeletio
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const [tutorialDone, setTutorialDone] = useState(() => tutorialSeen(tutorialKey));
   const [historyFocus, setHistoryFocus] = useState<SavedRecord>();
+  const [businessReview, setBusinessReview] = useState<BenefitsPeriod>();
+  const reviewPeriod = useMemo<Period | undefined>(() => businessReview && ({start:businessReview.month + "-01", end:businessReview.as_of, vehicle_method:"actual", rate:""}), [businessReview]);
   const [printMonth, setPrintMonth] = useState<string>();
   const [historyMode, setHistoryMode] = useState<'monthly' | 'weekly'>('monthly');
   const [kind, setKind] = useState<Kind>('income');
@@ -627,9 +629,28 @@ function AppShell({ signOut, accountError, accountId, deletionEnabled, onDeletio
     return () => subscription.remove();
   }, [tab, household?.id, applied]);
   const selectTab = (next: Tab) => {
-    setTab(next); setHistoryFocus(undefined); setDuplicateExpense(undefined); setRecentEditor(undefined); setPendingPerson(undefined); setRenaming(undefined); setShowRemoved(false); setMessage(undefined);
+    setTab(next); setHistoryFocus(undefined); setBusinessReview(undefined); setDuplicateExpense(undefined); setRecentEditor(undefined); setPendingPerson(undefined); setRenaming(undefined); setShowRemoved(false); setMessage(undefined);
     scroll.current?.scrollTo({ y: 0, animated: false });
     if (['Overview', 'View History', 'Log a record'].includes(next)) refreshVisible();
+  };
+
+  const openBusinessReview = (period: BenefitsPeriod) => {
+    selectTab("View History");
+    setHistoryMode("monthly");
+    setBusinessReview(period);
+  };
+
+  const logReviewIncome = (period: BenefitsPeriod, personId: number) => {
+    if (!people.some(row => row.person_id === personId)) return;
+    if (amount || note || expenseTag || work || total) {
+      selectTab('Log a record');
+      tell('Finish your current draft first, then reopen the business review.');
+      return;
+    }
+    clear();
+    setKind('income'); setFilterKind('income'); setCategory('gig');
+    setPersonId(personId); setDate(period.as_of);
+    selectTab('Log a record');
   };
 
   const showTutorial = () => {
@@ -830,11 +851,11 @@ function AppShell({ signOut, accountError, accountId, deletionEnabled, onDeletio
         </Panel>}
         {tab === 'Overview' && <>
         <MedicaidCard key={'medicaid:' + (household?.id ?? 'default')} asOf={currentDate()} householdId={household?.id} refreshToken={data}
-          openProfile={() => selectTab('Profile')} openRecord={(recordKind) => {
+          openProfile={() => selectTab('Profile')} openReview={openBusinessReview} openRecord={(recordKind, asOf) => {
             if (!amount && !note && !expenseTag && !work && !total) {
               setKind(recordKind); setFilterKind(recordKind);
               if (recordKind === 'income') setCategory('paycheck');
-              setDate(currentDate());
+              setDate(asOf);
             }
             startRealRecord();
           }} />
@@ -1020,7 +1041,22 @@ function AppShell({ signOut, accountError, accountId, deletionEnabled, onDeletio
           </>}
         </>}
 
-        {household && tab === 'View History' && <Panel>
+        {household && tab === 'View History' && businessReview && reviewPeriod && <Panel>
+          <Heading>Review business records · {monthLabel(businessReview.month)}</Heading>
+          <Text style={styles.text}>The estimate found business expenses greater than self-employment income. Check for missing income or incorrect costs. A real loss does not require changing accurate records.</Text>
+          <Text style={styles.mute}>Only affected household members and the records for this month are shown. Return to Overview to see the recalculated estimate.</Text>
+          <Button text="Back to Medicaid check" variant="line" disabled={busy} onPress={() => selectTab('Overview')} />
+          <Button text="View all monthly history" variant="line" disabled={busy} onPress={() => setBusinessReview(undefined)} />
+          {(businessReview.loss_members || []).map(member => <View key={household.id + ':' + businessReview.month + ':' + member.person_id} style={{gap: 6}}>
+            <MonthSummary
+            title={member.person_name} month={businessReview.month} household={household.id}
+            period={reviewPeriod}
+            reviewPerson={member.person_id} initialKind="expense" revision={data} locked={busy}
+            onChangeRecord={(recordKind, action, fields) => changeHistoryRecord(undefined, recordKind, action, fields)} />
+            <Button text={"Log self-employment income for " + member.person_name} variant="line" disabled={busy || !people.some(row => row.person_id === member.person_id)} onPress={() => logReviewIncome(businessReview, member.person_id)} />
+          </View>)}
+        </Panel>}
+        {household && tab === 'View History' && !businessReview && <Panel>
           <View style={styles.row}>
             <Button text="Monthly view" variant="line" selected={historyMode === 'monthly'} onPress={() => setHistoryMode('monthly')} />
             <Button text="Spreadsheet view" variant="line" selected={historyMode === 'weekly'} onPress={() => setHistoryMode('weekly')} />
@@ -1028,6 +1064,7 @@ function AppShell({ signOut, accountError, accountId, deletionEnabled, onDeletio
           {historyMode === 'weekly' ? <WeeklySheet key={household.id} household={household.id}
             people={people} initialYear={spreadsheetYear(historyFocus?.date ?? initialPeriod.end)} revision={data} /> : <>
           <Heading>Monthly history</Heading>
+          {historyMonths.some(row => row.benefits) && <Text style={styles.mute}>Colors compare recorded income with the saved state and household size, using actual business expenses. Green: under; orange: at limit or no estimate; red: over. Review items appear separately. Not an eligibility decision.</Text>}
           {historyMonths.length ? <Text style={styles.mute}>Monthly ledger figures through {data?.as_of}, using recorded expenses.</Text>
             : <Text style={styles.mute}>No records in this period.</Text>}
           {historyMonths.slice().reverse().sort((a, b) => {
@@ -1036,6 +1073,7 @@ function AppShell({ signOut, accountError, accountId, deletionEnabled, onDeletio
           }).map((row) => <MonthSummary
             key={household.id + ':' + row.month + ':' + JSON.stringify(applied) + (row.month === historyFocus?.date.slice(0, 7) ? ':' + historyFocus.kind : '')}
             initialKind={row.month === historyFocus?.date.slice(0, 7) ? historyFocus.kind : undefined}
+            benefits={row.benefits} onReview={row.benefits?.loss_members?.length ? () => openBusinessReview(row.benefits!) : undefined}
             openPrint={() => setPrintMonth(row.month)}
             household={household.id} period={applied} month={row.month} totals={row} revision={data} locked={busy}
             onChangeRecord={(recordKind, action, fields) => changeHistoryRecord(row.month, recordKind, action, fields)}

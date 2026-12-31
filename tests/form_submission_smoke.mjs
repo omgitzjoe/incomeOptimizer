@@ -75,6 +75,62 @@ async function authTest() {
   assert.deepEqual(errors,[]);
   await page.close();
 }
+async function businessReviewTest() {
+  const page = await browser.newPage();
+  await page.clock.install({time:new Date(today+'T12:00Z')});
+  const {button, see} = controls(page);
+  const loss={month,as_of:today,ongoing:true,status:'not_enough_info',reason:'review_business_loss',
+    monthly_income:null,monthly_limit:'1836.00',amount_below:null,amount_over:null,source_url:null,effective_month:null,
+    loss_members:[{person_id:2,person_name:'Review member'}], review_estimate:{status:'under_limit',monthly_income:'100.00',monthly_limit:'1836.00',amount_below:'1736.00',reason:''}};
+  const under={...loss,month:'2026-11',as_of:'2026-11-30',ongoing:false,status:'under_limit',reason:'',loss_members:[],review_estimate:null,monthly_income:'100.00',amount_below:'1736.00'};
+  const over={...under,month:'2026-10',as_of:'2026-10-31',status:'over_limit',monthly_income:'2000.00',amount_over:'164.00',amount_below:null};
+  const requestFilters=[];
+  const record={id:99,entry_date:today,note:'',tag:'Review expense',kind:'work',amount:'200.00',person:'Review member'};
+  const gig={id:98,entry_date:today,note:'Review gig',kind:'gig',amount:'100.00',person:'Review member'};
+  await page.route('**/*',async route=>{
+    const url=new URL(route.request().url());
+    if (url.origin!==demo) return route.abort();
+    if (!url.pathname.startsWith('/api/v1/')) return route.continue();
+    const path=url.pathname.slice('/api/v1'.length);
+    if(path==='/dashboard') {
+      const d=dashboard([baseRecord],[]);
+      d.rows.push({...d.rows[0],person_id:2,person_name:'Review member'});
+      d.monthly=[over,under,loss].map(b=>({...totals([baseRecord],[]),month:b.month,benefits:b}));
+      d.history_months=d.monthly.map(m=>m.month);
+      return route.fulfill({json:d});
+    }
+    if(path==='/benefits/household') return route.fulfill({json:{enabled:true,state:'ID',household_size:1,verified_states:['ID']}});
+    if(path==='/households/1/benefits/summary') return route.fulfill({json:{configured:true,periods:[under,loss]}});
+    if(path==='/households/1/reminders') return route.fulfill({json:{enabled:true,reminders:[]}});
+    if(path==='/households/1/history/'+month){
+      const kind=url.searchParams.get('kind');
+      requestFilters.push([url.searchParams.get('person'),kind,url.searchParams.get('business_only'),url.searchParams.get('end')]);
+      return route.fulfill({json:{records:kind==='expense'?[record]:[gig],next_offset:null}});
+    }
+    return route.fulfill({status:404,json:{}});
+  });
+  await page.goto(demo);
+  await button('This month, $1,736.00 under so far, estimate excludes unresolved business losses').waitFor();
+  await button('Review business loss · 2026-12').click();
+  await see('Review business records · December 2026');
+  await see('Review member');
+  await see('Review expense · $200.00');
+  await button('Self-employment income').click();
+  await see('Review gig · $100.00');
+  assert.ok(requestFilters.some(([person,kind,filter,end])=>person==='2'&&kind==='expense'&&filter===null&&end===today));
+  assert.ok(requestFilters.some(([person,kind,filter,end])=>person==='2'&&kind==='income'&&filter==='1'&&end===today));
+  await button('View all monthly history').click();
+  await see('Net income');
+  await see('Gross $100.00 · Business expenses $0.00');
+  await see('✓ Under benchmark');
+  await see('× Over benchmark');
+  await button('Review affected records').click();
+  await see('Review business records · December 2026');
+  await button('Back to Medicaid check').click();
+  await button('This month, $1,736.00 under so far, estimate excludes unresolved business losses').waitFor();
+  await page.close();
+}
+
 async function ledgerTest() {
   const page = await browser.newPage({viewport:{width:360,height:840}});
   await page.clock.install({time:new Date(today+'T12:00Z')});
@@ -273,5 +329,6 @@ async function ledgerTest() {
 try {
   await authTest();
   await ledgerTest();
+  await businessReviewTest();
   console.log('Keyboard sign-in, reset, verification, signup, record/edit/profile saves, repeat protection and refreshed totals passed.');
 } finally { await browser.close(); }

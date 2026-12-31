@@ -81,7 +81,7 @@ def shift_month(day, step):
     return date(year, month + 1, 1)
 
 
-def time_summary(conn, household, end, rate, today=None):
+def time_summary(conn, household, end, rate, today=None, benefits=None):
     # Don't dilute an in-progress year's averages with future months.
     today = today or date.today()
     as_of = min(end, today)
@@ -114,18 +114,27 @@ def time_summary(conn, household, end, rate, today=None):
         WITH active_people AS (
             SELECT id FROM income_optimizer.people WHERE household_id = %s AND NOT archived
         ), recorded AS (
-            SELECT i.received_on AS recorded_on FROM income_optimizer.income_entries i
+            SELECT i.received_on AS recorded_on, true AS is_income FROM income_optimizer.income_entries i
             JOIN active_people p ON p.id = i.person_id WHERE i.received_on BETWEEN %s AND %s
             UNION ALL
-            SELECT e.paid_on FROM income_optimizer.expense_entries e
+            SELECT e.paid_on, false FROM income_optimizer.expense_entries e
             JOIN active_people p ON p.id = e.person_id WHERE e.paid_on BETWEEN %s AND %s
             UNION ALL
-            SELECT m.week_ending FROM income_optimizer.mileage_weeks m
+            SELECT m.week_ending, false FROM income_optimizer.mileage_weeks m
             JOIN active_people p ON p.id = m.person_id WHERE m.week_ending BETWEEN %s AND %s
         )
-        SELECT DISTINCT date_trunc('month', recorded_on::timestamp)::date AS month FROM recorded
+        SELECT date_trunc('month', recorded_on::timestamp)::date AS month, bool_or(is_income) AS has_income
+        FROM recorded GROUP BY 1
     """, (household, initial, as_of, initial, as_of, initial, as_of)).fetchall()
-    months = [{"month": name, **totals(calculate_rows(grouped[name], rate))} for name in names]
+    income_months = {row["month"].isoformat()[:7]: row["has_income"] for row in recorded_months}
+    months = []
+    for name, first, last in periods:
+        calculated = calculate_rows(grouped[name], rate)
+        item = {"month": name, **totals(calculated)}
+        if benefits and name in income_months:
+            actual = calculated if rate is None else calculate_rows(grouped[name], None)
+            item["benefits"] = benefits(first, last, first == today.replace(day=1), actual, income_months[name])
+        months.append(item)
     ytd = months[-as_of.month:]
 
     def average(items):
