@@ -128,3 +128,81 @@ This did not establish the protected hosted UI route end to end: the protected
 QA build could not be entered through the available access path. The prior
 isolated real-Auth browser test verifies that UI locally. Do not misstate this
 as a complete hosted browser test.
+
+
+## Cloud setup reference (empty project only)
+
+Use a dedicated Supabase project with MFA on its owner account. The app has ordinary user sessions and no app-wide administrator role.
+
+1. For a new, empty project only, apply `db/schema.sql` as the database owner. Create a dedicated `income_cloud` login with a unique generated password, no privileged role memberships and no ownership of application objects. Then apply the ordered cloud migrations listed in `tests/fixture_schema.py` (excluding the initial schema already applied), as the database owner. The public runtime additionally uses `db/public_runtime.sql` under the separately approved release configuration. Skip the demo seed. Keep `income_optimizer` out of Supabase's exposed Data API schemas.
+2. Enable email confirmation, configure production SMTP, and put `{{ .Token }}` in both the **Confirm signup** and **Reset password** templates so account confirmation and password recovery use codes. Routine sign-in uses email/password. Set the email OTP lifetime to 600 seconds and configure Auth rate limits. Match the project’s Email OTP length with `EXPO_PUBLIC_SUPABASE_EMAIL_CODE_LENGTH` at build time (default: 6; for the UrbanHustler project use 8). Disable anonymous Auth. The app verifies sessions against Supabase Auth and creates the user's private household on first sign-in. Independent linked-account invites are not implemented.
+3. Set the API environment below. Supply the database connection string from your host's secret store, and use the Supabase database CA and a hostname that matches the certificate. Enable SSL enforcement for PostgreSQL in Supabase. The API requires certificate-verified TLS and checks that it is using the restricted role with row-level security active.
+
+   | Variable | Value |
+   |---|---|
+   | `INCOME_EXPO_CLOUD` | `1` |
+   | `SUPABASE_URL` | `https://<project-ref>.supabase.co` |
+   | `SUPABASE_PUBLISHABLE_KEY` | Project publishable key |
+   | `INCOME_APP_HOST` | Public API/web hostname, without a scheme or port |
+   | `INCOME_DATABASE_URL` | Restricted PostgreSQL login connection string |
+   | `INCOME_DATABASE_CA` | Path to the database CA certificate |
+
+4. Build the Expo app with `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` set to the same project. Set `EXPO_PUBLIC_API_URL` to the public HTTPS origin for native builds. The web build uses the same origin as its Flask API. Start `python expo_api.py` behind an HTTPS reverse proxy that preserves the public Host header and forwards to loopback port 5051. Cloud sessions currently live in memory; a full app restart or page reload requires signing in again.
+
+### Owner-only persistence test
+
+Use a separate test ledger or the empty project with fictional data only. Do not import old financial records.
+
+1. Build with `EXPO_PUBLIC_EXISTING_ACCOUNTS_ONLY=1` in addition to the cloud settings above. This is a user-interface setting, not the access restriction.
+2. Set `INCOME_PREVIEW_OWNER_ID` to the UUID of the existing, confirmed Supabase test account. Only store it in the host’s environment, not in Git or the frontend. Start the **owner-preview** factory, not the regular cloud factory. Locally run `waitress-serve --listen=127.0.0.1:5051 --call expo_api:create_owner_preview` behind a private HTTPS proxy preserving the trusted host. A hosted preview should additionally require access at the host before presenting the sign-in page.
+3. `/healthz` is liveness only. Verify that signed-out ledger requests get 401 and a different valid account gets 403. Sign in as the owner, first add a fictional gig source, then enter a fictional $20 gig payment, then close the tab and sign in again. Confirm a single $20 entry and remove it. Verify it stays removed after another reload. A real Postgres connection must use the restricted role and certificate verification.
+
+Keep production credentials and data out of GitHub and CI. Legacy household membership does not grant another account access to raw records or writes. Monthly-total sharing and independent account invitations require a separate interface and authorization review. Run the suite locally against a **disposable** PostgreSQL instance with a user allowed to create test databases and roles:
+
+```sh
+python tests/run_suite.py
+cd frontend
+npm ci
+npm run typecheck
+npm run build:web
+npm run build:android
+```
+
+GitHub Actions runs these checks on pull requests and pushes to `main`, including the browser suites against mocked services and a disposable real PostgreSQL database. See the developer test guide for commands covering printable reports, retry after commit and other edge cases. Auth is stubbed using fictional accounts. Contributors can fork the repository, open issues, or submit a pull request; only authorized maintainers can merge. Never include personal financial records or credentials in contributions. Before going live, verify code delivery for new and returning users and confirm the hosted database connection works with TLS verification.
+
+
+### Protected Vercel owner preview
+
+Use the separate owner-preview project with Deployment Protection / Vercel
+Authentication on its immutable preview URL. Scope cloud settings and
+`INCOME_PREVIEW_OWNER_ID` to Preview; set `INCOME_VERCEL_PREVIEW=1`.
+Vercel provides `VERCEL_URL`; provide the database CA as
+`INCOME_DATABASE_CA_PEM` rather than a local CA file. The preview uses
+the restricted, certificate-verified session-pooler connection. Production
+access belongs to the separately configured public release, not this project.
+Verify signed-out hosting denial before connecting fictional test data, then
+verify API owner authorization as described above.
+
+To enable the versioned preview notice on an existing preview, first ensure
+`db/preview_consent.sql`, `db/benefits_household_state.sql` and
+`db/benefits_review_dismissals.sql` are applied, then enable
+`INCOME_PREVIEW_CONSENT=1` only for that preview. Never replay completed
+migrations against a live database. Account deletion is separate.
+
+Optional browser OAuth requires Google and/or GitHub configured in Supabase,
+the exact approved HTTPS app origin (including the trailing slash) in the
+redirect allowlist, and `EXPO_PUBLIC_AUTH_PROVIDERS=google,github` at build
+time. Provider secrets stay in Supabase; the owner-preview app still restricts
+the original account. Native uses email/password. Public release Auth settings
+remain subject to the stricter configured gate.
+
+### Historical migrations and scheduled review
+
+Retain migration scripts for older database installations. The
+`db/gig_payment_breakdown.sql` upgrade is historical and must not be rerun on
+a fresh database initialized from the current schema. Schedule the Sunday
+review separately using `db/schedule_sunday_reminder_check.sql` only after
+verifying the preceding recurrence migrations and approved database job.
+The established owner preview checks at 9 a.m. Mountain Sunday and stores an
+aggregate; the database does not send direct push notifications. Dismissal of
+an expected entry pauses that occurrence without altering financial records.

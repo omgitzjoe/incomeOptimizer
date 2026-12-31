@@ -1,14 +1,14 @@
 # Income Optimizer — Software Requirements Specification (SRS)
 
-**Scope:** Owner-preview ledger, web and Android launcher
-**Status:** Implementation baseline; public release is not yet approved
+**Scope:** Hosted ledger, web and native Android app
+**Status:** Implementation baseline; public web and Android internal testing
 **Companion document:** [Software Design Description](SDD.md)
 
 ## 1. Purpose and scope
 
 Income Optimizer helps people with varied incomes, including wage earners and gig workers, keep track of money received, business expenses, and mileage. It gives households a useful record of income and an estimate of income against available adult Medicaid standards. It is a recordkeeping and planning tool, not a benefits application, tax return, or eligibility determination.
 
-The supported hosted experience is the Expo web application, also accessible through an Android launcher. A separate local demo, local Flask browser app and command-line report utility support development and experimentation.
+The hosted experience is the Expo web application and native Android app using the same secure API. A separate local demo, local Flask browser app and command-line report utility support development and experimentation.
 
 ## 2. Users and access
 
@@ -16,7 +16,7 @@ The supported hosted experience is the Expo web application, also accessible thr
 - **Household member:** a named person in that ledger, not necessarily a separate account. The owner may add, rename, archive, and restore other members.
 - **Maintainer:** tests fictional fixtures and deploys approved code using restricted configuration.
 
-The hosted preview is restricted by both the hosting platform and application account checks. Independent account invitations and monthly-total-only sharing between linked accounts are desired future capabilities, not available preview features. A named ledger member does not have separate login credentials by virtue of being added to a household.
+The separate owner preview remains restricted by both hosting and account checks. The public release requires verified email, current terms acceptance and private account authorization. Independent account invitations and monthly-total-only sharing between linked accounts are desired future capabilities, not available preview features. A named ledger member does not have separate login credentials by virtue of being added to a household.
 
 ## 3. Functional requirements
 
@@ -44,6 +44,7 @@ The hosted preview is restricted by both the hosting platform and application ac
 | REP-04 | Let users inspect monthly totals and read-only weekly spreadsheet summaries. | History expands months into associated records, and spreadsheet view filters by year/member, with income source and expense category/tag detail columns and year totals. Monthly statements show actual income/cost/mileage records and date cutoff, printable or savable as PDF via the browser. Collapsed monthly history emphasizes net income above gross and expenses, and labels income benchmark status with green (under), orange (no estimate or at limit), or red (over), using current saved household settings. A separate business-loss review item opens the affected month and member’s self-employment income and business costs, with edit and add-income actions; it never changes records automatically. |
 | BEN-01 | Compare last month and current month-to-date income against applicable adult Medicaid income standards. | One expandable pair of comparison tiles is visible on Overview only. It reports amount under/over or insufficient information and labels the effective date, source, and published-state vs federal-benchmark basis. It does not interpret missing income as zero or infer eligibility. |
 | BEN-02 | Permit a separate manual income comparison and access to state-reference metrics. | All 50 states and DC are selectable. Adult-expansion estimates are limited to supported jurisdictions/months; unsupported data remains unavailable. A manual comparison does not modify ledger totals. |
+| BEN-03 | Let an account dismiss and restore reviewed monthly alerts without writing ledger records. | Dismissal persists for that account and matching review token; restore reopens it. New months and changed business-loss details may require new review. Benchmark colors and amounts stay independent of dismissal. |
 | REM-01 | Define recurring expected income, expense or mileage records for individual household members. | Profile accepts weekly, every two weeks, monthly, every three months, every six months or yearly expectations without requiring a due date. Income and expense rules require a saved source in the chosen category, using the same canonical label for review and Sunday matching. |
 | REM-02 | Check opted-in expected entries on Sunday. | Review looks back one cadence through Saturday using real dates, including previously logged records. Later real records can clear a notice. “Not needed this time” skips one interval without creating fictitious records. Native push is not part of this preview. |
 | UI-01 | Provide a short, fictional first-use tutorial and replay in Profile. | Practice covers source selection, logging a fictional payment, opening source/week details, and reviewing summaries. It performs no source or financial mutations and opens the real entry form without sample amounts. |
@@ -71,13 +72,13 @@ The hosted preview is restricted by both the hosting platform and application ac
 | UX-01 | Support phone and desktop browser layouts, actionable errors, accessible buttons/inputs and minimal visual clutter. | Browser tests at narrow and wide widths including date selection, form submission, source/week expansion and tutorial. No universal accessibility certification is claimed. |
 | PERF-01 | Keep initial recent activity compact; fetch individual populated-week and monthly records in bounded pages rather than materializing all transaction detail at once. | API and browser paging tests. |
 | MAINT-01 | Maintain reproducible tests with fictional data and CI for PRs and main updates. | Database/API suite, TypeScript checks, web/Android bundle builds and scripted browser regressions. |
-| DEP-01 | The Android launcher opens the same protected web application, using HTTPS and its normal login. | Verify APK signature, package ID, minimum SDK, exact intended deployment URL and owner-preview access controls. |
+| DEP-01 | The native Android and web app use the same hosted HTTPS API and support email/password sign-in. | Verify package ID, signing identity, supported SDK, intended stable API origin and account isolation. |
 
 ## 6. Release acceptance and exclusions
 
-Before a preview release, run the regression suites in [SDD §8](SDD.md#8-verification-and-release), review migration effects against disposable records, verify protected hosted access and refresh the installable launcher if its target deployment URL changes. Account isolation tests use fixtures; a signed-in device smoke test is a separate release check.
+Before a preview release, run the regression suites in [SDD §8](SDD.md#8-verification-and-release), review migration effects against disposable records, verify protected hosted access and build and verify the current native release candidate for Android changes. Account isolation tests use fixtures; a signed-in device smoke test is a separate release check.
 
-Out of scope for the current preview: public self-service onboarding, independent linked-household invites, native phone push, document storage or transmission, integration with benefits agencies, tax filing, automatic determination of Medicaid eligibility, and offline synchronization. Public distribution requires finalizing the privacy notice/operator details, verified hosted email delivery, a deletion-fulfillment rehearsal, hosted security configuration, and a separate public beta/release review. The private preview remains restricted.
+Out of scope for the current implementation: independent linked-household invites, native phone push, document storage or transmission, integration with benefits agencies, tax filing, automatic determination of Medicaid eligibility, and offline synchronization. Public web distribution requires reviewed policies, verified email delivery, deletion and recovery procedures, hosted security configuration and release checks. Google Play production access requires additional testing and approval. The private preview remains restricted.
 
 
 ### Release acceptance criteria

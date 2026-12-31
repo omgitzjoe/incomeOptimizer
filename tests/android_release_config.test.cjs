@@ -53,7 +53,7 @@ test('store build refuses missing or unsafe environment', () => {
 test('store package is separate from preview APK and disables Android backup', () => withEnv(release, () => {
   const result=readConfig({config:base});
   assert.equal(result.android.package,'com.incomeoptimizer.app');
-  assert.equal(result.android.versionCode,24);
+  assert.equal(result.android.versionCode,25);
   assert.equal(result.android.allowBackup,false);
   assert.ok(result.android.blockedPermissions.includes('android.permission.READ_EXTERNAL_STORAGE'));
 }));

@@ -3,7 +3,7 @@
 from datetime import date, timedelta
 from decimal import Decimal
 from psycopg import sql
-from web_app import ENTRY_TABLES, InputError
+from ledger_records import ENTRY_TABLES, InputError
 
 PAGE_SIZE = 40
 

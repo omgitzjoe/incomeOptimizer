@@ -6,6 +6,7 @@ on:
       - 'tests/android_release_config.test.cjs'
       - 'tests/native_challenge.test.mjs'
       - 'tests/printable_html.test.mjs'
+      - 'tests/ledger_presentation.test.mjs'
       - '.github/workflows/android-native-fixture.yml'
   workflow_dispatch:
     inputs:
@@ -52,7 +53,7 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: npm ci
-      - run: node --test ../tests/android_release_config.test.cjs ../tests/printable_html.test.mjs ../tests/native_challenge.test.mjs
+      - run: node --test ../tests/ledger_presentation.test.mjs ../tests/android_release_config.test.cjs ../tests/printable_html.test.mjs ../tests/native_challenge.test.mjs
       - run: npm run typecheck
       - run: npx expo prebuild --platform android --no-install
       - name: Install Android command-line tools and SDK/NDK

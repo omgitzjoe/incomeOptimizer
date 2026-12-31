@@ -3,7 +3,7 @@ import { Text, View } from 'react-native';
 import { addExpenseTag, addIncomeSource, getExpenseTags, getIncomeSources } from './api';
 import { Button, Field, useTheme } from './ui';
 
-const sourceIdentity = (value: string) => value.trim().replace(/\s+/g, ' ').toLowerCase();
+import { sourceIdentity } from './recentRecordGroups';
 
 type LabelProps = { household: number; category: string; value: string; change: (value: string) => void; disabled: boolean };
 // A record can only receive a selected, persisted source. The new source

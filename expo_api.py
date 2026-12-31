@@ -20,7 +20,7 @@ from werkzeug.exceptions import HTTPException
 
 from cloud_auth import AuthUnavailable, verify_user
 from entry_reminders import change_reminder, configured as reminders_configured, create_reminder, list_reminders
-from web_app import (
+from ledger_records import (
     ENTRY_TABLES, DuplicateMileageWeek, InputError, PossibleDuplicateExpense, add_record, connection, dashboard_data, day, key, label, remove_record, report_period, update_record,
 )
 

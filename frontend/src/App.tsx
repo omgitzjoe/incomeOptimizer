@@ -1,15 +1,17 @@
+import { categoryLabels as labels, categoryChoices as categories } from './ledgerPresentation';
 import { CalendarDateField } from './CalendarDateField';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ComponentProps, ComponentRef } from 'react';
-import { ActivityIndicator, AppState, Linking, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import type { ComponentRef } from 'react';
+import { ActivityIndicator, AppState, Linking, Platform, ScrollView, StatusBar, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
-  acceptPreviewNotice, getPreviewNotice, getAccountDeletionStatus, onAccountDeletionPending, setApiAccountIdentity, PossibleDuplicateExpense, add, dollars, getDashboard, initializeAccount, kinds, newHousehold, newPerson, changePerson, renamePerson, remove, update,
+  PossibleDuplicateExpense, add, dollars, getDashboard, kinds, newHousehold, newPerson, changePerson, renamePerson, remove, update,
 } from './api';
-import type { AccountDeletionStatus, BenefitsPeriod, Dashboard, Kind, Mileage, Period, Person, Reminder, Totals, VehicleTotal } from './api';
-import { Challenge } from './TurnstileChallenge';
-import { auth, createRecoveryAuth, emailCodeLength, existingAccountsOnly, turnstileSiteKey, socialProviders, takeSocialCallback } from './auth';
-import type { SocialProvider } from './auth';
+import type { BenefitsPeriod, Dashboard, Kind, Mileage, Period, Person, Reminder, Totals, VehicleTotal } from './api';
+import { auth } from './auth';
+import { AccountGate } from './AccountGate';
+import type { LedgerAccountProps } from './AccountGate';
+import { BrandMark, screens } from './screenLayout';
 import { ExpenseTagField, IncomeSourceField } from './IncomeSourceField';
 import { DocumentResources } from './DocumentResources';
 import { AccountDataControl, PrivacyLinks } from './AccountPrivacy';
@@ -24,18 +26,13 @@ import { RecordEditor } from './RecordEditor';
 import type { RecordEditorMode } from './RecordEditor';
 import { FirstRunTutorial } from './FirstRunTutorial';
 import type { PracticeIncome } from './FirstRunTutorial';
-import { MedicaidCard, PreviewNoticeText } from './Benefits';
+import { MedicaidCard } from './Benefits';
 import { ProfilePreferences } from './ProfilePreferences';
 import { ExpectedEntries } from './ExpectedEntries';
-import { ExpenseDuplicatePrompt, AppearanceSwitch, Button, Field, Heading, MileageEstimateNotice, Panel, SubmitFields, ThemeProvider, palettes, useTheme } from './ui';
-import type { Palette } from './ui';
+import { ExpenseDuplicatePrompt, AppearanceSwitch, Button, Field, Heading, MileageEstimateNotice, Panel, SubmitFields, ThemeProvider, useTheme } from './ui';
 
 const demoPeriod: Period = { start: '2026-01-01', end: '2026-12-31', vehicle_method: 'actual', rate: datedMileageRate('2026-01-01','2026-12-31') };
 const title: Record<Kind, string> = { income: 'Income', expense: 'Business expense', mileage: 'Mileage' };
-const labels: Record<string, string> = {
-  paycheck: 'Paycheck (W-2)', gig: 'Self-employment', other: 'Other income', work: 'Other business expense', vehicle: 'Vehicle',
-};
-const categories = { income: ['paycheck', 'gig', 'other'], expense: ['vehicle', 'work'] };
 const tabs = ['Overview', 'Log a record', 'View History', 'Profile'] as const;
 const recentTitle: Record<Kind, string> = { income: 'Recent income', expense: 'Recent expenses', mileage: 'Recent mileage' };
 type Tab = typeof tabs[number];
@@ -101,7 +98,7 @@ function PersonCard({ person }: { person: Person }) {
 }
 
 function PeriodAmounts({ label, amounts }: { label: string; amounts: Totals }) {
-  const { styles, mode } = useTheme();
+  const { mode } = useTheme();
   const screen = screens[mode];
   return <View style={screen.person}>
     <Text style={screen.personName}>{label}</Text>
@@ -126,374 +123,10 @@ function VehicleAmounts({ label, amounts }: { label: string; amounts: VehicleTot
 }
 
 export default function App() {
-  return <ThemeProvider><SafeAreaProvider>{auth ? <AccountGate /> : <AppShell />}</SafeAreaProvider></ThemeProvider>;
+  return <ThemeProvider><SafeAreaProvider>{auth ? <AccountGate Ledger={AppShell} /> : <AppShell />}</SafeAreaProvider></ThemeProvider>;
 }
 
-type LoginStep = 'login' | 'signup' | 'signup-code' | 'reset' | 'reset-code' | 'new-password';
-const minPasswordLength = 8;
-const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-// Three ascending ledger bars, with the current period highlighted.
-function BrandMark() {
-  const { mode } = useTheme();
-  const screen = screens[mode];
-  return <View style={screen.mark} accessible={false}>
-    <View style={[screen.markBar, { height: 8 }]} />
-    <View style={[screen.markBar, { height: 13 }]} />
-    <View style={[screen.markBar, screen.markBarLast, { height: 19 }]} />
-  </View>;
-}
-
-function AuthAction({ label, disabled, onPress }: {
-  label: string; disabled: boolean; onPress: () => void;
-}) {
-  const { mode } = useTheme();
-  const screen = screens[mode];
-  return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled}
-    onPress={onPress} style={({ pressed }) => [screen.authAction, (pressed || disabled) && screen.authActionDim]}>
-    <Text style={screen.authActionText}>{label}</Text>
-  </Pressable>;
-}
-
-function AuthField(props: ComponentProps<typeof Field>) {
-  const { mode } = useTheme();
-  // Field's flex basis is a useful minimum width in rows, not a minimum height.
-  return <View style={screens[mode].authField}><Field {...props} /></View>;
-}
-
-function AccountGate() {
-  const { styles, color, mode } = useTheme();
-  const screen = screens[mode];
-  const [step, setStep] = useState<LoginStep>('login');
-  const [email, setEmail] = useState('');
-  const [target, setTarget] = useState('');
-  const [password, setPassword] = useState('');
-  const [confirm, setConfirm] = useState('');
-  const [code, setCode] = useState('');
-  const [userId, setUserId] = useState<string>();
-  const [ready, setReady] = useState(false);
-  const [noticeVersion, setNoticeVersion] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  const [signingOut, setSigningOut] = useState(false);
-  const [deletionStatus, setDeletionStatus] = useState<AccountDeletionStatus>();
-  const identity = useRef<string | undefined>(undefined);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
-  const [resendAt, setResendAt] = useState(0);
-  const [now, setNow] = useState(Date.now);
-  const [captchaToken, setCaptchaToken] = useState('');
-  const [captchaGeneration, setCaptchaGeneration] = useState(0);
-  const resetChallenge = () => { setCaptchaToken(''); setCaptchaGeneration(n => n + 1); };
-  const captchaOptions = () => {
-    if (turnstileSiteKey && !captchaToken) throw new Error('Complete the security check first.');
-    const options = captchaToken ? { captchaToken } : {};
-    resetChallenge(); // token is single-use, including a failed request
-    return options;
-  };
-  const lock = useRef(false);
-  const recovery = useRef<ReturnType<typeof createRecoveryAuth> | null>(null);
-
-  const applyDeletionStatus = (status: AccountDeletionStatus) => {
-    setDeletionStatus(status);
-    if (status.status !== 'none') {
-      setReady(false);
-      setNoticeVersion(undefined);
-    }
-  };
-  const finish = async () => {
-    // Query before opening the consent prompt or creating/loading a ledger.
-    // A blocked or unverified account must never appear ready.
-    const owner = identity.current;
-    if (!owner) throw new Error('Sign in again to continue.');
-    const status = await getAccountDeletionStatus();
-    if (identity.current !== owner) return;
-    applyDeletionStatus(status);
-    if (status.status !== 'none') return;
-    const agreement = await getPreviewNotice();
-    if (identity.current !== owner) return;
-    if (agreement.enabled && !agreement.accepted) {
-      if (!agreement.version) throw new Error('The preview notice could not load.');
-      setNoticeVersion(agreement.version);
-      return;
-    }
-    await initializeAccount();
-    if (identity.current !== owner) return;
-    setNoticeVersion(undefined);
-    setReady(true);
-  };
-  const run = async (action: () => Promise<void>) => {
-    if (lock.current) return;
-    lock.current = true;
-    setBusy(true);
-    setError('');
-    try {
-      await action();
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Please try again.');
-    } finally {
-      lock.current = false;
-      setBusy(false);
-    }
-  };
-  useEffect(() => {
-    const subscription = auth!.onAuthStateChange((_event, session) => {
-      const nextId = session?.user.id;
-      if (identity.current !== nextId) {
-        setReady(false); setNoticeVersion(undefined); setDeletionStatus(undefined);
-      }
-      identity.current = nextId;
-      setApiAccountIdentity(nextId);
-      setUserId(nextId);
-    });
-    const stopDeletionListener = onAccountDeletionPending((accountId) => {
-      if (identity.current !== accountId) return;
-      // Another device may request deletion while this ledger is open.
-      // Close it immediately on the server's lock response, then obtain
-      // the confirmed timestamp/status without permitting stale accounts.
-      applyDeletionStatus({ enabled: true, status: 'pending', requested_at: null });
-      void getAccountDeletionStatus().then(status => {
-        if (identity.current === accountId && status.status !== 'none') applyDeletionStatus(status);
-      }).catch(() => { /* Remain locked; the user can check status again. */ });
-    });
-    const callback = takeSocialCallback();
-    if (callback) void run(async () => {
-      if (callback.failed || !callback.code) throw new Error('Social sign-in did not finish. Start again.');
-      const result = await auth!.exchangeCodeForSession(callback.code);
-      if (result.error || !result.data.session) throw new Error('Social sign-in did not finish. Start again.');
-      await finish();
-    });
-    return () => { subscription.data.subscription.unsubscribe(); stopDeletionListener(); };
-  }, []);
-
-  useEffect(() => {
-    if (now >= resendAt) return;
-    const timer = setTimeout(() => setNow(Date.now()), 1000);
-    return () => clearTimeout(timer);
-  }, [now, resendAt]);
-
-  const clearPasswords = () => { setPassword(''); setConfirm(''); };
-  const next = (destination: LoginStep) => {
-    setStep(destination); setCode(''); clearPasswords(); setError(''); setNotice(''); resetChallenge();
-  };
-  const cooldown = () => {
-    const time = Date.now();
-    setNow(time); setResendAt(time + 60_000); setCode('');
-  };
-  const leaveRecovery = async () => {
-    const client = recovery.current;
-    recovery.current = null;
-    if (client) await client.signOut({ scope: 'local' });
-  };
-  const back = () => void run(async () => {
-    await leaveRecovery();
-    next('login');
-  });
-  const login = () => void run(async () => {
-    const result = await auth!.signInWithPassword({ email: email.trim(), password, options: captchaOptions() });
-    clearPasswords();
-    if (result.error?.code === 'email_not_confirmed' && !existingAccountsOnly) {
-      setTarget(email.trim()); next('signup-code'); return;
-    }
-    if (result.error?.status === 429) throw new Error('Too many sign-in requests. Wait a little and try again.');
-    if (result.error || !result.data.session) {
-      throw new Error('Could not sign in. Check your email and password, or reset your password.');
-    }
-    await finish();
-  });
-  const signup = () => void run(async () => {
-    if (existingAccountsOnly || password.length < minPasswordLength || password !== confirm) return;
-    const address = email.trim();
-    const result = await auth!.signUp({ email: address, password, options: captchaOptions() });
-    if (result.error?.status === 429) throw new Error('The email service is temporarily at its limit. Try again later.');
-    if (result.error) throw new Error('Could not start sign-up. Check the address and try a stronger password.');
-    if (result.data.session) {
-      await auth!.signOut({ scope: 'local' });
-      throw new Error('Email verification is not configured correctly. Contact support.');
-    }
-    setTarget(address); next('signup-code'); cooldown();
-  });
-  const reset = (address: string) => void run(async () => {
-    recovery.current ??= createRecoveryAuth();
-    const result = await recovery.current.resetPasswordForEmail(address, captchaOptions());
-    if (result.error?.status === 429) throw new Error('The email service is temporarily at its limit. Try again later.');
-    if (result.error) throw new Error('Could not request a code. Try again shortly.');
-    setTarget(address); next('reset-code'); cooldown();
-  });
-  const resendSignup = () => void run(async () => {
-    const result = await auth!.resend({ email: target, type: 'signup', options: captchaOptions() });
-    if (result.error?.status === 429) throw new Error('The email service is temporarily at its limit. Try again later.');
-    if (result.error) throw new Error('Could not resend a code. Try again shortly.');
-    cooldown();
-  });
-  const verify = () => void run(async () => {
-    const resetting = step === 'reset-code';
-    const client = resetting ? recovery.current : auth;
-    if (!client) throw new Error('Start again to request a new code.');
-    const result = await client.verifyOtp({ email: target, token: code, type: resetting ? 'recovery' : 'email' });
-    if (result.error || !result.data.session) throw new Error('That code was not accepted. Use the newest email or request a fresh code.');
-    setCode('');
-    if (resetting) next('new-password');
-    else await finish();
-  });
-  const savePassword = () => void run(async () => {
-    if (password.length < minPasswordLength || password !== confirm || !recovery.current) return;
-    const result = await recovery.current.updateUser({ password });
-    if (result.error?.code === 'same_password') throw new Error('Choose a different password.');
-    if (result.error) throw new Error('Could not change your password. Try a stronger password or request a new reset code.');
-    setEmail(target);
-    await leaveRecovery();
-    next('login');
-    setNotice('Password updated. Sign in with your new password.');
-  });
-  const social = (provider: SocialProvider) => void run(async () => {
-    const result = await auth!.signInWithOAuth({ provider, options: { redirectTo: window.location.origin + '/' } });
-    if (result.error) throw new Error('Could not start social sign-in. Try signing in with your password.');
-  });
-  const signOut = () => void run(async () => {
-    // Supabase can emit SIGNED_OUT before its promise settles. Do not mount
-    // the next login form while this transition still owns the action lock.
-    setSigningOut(true);
-    setReady(false);
-    setNoticeVersion(undefined);
-    clearPasswords();
-    try {
-      const result = await auth!.signOut({ scope: 'local' });
-      if (result.error) throw new Error('Could not sign out. Close the app or tab to clear this session.');
-      next('login'); identity.current = undefined; setApiAccountIdentity(undefined); setUserId(undefined); setDeletionStatus(undefined);
-    } finally {
-      setSigningOut(false);
-    }
-  });
-
-  if (signingOut) return <SafeAreaView style={screen.root}>
-    <ScrollView contentContainerStyle={screen.authScroll}><View style={screen.authContent}><Panel>
-      <Heading>Signing out</Heading>
-      <ActivityIndicator accessibilityLabel="Working" color={color.accent} />
-      <Text style={styles.mute}>Please wait before signing in again.</Text>
-    </Panel></View></ScrollView>
-  </SafeAreaView>;
-  if (userId && deletionStatus && deletionStatus.status !== 'none') return <SafeAreaView style={screen.root}>
-    <ScrollView contentContainerStyle={screen.authScroll}><View style={screen.authContent}><Panel>
-      <Heading>{deletionStatus.status === 'completed' ? 'Account deletion completed' : 'Account deletion pending'}</Heading>
-      <Text style={styles.text}>{deletionStatus.status === 'completed'
-        ? 'Your account deletion has been completed. Sign out to clear this session.'
-        : 'Your request has been recorded. Your app data is locked while the request is processed. This does not mean that your account or its data has already been erased.'}</Text>
-      {deletionStatus.requested_at && <Text style={styles.mute}>Requested {new Date(deletionStatus.requested_at).toLocaleString()}</Text>}
-      <Button text="Check request status" variant="line" disabled={busy} onPress={() => void run(async () => {
-        const owner = identity.current;
-        const status = await getAccountDeletionStatus();
-        if (identity.current === owner && status.status !== 'none') applyDeletionStatus(status);
-      })} />
-      <Button text="Sign out" disabled={busy} onPress={signOut} />
-      {error && <Text accessibilityRole="alert" style={screen.errorText}>{error}</Text>}
-      <PrivacyLinks />
-    </Panel></View></ScrollView>
-  </SafeAreaView>;
-  if (ready && userId && deletionStatus?.status === 'none') return <AppShell key={userId} accountId={userId} signOut={signOut} accountError={error}
-    deletionEnabled={deletionStatus.enabled} onDeletionPending={status => {
-      if (identity.current === userId) applyDeletionStatus(status);
-    }} onDeletionUncertain={() => {
-      if (identity.current !== userId) return;
-      setReady(false); setNoticeVersion(undefined); setDeletionStatus(undefined);
-      setError('Could not confirm your deletion request. Check account status before continuing.');
-    }} />;
-  if (noticeVersion && userId) return <SafeAreaView style={screen.root}>
-    <ScrollView contentContainerStyle={screen.scroll}><View style={screen.content}><Panel>
-      <Heading>{noticeVersion.startsWith('release-v1:') ? 'Before using Income Optimizer' : 'Before using the preview'}</Heading>
-      {noticeVersion.startsWith('release-v1:') ? <>
-        <Text style={styles.text}>Please review and accept the current Terms of Use and Privacy Policy before accessing your ledger.</Text>
-        <PrivacyLinks />
-        <Text style={styles.mute}>Income Optimizer is a recordkeeping tool, not an official benefits or tax determination. Keep your own supporting documents.</Text>
-      </> : <PreviewNoticeText />}
-      <Button text="I understand and accept" disabled={busy} onPress={() => void run(async () => {
-        const result = await acceptPreviewNotice(noticeVersion);
-        if (!result.accepted) throw new Error('The acknowledgment was not saved.');
-        await finish();
-      })} />
-      <Button text="Decline and sign out" disabled={busy} variant="line" onPress={signOut} />
-      {error && <Text accessibilityRole="alert" style={screen.errorText}>{error}</Text>}
-    </Panel></View></ScrollView>
-  </SafeAreaView>;
-  const seconds = Math.max(0, Math.ceil((resendAt - now) / 1000));
-  const newPassword = step === 'signup' || step === 'new-password';
-  const verifying = step === 'signup-code' || step === 'reset-code';
-  const allowNew = password.length >= minPasswordLength && password === confirm;
-  const validAddress = validEmail.test(email.trim());
-  const needsChallenge = !!turnstileSiteKey && step !== 'new-password';
-  const authDisabled = busy || (needsChallenge && !verifying && !captchaToken) || (step === 'login' ? !validAddress || !password
-    : step === 'signup' ? !validAddress || !allowNew || existingAccountsOnly
-    : step === 'reset' ? !validAddress || seconds > 0
-    : verifying ? code.length !== emailCodeLength : !allowNew);
-  const submitAuth = step === 'login' ? login : step === 'signup' ? signup
-    : step === 'reset' ? () => reset(email.trim()) : verifying ? verify : savePassword;
-  return <SafeAreaView style={screen.root}>
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={screen.authScroll}>
-      <View style={screen.authContent}>
-        <View style={screen.wordmark}><BrandMark /><Text style={screen.brand}>Income Optimizer</Text></View>
-        <Panel>
-          <Heading>{userId ? 'Open your household' : ({
-            login: 'Sign in', signup: 'Create an account', 'signup-code': 'Verify your email',
-            reset: 'Reset your password', 'reset-code': 'Enter your reset code', 'new-password': 'Choose a new password',
-          })[step]}</Heading>
-          {userId ? <>
-            <Button text={deletionStatus ? "Open my household" : "Check account status"} disabled={busy} onPress={() => void run(finish)} />
-            <AuthAction label="Sign out" disabled={busy} onPress={signOut} />
-          </> : <SubmitFields submit={submitAuth} disabled={authDisabled}>
-            {(step === 'login' || step === 'signup' || step === 'reset') &&
-              <AuthField disabled={busy} label="Email address" value={email} change={setEmail} keyboardType="email-address"
-                maxLength={254} autoComplete="email" />}
-            {(step === 'login' || newPassword) && <AuthField disabled={busy} label={newPassword ? 'New password' : 'Password'}
-              value={password} change={setPassword} secure maxLength={newPassword ? 72 : 256}
-              autoComplete={newPassword ? 'new-password' : 'current-password'} />}
-            {newPassword && <>
-              <AuthField disabled={busy} label="Confirm new password" value={confirm} change={setConfirm} secure maxLength={72}
-                autoComplete="new-password" />
-              <Text style={styles.mute}>Use at least {minPasswordLength} characters.</Text>
-            </>}
-            {needsChallenge && (!verifying || seconds === 0) && <Challenge key={captchaGeneration}
-              siteKey={turnstileSiteKey} onToken={setCaptchaToken} />}
-            {verifying && <>
-              <Text style={styles.text}>{step === 'reset-code'
-                ? 'If that address has an account, a reset code was sent.'
-                : 'Check your email for a verification code.'}</Text>
-              <AuthField disabled={busy} label={`Email code (${emailCodeLength} digits)`} value={code}
-                change={(value) => setCode(value.replace(/\D/g, '').slice(0, emailCodeLength))}
-                maxLength={emailCodeLength} keyboardType="number-pad" autoComplete="one-time-code" />
-              <Button text="Verify code" disabled={authDisabled} onPress={submitAuth} />
-              <AuthAction label={seconds ? `Resend in ${seconds}s` : 'Resend code'}
-                disabled={busy || seconds > 0 || (needsChallenge && !captchaToken)} onPress={step === 'reset-code' ? () => reset(target) : resendSignup} />
-            </>}
-            {step === 'signup' && <Button text="Create account" disabled={authDisabled} onPress={submitAuth} />}
-            {step === 'reset' && <Button text="Send reset code" disabled={authDisabled}
-              onPress={submitAuth} />}
-            {step === 'new-password' && <Button text="Save new password" disabled={authDisabled} onPress={submitAuth} />}
-            {step === 'login' ? <>
-              <Button text="Sign in" disabled={authDisabled} onPress={submitAuth} />
-              <View style={screen.authActions}>
-                <AuthAction label="Forgot password?" disabled={busy} onPress={() => next('reset')} />
-                {!existingAccountsOnly && <AuthAction label="Create an account" disabled={busy} onPress={() => next('signup')} />}
-              </View>
-              {socialProviders.length > 0 && <View style={screen.authSocial}>
-                {socialProviders.map((provider) => <Button key={provider}
-                  text={provider === 'google' ? 'Continue with Google' : 'Continue with GitHub'}
-                  variant="line" disabled={busy} onPress={() => social(provider)} />)}
-              </View>}
-            </> : <AuthAction label="Back to sign in" disabled={busy} onPress={back} />}
-          </SubmitFields>}
-          {busy && <ActivityIndicator accessibilityLabel="Working" color={color.accent} />}
-          {notice && <Text accessibilityRole="alert" style={styles.text}>{notice}</Text>}
-          {error && <Text accessibilityRole="alert" style={screen.errorText}>{error}</Text>}
-          <PrivacyLinks />
-        </Panel>
-      </View>
-    </ScrollView>
-  </SafeAreaView>;
-}
-
-function AppShell({ signOut, accountError, accountId, deletionEnabled, onDeletionPending, onDeletionUncertain }: {
-  signOut?: () => void; accountError?: string; accountId?: string;
-  deletionEnabled?: boolean; onDeletionPending?: (status: AccountDeletionStatus) => void; onDeletionUncertain?: () => void;
-}) {
+function AppShell({ signOut, accountError, accountId, deletionEnabled, onDeletionPending, onDeletionUncertain }: LedgerAccountProps) {
   const { styles, color, mode } = useTheme();
   const screen = screens[mode];
   const year = currentDate().slice(0, 4);
@@ -1176,50 +809,3 @@ function AppShell({ signOut, accountError, accountId, deletionEnabled, onDeletio
     </ScrollView>
   </SafeAreaView>;
 }
-
-const makeScreen = (color: Palette) => StyleSheet.create({
-  root: { flex: 1, backgroundColor: color.background },
-  scroll: { alignItems: 'center' },
-  content: { width: '100%', maxWidth: 1060, paddingHorizontal: 16, paddingVertical: 20, gap: 14 },
-  header: { flexWrap: 'wrap', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
-  wordmark: { flexDirection: 'row', alignItems: 'center', gap: 9, flexShrink: 1 },
-  mark: { backgroundColor: color.accent, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center',
-    width: 38, height: 38, borderRadius: 12, gap: 2.5, paddingBottom: 10 },
-  markBar: { width: 4.5, borderRadius: 2, backgroundColor: color.onAccent },
-  markBarLast: { backgroundColor: color.pale },
-  authScroll: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 24 },
-  authContent: { width: '100%', maxWidth: 420, paddingHorizontal: 16, gap: 16 },
-  authField: { flexDirection: 'row' },
-  authActions: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 14, justifyContent: 'center' },
-  authAction: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
-  authActionDim: { opacity: 0.55 },
-  authActionText: { color: color.dark, fontSize: 14, fontWeight: '700', textDecorationLine: 'underline' },
-  authSocial: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8,
-    borderTopColor: color.border, borderTopWidth: 1, paddingTop: 12 },
-  brand: { color: color.dark, fontWeight: '900', letterSpacing: -0.25, fontSize: 21, flexShrink: 1 },
-  profileMember: { gap: 6, borderBottomWidth: 1, borderColor: color.border, paddingBottom: 10 },
-  badge: { color: color.dark, backgroundColor: color.tint, paddingHorizontal: 9, paddingVertical: 5,
-    borderRadius: 14, fontWeight: '800', fontSize: 11, letterSpacing: 0.8 },
-  stats: { flexDirection: 'row', gap: 10, flexWrap: 'wrap' },
-  stat: { flexBasis: 160, flexGrow: 1, backgroundColor: color.tint, borderRadius: 13, padding: 14, gap: 4 },
-  statValue: { color: color.dark, fontSize: 24, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  cards: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  person: { flexBasis: 260, flexGrow: 1, borderRadius: 12, borderColor: color.border, borderWidth: 1, padding: 12, gap: 5 },
-  personName: { color: color.ink, fontSize: 17, fontWeight: '800', marginBottom: 4 },
-  line: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
-  lineLabel: { flexShrink: 1 },
-  lineValue: { flexShrink: 1, textAlign: 'right' },
-  subtotal: { borderTopColor: color.border, borderTopWidth: 1, marginTop: 4, paddingTop: 6 },
-  message: { backgroundColor: color.tint, borderRadius: 10, padding: 12 },
-  error: { backgroundColor: color.errorBg },
-  errorText: { color: color.error, fontSize: 15 },
-  recordGroup: { borderWidth: 1, borderColor: color.border, borderRadius: 12, padding: 10, gap: 8 },
-  groupHeader: { backgroundColor: color.tint, borderRadius: 8, padding: 10, gap: 3 },
-  groupName: { color: color.dark, fontSize: 16, fontWeight: '800' },
-  record: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8,
-    borderTopWidth: 1, borderTopColor: color.border, paddingTop: 8 },
-  recordText: { flexBasis: 200, flexGrow: 1, gap: 2 },
-  footer: { color: color.mute, fontSize: 13, marginBottom: 16 },
-});
-
-const screens = { light: makeScreen(palettes.light), dark: makeScreen(palettes.dark) };

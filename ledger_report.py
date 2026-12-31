@@ -157,9 +157,10 @@ def time_summary(conn, household, end, rate, today=None, benefits=None):
     )
 
 
-def vehicle_comparison(rows, rate):
+def vehicle_comparison(rows, rate, *, applied_rate):
+    """Compare methods, reusing the rows already calculated for the selected method."""
     def option(method_rate):
-        calculated = calculate_rows(rows, method_rate)
+        calculated = rows if method_rate == applied_rate else calculate_rows(rows, method_rate)
         return {
             **totals(calculated),
             "vehicle_expenses": sum((r["vehicle_expenses"] for r in calculated), ZERO),

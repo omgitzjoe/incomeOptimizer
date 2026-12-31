@@ -11,6 +11,7 @@ server with a role permitted to create disposable databases:
 
 ```sh
 python -m pip install -r requirements.txt
+python -m unittest discover -v -s tests -p test_ledger_report.py
 python tests/run_suite.py
 python -m unittest discover -v -s tests -p test_medicaid_limits.py
 ```
@@ -22,7 +23,7 @@ and Poppler's `pdftotext` command for PDF validation.
 ```sh
 npm ci
 npm run typecheck
-node --test ../tests/frontend_dates.test.mjs ../tests/recent_record_groups.test.mjs ../tests/calendar_dates.test.mjs
+node --test ../tests/*.test.mjs ../tests/android_release_config.test.cjs
 npm run build:web
 npm run build:android
 npx playwright install --with-deps chromium
@@ -34,7 +35,7 @@ npm run build:web -- --output-dir dist-auth-test
 python ../tests/run_browser_suite.py
 ```
 
-The runner launches loopback-only web and API servers, runs all seven browser
+The runner launches loopback-only web and API servers, runs all eight browser
 suites, and closes servers and drops its fixture database. The synthetic auth
 fixture is not a working Supabase connection. Set `CHROME_BIN` only to use an
 alternative local Chromium executable.
@@ -64,7 +65,7 @@ that all possible states or combinations are correct.
 - Test signup, email verification/reset and session expiry using two explicitly
   invited, independent test accounts on a staging deployment; never use actual
   family records.
-- Test a signed APK on physical Android devices (upgrade, browser launch,
+- Test a signed APK on physical Android devices (upgrade, native launch,
   authentication, connection loss, reconnect and app resume).
 - Test realistic simultaneous requests, interruption after an app restart and
   household data volumes; define acceptable response

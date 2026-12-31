@@ -1,4 +1,4 @@
-// Store package is intentionally separate from the existing private APK launcher.
+// Store and QA builds share the native app but have separate package identifiers.
 module.exports = ({ config }) => {
   const variant = process.env.INCOME_ANDROID_VARIANT || 'development';
   if (!['development', 'fixture', 'store'].includes(variant)) throw new Error('Invalid Android build variant');
@@ -27,12 +27,12 @@ module.exports = ({ config }) => {
   return {
     ...config,
     name: variant === 'fixture' ? 'Income Optimizer (Build QA)' : 'Income Optimizer',
-    version: '0.24.0',
+    version: '0.25.0',
     icon: './assets/income-optimizer-icon.png',
     android: {
       ...config.android,
       package: variant === 'fixture' ? 'com.incomeoptimizer.buildqa' : 'com.incomeoptimizer.app',
-      versionCode: 24,
+      versionCode: 25,
       allowBackup: false,
       blockedPermissions: [
         'android.permission.READ_EXTERNAL_STORAGE',

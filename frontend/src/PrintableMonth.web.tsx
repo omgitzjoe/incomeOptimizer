@@ -1,13 +1,10 @@
+import { categoryLabels as categories } from './ledgerPresentation';
 import { useEffect, useRef, useState } from 'react';
 import { dollars, getMonthStatement } from './api';
 import type { MonthStatement, StatementLine } from './api';
 import type { PrintableMonthProps } from './PrintableMonth';
 import { useTheme } from './ui';
 
-const categories: Record<string, string> = {
-  paycheck: 'Paycheck (W-2)', gig: 'Self-employment', other: 'Other income',
-  vehicle: 'Vehicle', work: 'Other business expense',
-};
 
 function formatDate(date: string, day?: 'numeric') {
   return new Intl.DateTimeFormat(undefined, { month: day ? 'short' : 'long', year: 'numeric', day, timeZone: 'UTC' })

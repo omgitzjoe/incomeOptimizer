@@ -1,8 +1,8 @@
 # Public launch handoff (not approval to enroll)
 
-The stable launch address is [income-optimizer-app.vercel.app](https://income-optimizer-app.vercel.app). Its initial production deployment is a standalone static coming-soon page: no account forms, scripts, financial data, runtime variables or API. It does not link to the protected owner preview. The deployment source is in `public-launch/`; deploy only these two source files to the separate release project while enrollment is closed. The existing owner preview is not this project.
+The stable launch address is [income-optimizer-app.vercel.app](https://income-optimizer-app.vercel.app). The public app replaced the original static coming-soon page on December 30, 2026. Its separate owner preview remains protected. The historical landing source is retained in Git history, and prior deployment versions remain available for rollback. The checks below document the launch gates and must be revisited when relevant settings change.
 
-## Before replacing the static landing
+## Release gates
 
 - Confirm the operator will run this as an independent, noncommercial project while using the [Vercel Hobby plan](https://vercel.com/legal/terms). Keep the private owner preview protected. No paid features or plan upgrades are required for the landing.
 - Verify the next unattended encrypted backup, preserve a secure separate recovery-key copy, and perform an isolated full restoration of a real encrypted dump with reconciliation. The operator chose to retain existing backups; automated expiry or deletion requires separate approval. The manual scheduler trigger passed; that is not evidence that unattended scheduling and recovery are complete. The dump contains the ledger schema only, not Auth-service credentials.

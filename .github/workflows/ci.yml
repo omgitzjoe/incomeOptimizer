@@ -43,6 +43,8 @@ jobs:
           [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'scripts/sign-android-release.ps1').Path, [ref]$tokens, [ref]$errors) | Out-Null
           if ($errors.Count) { $errors | Format-List; throw 'Signing helper has PowerShell parse errors.' }
       - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -v -s tests -p "test_deploy_manifest.py"
+      - run: python -m unittest discover -v -s tests -p "test_ledger_report.py"
       - run: python tests/run_suite.py
       - run: python -m unittest discover -v -s tests -p "test_medicaid_limits.py"
         if: ${{ !cancelled() }}
@@ -125,7 +127,7 @@ jobs:
           cache: pip
       - run: python -m pip install -r ../requirements.txt
       - run: npm ci
-      - run: node --test ../tests/frontend_dates.test.mjs ../tests/recent_record_groups.test.mjs ../tests/calendar_dates.test.mjs ../tests/native_challenge.test.mjs
+      - run: node --test ../tests/ledger_presentation.test.mjs ../tests/frontend_dates.test.mjs ../tests/recent_record_groups.test.mjs ../tests/calendar_dates.test.mjs ../tests/native_challenge.test.mjs
       - run: npm run typecheck
       - run: npm run build:web
       - run: npm run build:android

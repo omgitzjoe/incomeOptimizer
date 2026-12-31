@@ -1,17 +1,16 @@
 # Income Optimizer — Software Design Description (SDD)
 
-**Scope:** Owner-preview ledger, web and Android launcher
+**Scope:** Hosted ledger, web and native Android app
 **Companion document:** [Software Requirements Specification](SRS.md)
 
 ## 1. Architectural overview
 
-Income Optimizer is a small web application built around a PostgreSQL ledger. The user interface is React Native/Expo written in TypeScript, exported for browsers and Android development. The distributed Android preview APK is a thin launcher of the hosted web experience, not a separate native database or an offline copy. Python/Flask provides the API. Supabase provides PostgreSQL and account authentication; Vercel hosts the protected preview. The original Flask local browser and CLI remain useful for development and reports and are not deployed as public services.
+Income Optimizer is a web and native Android application built around a PostgreSQL ledger. React Native/Expo written in TypeScript supplies the shared interface. The Android app communicates with the same hosted API as the web interface over HTTPS; it does not use a separate database or offline copy. Python/Flask provides the API. Supabase provides PostgreSQL and account authentication; Vercel hosts the public release and a separate protected owner preview. The local Flask browser and CLI are retained for development and reports, not deployed as public services.
 
 ```mermaid
 flowchart LR
-  B[Desktop / phone browser] --> V[Vercel protected preview]
-  A[Android launcher] --> B
-  V --> UI[Expo web interface]
+  B[Desktop / phone browser] --> UI[Expo interface]
+  A[Native Android app] --> UI
   UI -->|Sign-in / recovery| AUTH[Supabase Auth]
   UI -->|HTTPS / JSON / bearer token| API[Flask API]
   API -->|Verify session| AUTH
@@ -26,7 +25,9 @@ The application does not read from the database directly in client code. Server 
 
 | File or directory | Role |
 |---|---|
-| `frontend/src/App.tsx` | Application shell, account forms, selected household, entry form, tab navigation, dashboard refresh and coordination. |
+| `frontend/src/App.tsx` | Application shell, selected household, entry form, tab navigation, dashboard refresh and coordination. |
+| `frontend/src/AccountGate.tsx` | Auth state, login, signup/recovery, consent and deletion gate; mounts ledger only after authorization. |
+| `frontend/src/screenLayout.tsx` | Shared shell and login screen layout and branding. |
 | `frontend/src/api.ts`, `auth.ts` | Typed JSON requests and Auth client, memory-only access sessions, optional OAuth callback handling. |
 | `frontend/src/ui.tsx`, `CalendarDateField.tsx`, `calendarDates.ts` | Shared theme and controls, keyboard submission, calendar and manual date input. |
 | `frontend/src/IncomeSourceField.tsx` | Category-specific saved income and expense source pickers. |
@@ -35,13 +36,17 @@ The application does not read from the database directly in client code. Server 
 | `frontend/src/Benefits.tsx`, `ProfilePreferences.tsx`, `ExpectedEntries.tsx` | Income-limit comparison, preferences, and recurrence configuration/review. |
 | `frontend/src/FirstRunTutorial.tsx`, `DocumentResources.tsx` | Fictional onboarding practice and document guidance. |
 | `expo_api.py` | HTTP routes, authentication, preview gating, validation, database access and response mapping. |
-| `app.py`, `web_app.py`, `cloud_auth.py` | Vercel entry point, shared record operations/local Flask browser, external session verification. |
+| `app.py`, `cloud_auth.py` | Vercel entry point and external session verification. |
+| `ledger_records.py` | Shared validation, dashboard queries, and transactional record operations. |
+| `web_app.py` | Local-only Flask browser, using the same record operations. |
+| `frontend/src/ledgerPresentation.ts` | Shared category definitions and exact-decimal money formatting. |
 | `ledger_report.py`, `monthly_details.py`, `monthly_statement.py`, `weekly_sheet.py` | Report calculations, monthly detail/print statements, grouped weekly queries and pages. |
 | `medicaid_limits.py`, `medicaid_reference.py`, `benefits_snapshot.py` | Dated income-standard reference and conservative comparison using ledger totals. |
 | `entry_reminders.py`, `db/schedule_sunday_reminder_check.sql` | Recurrence and Sunday review logic / scheduled job installer. |
 | `db/` | Schema, fictional demo seed and ordered migrations. |
 | `python_companion.py` | Local CLI reports using shared calculations. |
-| `android-preview/` | Launcher source/build script, manifest and signing/build instructions. |
+| `frontend/app.config.js`, `scripts/sign-android-release.ps1` | Native build variants and owner-local release signing; no private key in CI. |
+| `deploy-files.txt` | Exact reviewed hosted source list; local browser, CLI and templates are excluded. |
 | `tests/`, `.github/workflows/` | Automated SQL, API, household isolation, dates, UI and bundle checks. |
 
 ## 3. Presentation and data flow
@@ -167,11 +172,17 @@ Amounts are rounded to cents where allocated. When the household’s total milea
 - Profile document resources link to official forms and state agencies. Originals remain with the user in device/private storage; the service has no upload vault. No legal guarantee of confidentiality or immunity is implied.
 - The local development browser app/CLI use a trusted operator's local database grant rather than separate household authentication. Demo requires a designated disposable database and local connection. Never expose local development mode on the internet.
 
+Monthly review dismissal is an account-owned preference stored by month and
+review type/token. It is not a deduction, balance adjustment or eligibility
+decision. Only matching current review items may be dismissed/restored; a
+changed loss or new month is a fresh review. The comparison tile and monthly
+history colors remain based on the estimate rather than dismissal status.
+
 ## 7. Deployment
 
 The protected Vercel preview serves the exported Expo web bundle and Flask API. Supabase is the database/Auth service (not the website host); configuration and database credentials are injected from the host. Email code delivery is Auth-provider configuration, not a separate code path for saving records. Migration scripts run as database owner before deploying a client that depends on them; database/API and browser fixture checks should pass first.
 
-The signed Android launcher (Android 9+, unchanged package ID) contains an HTTPS deployment URL rather than access credentials. A browser or Custom Tab handles the same sign-in flow. An immutable preview URL change requires rebuilding the launcher; same package and signing identity permit in-place updates. Native Expo bundle builds are development/CI outputs and are not equivalent to the distributed launcher APK. Public release, stable public routing and linked-account invitation flows are separate work.
+The native store build has package ID `com.incomeoptimizer.app` and uses the explicitly configured stable public API origin. QA builds use `com.incomeoptimizer.buildqa` with a reserved invalid origin. CI produces unsigned AAB/APK artifacts. The owner signs with the existing upload key locally; Google Play signs installations for distribution. The direct APK uses a different signing identity from Play-generated installations. The obsolete browser-launcher prototype is retained only in repository history. See [Android release operations](play-store-release.md). Independent linked-account sharing remains separate work.
 
 ## 8. Verification and release
 
@@ -180,10 +191,10 @@ The signed Android launcher (Android 9+, unchanged package ID) contains an HTTPS
 | AUTH-01–04, SEC-01–03, PRIV-01–03 | `test_cloud_auth.py`, `test_expo_api.py`, `test_account_deletion.py`, browser form checks, optional `run_real_auth_suite.py`, disposable PostgreSQL isolation, notice/deletion tests, and owner-preview protection check. |
 | HOUSE-01, REC-01–08, REL-01–02 | `test_expo_api.py`, `test_web.py`, `test_household_regressions.py`, `browser_smoke.mjs`, `form_submission_smoke.mjs`, `recent_groups_smoke.mjs`, date tests, source/migration checks, `test_release_edges.py`, `test_record_requests.py` and `retry_after_commit_smoke.mjs`. |
 | REP-01–04 | `tests/demo_checks.sql`, household regressions, `frontend_dates.test.mjs`, `recent_record_groups.test.mjs`, `printable_month_smoke.mjs`. |
-| BEN-01–02 | `test_medicaid_limits.py`, `test_expo_api.py`, browser/first-run checks (no records vs a genuine zero, refresh, navigation). |
+| BEN-01–03 | `test_medicaid_limits.py`, `test_expo_api.py`, browser/first-run checks (no records vs a genuine zero, refresh, navigation), dismissal and restoration under restricted accounts. |
 | REM-01–02 | `sunday_reminder_checks.sql`, rolling fixtures/migration checks, `expected_entries_smoke.mjs`. |
 | UI-01–02, UX-01, PERF-01 | `first_run_smoke.mjs`, `recent_groups_smoke.mjs`, `browser_smoke.mjs` plus TypeScript and calendar helper checks. |
-| MAINT-01, DEP-01 | GitHub Actions PR/main jobs, web and Android bundle export, separate signing and preview checks for the launcher. |
+| MAINT-01, DEP-01 | GitHub Actions PR/main jobs, web and Android bundle export, native bundle, owner-local signing and Play device checks. |
 
 Use [README](../README.md) for setup and commands. Run the database suite on disposable PostgreSQL, not the live ledger. CI runs both synthetic browser sessions that stub Auth and ledger endpoints, and end-to-end browser tests backed by disposable PostgreSQL. For final preview verification, check signed-out protection, configuration and deployment identity, APK signature/version/target URL, then test sign-in and an authorized fictional record through the intended device if possible. Report any steps not verified. Do not mark a production release or full cross-account/device test successful solely on the basis of synthetic fixtures.
 

@@ -4,7 +4,7 @@ import re
 
 from psycopg import sql
 from ledger_report import business_use, shift_month
-from web_app import ENTRY_TABLES, InputError
+from ledger_records import ENTRY_TABLES, InputError
 
 PAGE_SIZE = 25
 

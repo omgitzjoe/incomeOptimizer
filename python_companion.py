@@ -72,7 +72,7 @@ def show_report(conn: psycopg.Connection, args: argparse.Namespace) -> bool:
         print(f"  Net self-employment: {money(row['self_employment_net'])}")
 
     print_totals("Selected period", totals(rows))
-    comparison = vehicle_comparison(rows, args.mileage_rate)
+    comparison = vehicle_comparison(rows, args.mileage_rate, applied_rate=args.mileage_rate)
     for name, option in comparison.items():
         if option is not None:
             print_totals(f"Compare: {name}", option)
