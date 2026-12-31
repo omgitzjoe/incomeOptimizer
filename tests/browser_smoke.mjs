@@ -246,7 +246,7 @@ try {
   }
   // A single combined weekly total is saved and edited without a vehicle field.
   await button('Log a record').click(); await button('Mileage').click();
-  await see('Enter one weekly total per person, across all vehicles.');
+  await see('Enter combined weekly mileage once. Household members can log separate mileage if it was not already included.');
   assert.equal(await page.getByRole('textbox',{name:/vehicle/i}).count(), 0);
   await page.getByRole('button',{name:/^Week ending: 2026-01-/}).click();
   await button('Week ending: select 2026-01-24').click();
