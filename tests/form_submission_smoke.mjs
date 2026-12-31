@@ -120,6 +120,8 @@ async function businessReviewTest() {
   assert.ok(requestFilters.some(([person,kind,filter,end])=>person==='2'&&kind==='expense'&&filter===null&&end===today));
   assert.ok(requestFilters.some(([person,kind,filter,end])=>person==='2'&&kind==='income'&&filter==='1'&&end===today));
   await button('View all monthly history').click();
+  await see('Net income');
+  await see('Gross $100.00 · Business expenses $0.00');
   await see('✓ Under benchmark');
   await see('× Over benchmark');
   await button('Review affected records').click();

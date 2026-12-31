@@ -97,10 +97,14 @@ export function MonthSummary({ title, month, totals, household, period, revision
     <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} aria-expanded={open} disabled={locked} onPress={toggle} style={card.head}>
       <Text style={styles.label}>{title}</Text><Text style={styles.label}>{open ? 'Hide details' : 'Show details'}</Text>
     </Pressable>
+    {totals && <View style={{gap: 3}}>
+      <Text style={styles.mute}>Net income</Text>
+      <Text style={{color: color.ink, fontSize: 28, fontWeight: "900", fontVariant: ["tabular-nums"]}}>{dollars(totals.net)}</Text>
+      <Text style={styles.mute}>Gross {dollars(totals.gross)} · Business expenses {dollars(totals.business_expenses)}</Text>
+    </View>}
     {tone && <Text style={[styles.label, {color: accent}]}>{badge}{benefits?.ongoing ? " · So far" : ""}</Text>}
     {benefits?.review_estimate && <Text style={styles.mute}>Benchmark estimate excludes unresolved business-loss offsets.</Text>}
     {benefits?.reason === "review_business_loss" && onReview && <View style={{padding:8, borderRadius:8, backgroundColor:color.neutralBg}}><Text style={[styles.mute,{color:color.neutral}]}>Business-loss review · {benefits.loss_members?.map(member => member.person_name).join(", ")}</Text><Button text="Review affected records" variant="line" onPress={onReview} disabled={locked} /></View>}
-    {totals && <Text style={styles.mute}>Gross {dollars(totals.gross)} · Expenses {dollars(totals.business_expenses)} · Net {dollars(totals.net)}</Text>}
     {totals?.mileage_missing && <MileageEstimateNotice period={title} />}
     {openPrint && <View style={styles.row}>
       <Button text="Printable summary" accessibilityLabel={`Printable summary for ${title}`} variant="line" disabled={locked} onPress={openPrint} />
