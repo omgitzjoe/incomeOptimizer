@@ -27,12 +27,12 @@ module.exports = ({ config }) => {
   return {
     ...config,
     name: variant === 'fixture' ? 'Income Optimizer (Build QA)' : 'Income Optimizer',
-    version: '0.21.0',
+    version: '0.22.0',
     icon: './assets/income-optimizer-icon.png',
     android: {
       ...config.android,
       package: variant === 'fixture' ? 'com.incomeoptimizer.buildqa' : 'com.incomeoptimizer.app',
-      versionCode: 21,
+      versionCode: 22,
       allowBackup: false,
       blockedPermissions: [
         'android.permission.READ_EXTERNAL_STORAGE',

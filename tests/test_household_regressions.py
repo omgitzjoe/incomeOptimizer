@@ -136,18 +136,24 @@ class HouseholdRegressions(unittest.TestCase):
                 self.record("income", person, amount=amount, status=400)
         self.assertEqual([r["amount"] for r in self.history()["records"]], ["0.01"])
 
-    def test_worker_mileage_does_not_allocate_someone_elses_vehicle_cost(self):
+    def test_shared_household_mileage_covers_vehicle_cost_logged_by_another_member(self):
         driver = self.member("Driver")
         purchaser = self.member("Vehicle bill payer")
         self.record("mileage", driver, work_miles="77", total_miles="110")
         self.record("expense", purchaser, category="vehicle", amount="55", tag="Insurance")
         report = self.report()
-        self.assertEqual(report["net"], "0.00")
-        self.assertEqual(report["rows"][1]["vehicle_expenses"], "0.00")
-        self.assertTrue(report["mileage_missing"])
-        self.assertTrue(report["rows"][1]["mileage_missing"])
+        self.assertEqual(report["net"], "-38.50")
+        self.assertEqual(report["rows"][1]["vehicle_expenses"], "38.50")
+        self.assertFalse(report["mileage_missing"])
+        self.assertFalse(report["rows"][1]["mileage_missing"])
         self.assertFalse(report["rows"][0]["mileage_missing"])
         self.assertEqual(report["rows"][0]["business_use_pct"], "70.00")
+        self.assertEqual(report["household_business_use_pct"], "70.00")
+        self.assertEqual((report["household_work_miles"],report["household_total_miles"]), ("77.00","110.00"))
+        standard = self.report(query="&vehicle_method=mileage&rate=.76")
+        self.assertEqual([row["vehicle_expenses"] for row in standard["rows"]], ["58.52", "0.00"])
+        self.assertEqual(standard["business_expenses"], "58.52")
+        self.assertFalse(standard["mileage_missing"])
 
     def test_zero_miles_use_zero_deduction_with_warning(self):
         person = self.member("Parked vehicle")
@@ -170,7 +176,7 @@ class HouseholdRegressions(unittest.TestCase):
         for method in ("actual", "mileage"):
             self.assertEqual(report["vehicle_comparison"][method]["vehicle_expenses"], "0.00")
 
-    def test_no_mileage_keeps_work_costs_and_other_members_valid(self):
+    def test_shared_mileage_applies_household_ratio_to_all_recorded_vehicle_costs(self):
         wage = self.member("Paycheck only")
         untracked = self.member("Gig without mileage")
         tracked = self.member("Gig with mileage")
@@ -182,17 +188,64 @@ class HouseholdRegressions(unittest.TestCase):
         self.record("expense", tracked, category="vehicle", amount="100", tag="Repairs")
         self.record("mileage", tracked, work_miles="50", total_miles="100")
         report = self.report(query="&rate=.76")
-        self.assertEqual((report["gross"], report["business_expenses"], report["net"]), ("1000.00", "75.00", "925.00"))
+        self.assertEqual((report["gross"], report["business_expenses"], report["net"]), ("1000.00", "125.00", "875.00"))
         self.assertEqual(report["vehicle_comparison"]["mileage"]["net"], "937.00")
-        self.assertEqual([r["mileage_missing"] for r in report["rows"]], [False, True, False])
-        self.assertTrue(report["year_to_date_average"]["mileage_missing"])
+        self.assertEqual([r["mileage_missing"] for r in report["rows"]], [False, False, False])
+        self.assertFalse(report["year_to_date_average"]["mileage_missing"])
         month = self.request(self.root + "/history/2024-02/summary?end=2024-02-29")
-        self.assertEqual(month["net"], "925.00")
-        self.assertTrue(month["mileage_missing"])
+        self.assertEqual(month["net"], "875.00")
+        self.assertFalse(month["mileage_missing"])
         self.record("mileage", untracked, work_miles="25", total_miles="100")
         refreshed = self.report(query="&rate=.76")
         self.assertEqual(refreshed["net"], "900.00")
+        self.assertEqual(refreshed["household_business_use_pct"], "37.50")
         self.assertFalse(refreshed["mileage_missing"])
+
+    def test_missing_mileage_names_only_the_uncovered_months_and_ignores_other_households(self):
+        driver = self.member("Mileage reporter")
+        recipient = self.member("Work income")
+        self.record("income", recipient, "2024-01-10", amount="100")
+        self.record("income", recipient, "2024-02-10", amount="100")
+        self.record("mileage", driver, "2024-02-10", work_miles="20", total_miles="40")
+        # An unrelated household's positive January mileage must not cover this one.
+        other_household = self.request("/households", {"name":"Other isolated household"}, 201)["id"]
+        other_root = f"/households/{other_household}"
+        other_driver = self.request(other_root + "/people", {"name":"Other driver"}, 201)["id"]
+        self.request(other_root + "/records/mileage", {"person":str(other_driver), "date":"2024-01-10", "work_miles":"10", "total_miles":"20"}, 201)
+        annual = self.report("2024-01-01", "2024-02-29")
+        self.assertFalse(annual["mileage_missing"])
+        self.assertEqual(annual["year_to_date_average"]["mileage_missing_months"], ["2024-01"])
+        self.assertTrue(annual["previous_month"]["mileage_missing"])
+        self.assertFalse(annual["monthly"][-1]["mileage_missing"])
+        self.assertTrue(self.report("2024-01-01", "2024-01-31")["mileage_missing"])
+        # Archiving the person who logged the mileage must not cover a household.
+        self.request(self.root + f"/people/{driver}/archive", {"confirm":"yes"})
+        self.assertTrue(self.report()["mileage_missing"])
+        # The underlying mileage record was not removed and covers the period when restored.
+        self.request(self.root + f"/people/{driver}/restore", {"confirm":"yes"})
+        self.assertFalse(self.report()["mileage_missing"])
+
+    def test_shared_household_mileage_clears_month_specific_medicaid_warning(self):
+        from datetime import date
+        from benefits_snapshot import snapshot
+        from web_app import connection
+
+        driver = self.member("Driver who logs combined miles")
+        worker = self.member("Member who logs gig and vehicle expense")
+        self.record("income", worker, "2026-11-10", amount="800")
+        self.record("income", worker, "2026-12-10", amount="800")
+        self.record("expense", worker, "2026-12-10", category="vehicle", amount="100", tag="Fuel")
+        with connection() as conn:
+            previous, current = snapshot(conn, self.household, "ID", 2, today=date(2026,12,20))
+            self.assertTrue(previous["mileage_missing"])
+            self.assertTrue(current["mileage_missing"])
+            self.assertEqual(current["monthly_income"], "800.00")
+        self.record("mileage", driver, "2026-12-12", work_miles="40", total_miles="100")
+        with connection() as conn:
+            previous, current = snapshot(conn, self.household, "ID", 2, today=date(2026,12,20))
+            self.assertTrue(previous["mileage_missing"])
+            self.assertFalse(current["mileage_missing"])
+            self.assertEqual(current["monthly_income"], "760.00")
 
     def test_paychecks_without_mileage_do_not_warn_and_gig_income_does(self):
         person = self.member("No mileage tracker")

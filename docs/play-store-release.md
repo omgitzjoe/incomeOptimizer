@@ -1,6 +1,6 @@
 # Android / Google Play candidate (not published)
 The current private APK is a browser launcher. The Play candidate compiles the actual Expo/React Native app, not that launcher. The old APK remains available and unchanged.
-The intended new package is `com.incomeoptimizer.app` (separate from `com.incomeoptimizer.prototype`; it installs alongside the existing preview). Version 0.21.0 / version code 21. Confirm package identifier before registering in Play Console; package IDs cannot be changed after publishing.
+The intended new package is `com.incomeoptimizer.app` (separate from `com.incomeoptimizer.prototype`; it installs alongside the existing preview). Version 0.22.0 / version code 22. Confirm package identifier before registering in Play Console; package IDs cannot be changed after publishing.
 ## Build and test
 - Current Android baseline from installed Expo 58 / React Native 0.88 toolchain: target API 36, compile API 37, min API 24; confirm merged manifest and bundle before uploading. Google currently requires target API 36 or higher for new apps. Verify 16 KB page-size compliance on the actual native libraries, and both arm64 and x86_64 device/emulator support.
 - `cd frontend && npm ci`. `node --test ../tests/android_release_config.test.cjs ../tests/printable_html.test.mjs ../tests/native_challenge.test.mjs`. `npm run typecheck`.

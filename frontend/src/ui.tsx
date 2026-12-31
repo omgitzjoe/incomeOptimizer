@@ -93,9 +93,9 @@ export function Panel({ children }: PropsWithChildren) {
   return <View style={styles.panel}>{children}</View>;
 }
 
-export function MileageEstimateNotice() {
+export function MileageEstimateNotice({ period }: { period?: string } = {}) {
   const { styles, color } = useTheme();
-  return <Text style={[styles.mute, { color: color.neutral }]}>Missing or zero mileage: $0 vehicle deduction assumed for affected members.</Text>;
+  return <Text style={[styles.mute, { color: color.neutral }]}>Missing or zero household mileage{period ? ' for ' + period : ''}: $0 vehicle deduction assumed.</Text>;
 }
 
 export function Heading({ children }: PropsWithChildren) {

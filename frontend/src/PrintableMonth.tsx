@@ -60,7 +60,7 @@ export function PrintableMonth({ household, month, reportEnd, onClose }: Printab
           <Text style={styles.label}>Gross income: {dollars(report.gross)}</Text>
           <Text style={styles.label}>Business expenses applied: {dollars(report.business_expenses)}</Text>
           <Text style={styles.label}>Net income: {dollars(report.net)}</Text>
-          {report.mileage_missing && <Text style={styles.mute}>Missing or zero mileage: $0 vehicle deduction assumed for affected members. Recorded nonvehicle business expenses still count.</Text>}
+          {report.mileage_missing && <Text style={styles.mute}>Missing or zero household mileage for this month: $0 vehicle deduction assumed. Other business expenses still count.</Text>}
           {lines('Income by source',report.income)}
           {lines('Recorded business expenses',report.expenses)}
           {!!report.expenses.length && <Text style={styles.label}>Recorded expenses total: {dollars(report.recorded_expenses)}</Text>}

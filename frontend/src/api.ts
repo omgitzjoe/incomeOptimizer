@@ -2,7 +2,7 @@ import { Platform } from 'react-native';
 import { auth } from './auth';
 
 export type Household = { id: number; name: string };
-export type Totals = { gross: string; business_expenses: string | null; net: string | null; mileage_missing?: boolean };
+export type Totals = { gross: string; business_expenses: string | null; net: string | null; mileage_missing?: boolean; mileage_missing_months?: string[] };
 export type VehicleTotal = Totals & { vehicle_expenses: string | null };
 export type Person = Totals & {
   person_id: number; person_name: string;
@@ -15,6 +15,7 @@ export type Mileage = { person_id: number; week_ending: string; person: string; 
 export type Dashboard = Partial<Totals> & {
   households: Household[]; selected?: Household; rows?: Person[]; archived_people?: { id: number; name: string }[]; self_person_id?: number | null;
   income?: Entry[]; expenses?: Entry[]; mileage?: Mileage[];
+  household_work_miles?: string | null; household_total_miles?: string | null; household_business_use_pct?: string | null;
   as_of?: string; monthly?: (Totals & { month: string })[]; history_months?: string[];
   previous_month?: Totals & { month: string }; ongoing_month?: string | null; partial_month?: string | null;
   trailing_average?: Totals; year_to_date_average?: Totals;
@@ -229,6 +230,14 @@ export type SheetWeek = {
   week: string; paycheck: string | null; gig: string | null; other: string | null; gross: string | null;
   expenses: string | null; work_miles: string | null; total_miles: string | null;
 };
+export type SheetColumn = {
+  category: string; subtotal: boolean; source: string | null; label: string | null;
+  total: string; amounts: Record<string, string>;
+};
+export type SheetBreakdown = {
+  income: SheetColumn[]; expense: SheetColumn[];
+  totals: { income: string | null; expense: string | null };
+};
 export type SheetEntry = {
   day: string; person_id: number; person: string; type: Kind; kind: string; label: string;
   amount: string | null; work_miles: string | null; total_miles: string | null;
@@ -240,7 +249,7 @@ function sheetPath(household: number, year: number, person?: number) {
 }
 export function getSheetWeeks(household: number, year: number, person?: number) {
   const { path, query } = sheetPath(household, year, person);
-  return request<{ weeks: SheetWeek[] }>(path + '?' + query);
+  return request<{ weeks: SheetWeek[]; breakdown?: SheetBreakdown }>(path + '?' + query);
 }
 export function getSheetEntries(household: number, year: number, person: number | undefined, week: string, offset: number) {
   const { path, query } = sheetPath(household, year, person);

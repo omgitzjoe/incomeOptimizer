@@ -101,6 +101,83 @@ class ExpoAPI(unittest.TestCase):
         self.assertEqual(client.get(url).json["next_offset"], 40)
         self.assertEqual(len(client.get(url + "&offset=40").json["records"]), 4)
 
+    def test_weekly_sheet_source_breakdown_matches_summary_and_respects_people(self):
+        client = create_api().test_client()
+        hid = client.post("/api/v1/households", json={"name": "Spreadsheet detail fixture"}).json["id"]
+        root = f"/api/v1/households/{hid}"
+        first, second, archived = [
+            client.post(root + "/people", json={"name": name}).json["id"]
+            for name in ("Fixture A", "Fixture B", "Archived fixture")
+        ]
+        # Simulate legacy imports with spaces, Unicode whitespace, capitalization,
+        # descriptions differing from their selected tag, and signed corrections.
+        with psycopg.connect() as conn:
+            for person, day, kind, amount, source in (
+                (first, "2026-10-26", "gig", "50.25", "Example  Delivery"),
+                (second, "2026-10-28", "gig", "-50.25", "example delivery"),
+                (first, "2026-11-02", "gig", "11", "EXAMPLE\u00a0DELIVERY"),
+                (second, "2026-10-29", "paycheck", "50", "Example delivery"),
+                (first, "2026-10-26", "other", "25", "Gift"),
+                (archived, "2026-10-26", "gig", "9999", "Archived source"),
+                (first, "2026-10-19", "gig", "90", "Different week"),
+            ):
+                conn.execute("INSERT INTO income_optimizer.income_entries(person_id,received_on,kind,amount,source)"
+                             " VALUES (%s,%s,%s,%s,%s)", (person, day, kind, amount, source))
+            for person, day, kind, amount, tag, description in (
+                (first, "2026-10-26", "vehicle", "10", "Fuel", "Receipt A"),
+                (second, "2026-10-30", "vehicle", "-10", "fuel", "Receipt B"),
+                (first, "2026-11-03", "vehicle", "12", "FUEL", "Receipt C"),
+                (second, "2026-10-29", "work", "9", "Fuel", "Distinct category"),
+                (first, "2026-10-28", "vehicle", "7", None, "Old  repair"),
+                (archived, "2026-10-28", "vehicle", "9999", "Archived tag", "Archived cost"),
+            ):
+                conn.execute("INSERT INTO income_optimizer.expense_entries(person_id,paid_on,kind,amount,tag,description)"
+                             " VALUES (%s,%s,%s,%s,%s,%s)", (person, day, kind, amount, tag, description))
+        self.assertEqual(client.post(root + f"/people/{archived}/archive", json={"confirm": "yes"}).status_code, 200)
+        url = root + "/weekly-sheet?year=2026"
+        result = client.get(url)
+        self.assertEqual(result.status_code, 200)
+        weeks, breakdown = result.json["weeks"], result.json["breakdown"]
+        self.assertEqual(breakdown["totals"], {"income": "176.00", "expense": "28.00"})
+
+        def column(record_type, category, source, subtotal=False):
+            return next(c for c in breakdown[record_type] if
+                        (c["category"], c["source"], c["subtotal"]) == (category, source, subtotal))
+
+        delivery = column("income", "gig", "example delivery")
+        self.assertEqual(delivery["label"], "EXAMPLE DELIVERY")
+        self.assertEqual(delivery["total"], "11.00")
+        self.assertEqual(delivery["amounts"], {"2026-10-26": "0.00", "2026-11-02": "11.00"})
+        self.assertNotIn("2026-10-19", delivery["amounts"])
+        self.assertEqual(column("income", "paycheck", "example delivery")["total"], "50.00")
+        self.assertEqual(column("income", "gig", None, True)["total"], "101.00")
+        self.assertEqual(column("expense", "vehicle", "fuel")["amounts"],
+                         {"2026-10-26": "0.00", "2026-11-02": "12.00"})
+        self.assertEqual(column("expense", "vehicle", "old repair")["total"], "7.00")
+        self.assertEqual(column("expense", "vehicle", None, True)["total"], "19.00")
+        self.assertEqual(column("expense", "work", "fuel")["total"], "9.00")
+        self.assertNotIn("Archived", str(breakdown))
+
+        # Each type's source columns and subtotals independently reconcile to the
+        # exact decimal summary, without counting both sources and subtotals twice.
+        for week in weeks:
+            for record_type, field in (("income", "gross"), ("expense", "expenses")):
+                for subtotal in (False, True):
+                    columns = [c for c in breakdown[record_type] if
+                               c["subtotal"] == subtotal and week["week"] in c["amounts"]]
+                    if week[field] is None:
+                        self.assertFalse(columns)
+                    else:
+                        self.assertEqual(sum(Decimal(c["amounts"][week["week"]]) for c in columns),
+                                         Decimal(week[field]))
+        filtered = client.get(url + f"&person={second}").json["breakdown"]
+        self.assertEqual(filtered["totals"], {"income": "-0.25", "expense": "-1.00"})
+        self.assertFalse(any(c["source"] == "old repair" for c in filtered["expense"]))
+        self.assertEqual(client.get(url + f"&person={archived}").status_code, 400)
+        empty = client.get(root + "/weekly-sheet?year=2025").json
+        self.assertEqual(empty["breakdown"], {"income": [], "expense": [],
+                                              "totals": {"income": None, "expense": None}})
+
     def test_printable_month_reconciles_and_drills_into_no_raw_details(self):
         client = create_api().test_client()
         hid = client.post("/api/v1/households", json={"name": "Print summary fixture"}).json["id"]

@@ -13,7 +13,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 from waitress import serve
 
-from ledger_report import business_use, report_rows, time_summary, totals, vehicle_comparison
+from ledger_report import mileage_basis, business_use, report_rows, time_summary, totals, vehicle_comparison
 
 INCOME = {"paycheck": "Paycheck (W-2)", "gig": "Self-employment", "other": "Other income"}
 EXPENSES = {"vehicle": "Vehicle", "work": "Other business expense"}
@@ -128,8 +128,11 @@ def dashboard_data(conn, chosen, start, end, method, rate, *, owner=None):
     """, (household,)).fetchall()
     for row in mileage:
         row["business_use_pct"] = business_use(row["work_miles"], row["total_miles"])
+    household_work, household_total = mileage_basis(rows)
     return dict(
         households=households, selected=selected, rows=rows, mileage=mileage,
+        household_work_miles=household_work, household_total_miles=household_total,
+        household_business_use_pct=business_use(household_work, household_total),
         income=recent_entries(conn, household, "income"),
         expenses=recent_entries(conn, household, "expense"),
         vehicle_comparison=vehicle_comparison(rows, rate),

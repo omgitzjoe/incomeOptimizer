@@ -38,7 +38,7 @@ class DashboardTest(unittest.TestCase):
         response = post(add, **period, kind="expense", person="1", date=day,
                         amount="50", category="vehicle", note="Example fuel")
         self.assertIn(b"Net Income</dt><dd>$200.00", response.data)
-        self.assertIn(b"Missing or zero mileage: $0 vehicle deduction", response.data)
+        self.assertIn(b"Missing or zero household mileage for this period: $0 vehicle deduction", response.data)
         mileage = dict(kind="mileage", person="1", date=day, work_miles="25", total_miles="50")
         response = post(add, **period, **mileage)
         self.assertIn(b"$175.00", response.data)

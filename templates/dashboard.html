@@ -59,9 +59,9 @@
     <div><dt>Business Expenses</dt><dd>{{ business_expenses|money }}    </dd></div>
     <div><dt>Net Income</dt><dd>{{ net|money }}</dd></div>
   </dl>
-  {% if mileage_missing %}<p class="muted">Missing or zero mileage: $0 vehicle deduction assumed for affected members.</p>{% endif %}
+  {% if mileage_missing %}<p class="muted">Missing or zero household mileage for this period: $0 vehicle deduction assumed.</p>{% endif %}
   <h3>Compare vehicle expenses</h3>
-  <p class="muted">Only your chosen method counts in Net Income.</p>
+  <p class="muted">Only your chosen method counts in Net Income. Actual expenses use the household’s combined business-use percentage.</p>
   <div class="people">
     {% for title, result in [('Actual expenses', vehicle_comparison.actual), ('Business mileage', vehicle_comparison.mileage)] %}
     <article class="person"><h4>{{ title }}</h4>
@@ -89,7 +89,7 @@
         <div class="total"><dt>Net Income</dt><dd>{{ row.net|money }}</dd></div>
         <div><dt>Net self-employment</dt><dd>{{ row.self_employment_net|money }}</dd></div>
       </dl>
-      {% if row.mileage_missing %}<p class="muted">Missing or zero mileage: $0 vehicle deduction assumed.</p>{% endif %}
+
     </article>
     {% endfor %}
   </div>
@@ -104,7 +104,7 @@
       <dt>Gross Income</dt><dd>{{ summary.gross|money }}</dd>
       <dt>Business Expenses</dt><dd>{{ summary.business_expenses|money }}</dd>
       <dt>Net Income</dt><dd>{{ summary.net|money }}</dd>
-    </dl>{% if summary.mileage_missing %}<p class="muted">Missing or zero mileage: $0 vehicle deduction assumed for affected members.</p>{% endif %}</article>
+    </dl>{% if summary.mileage_missing %}<p class="muted">Missing or zero household mileage{% if summary.mileage_missing_months %} for {{ summary.mileage_missing_months|join(', ') }}{% endif %}: $0 vehicle deduction assumed.</p>{% endif %}</article>
     {% endfor %}
   </div>
   <details>
@@ -115,7 +115,7 @@
         <dt>Gross Income</dt><dd>{{ month.gross|money }}</dd>
         <dt>Business Expenses</dt><dd>{{ month.business_expenses|money }}</dd>
         <dt>Net Income</dt><dd>{{ month.net|money }}</dd>
-      </dl>{% if month.mileage_missing %}<p class="muted">Missing or zero mileage: $0 vehicle deduction assumed for affected members.</p>{% endif %}</article>
+      </dl>{% if month.mileage_missing %}<p class="muted">Missing or zero household mileage for {{ month.month }}: $0 vehicle deduction assumed.</p>{% endif %}</article>
       {% endfor %}
     </div>
   </details>
