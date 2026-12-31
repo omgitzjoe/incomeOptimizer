@@ -1,5 +1,7 @@
 """Conservative ledger comparisons. Not eligibility calculations."""
 from datetime import date, timedelta
+import hashlib
+import json
 from decimal import Decimal
 
 from ledger_report import report_rows, shift_month
@@ -8,7 +10,7 @@ from medicaid_limits import compare_monthly_income
 ZERO = Decimal(0)
 
 
-def period_comparison(state, size, start, end, ongoing, rows, has_income):
+def period_comparison(state, size, start, end, ongoing, rows, has_income, dismissals=None):
     """Use actual-expense estimates and never assume a member's loss offsets wages."""
     month = start.isoformat()[:7]
     limit = compare_monthly_income(state, "adult_expansion", month, size, "")
@@ -49,11 +51,28 @@ def period_comparison(state, size, start, end, ongoing, rows, has_income):
                   if estimated is not None else dict(limit, reason=reason))
     below = (Decimal(comparison["monthly_limit"]) - estimated
              if comparison["status"] == "under_limit" else None)
-    return dict(comparison, as_of=end.isoformat(), ongoing=ongoing, mileage_missing=mileage_missing,
+    alerts = []
+    if dismissals is not None:
+        def alert(kind, detail=None):
+            key = month + ":" + kind
+            token = hashlib.sha256(json.dumps([key, detail], separators=(",", ":")).encode()).hexdigest()
+            alerts.append(dict(kind=kind, token=token, dismissed=dismissals.get(key) == token))
+        if loss_members:
+            # A changed affected member or loss amount is a new issue. Do not
+            # include today's date, unrelated wages, names or personal data.
+            alert("business_loss", sorted((row["person_id"], f"{row['self_employment_net']:.2f}")
+                                          for row in rows if row["self_employment_net"] < ZERO))
+        if mileage_missing or reason == "missing_vehicle_mileage":
+            alert("mileage")
+        if reason == "no_income_records":
+            alert("income")
+        if reason == "review_negative_income":
+            alert("negative_income")
+    return dict(comparison, **({"review_alerts": alerts} if dismissals is not None else {}), as_of=end.isoformat(), ongoing=ongoing, mileage_missing=mileage_missing,
                 loss_members=loss_members, review_estimate=review_estimate, amount_below=f"{below:.2f}" if below is not None else None)
 
 
-def snapshot(conn, household, state, size, today=None):
+def snapshot(conn, household, state, size, today=None, dismissals=None):
     today = today or date.today()
     current = today.replace(day=1)
     previous = shift_month(current, -1)
@@ -66,5 +85,5 @@ def snapshot(conn, household, state, size, today=None):
             WHERE p.household_id = %s AND NOT p.archived AND i.received_on BETWEEN %s AND %s
         """, (household, start, end)).fetchone()
         rows = report_rows(conn, household, start, end) if counts["entries"] else []
-        periods.append(period_comparison(state, size, start, end, ongoing, rows, bool(counts["entries"])))
+        periods.append(period_comparison(state, size, start, end, ongoing, rows, bool(counts["entries"]), dismissals))
     return periods

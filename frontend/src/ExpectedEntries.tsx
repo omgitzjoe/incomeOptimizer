@@ -103,7 +103,7 @@ export function ExpectedEntries({ household, people, asOf, revision, mode, onLog
         <Text style={styles.mute}>{row.rolling ? 'No matching record in the lookback for Sunday ' + row.due : 'No matching record for the period ending ' + row.due}{row.status === 'due_today' ? ' (today)' : ''}</Text>
         <View style={styles.row}>
           {onLog && <Button text="Log record" accessibilityLabel={'Log ' + row.label} variant="line" disabled={disabled} onPress={() => onLog(row)} />}
-          <Button text="Not needed this time" accessibilityLabel={'Not needed this time: ' + row.label} variant="line" disabled={disabled}
+          <Button text="Dismiss" accessibilityLabel={'Not needed this time: ' + row.label} variant="line" disabled={disabled}
             onPress={() => void run(() => skipReminder(household, asOf, row), 'Marked not needed for this occurrence.')} />
         </View>
       </View>)}

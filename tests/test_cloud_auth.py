@@ -538,6 +538,79 @@ class HouseholdIsolation(unittest.TestCase):
             for table in ("preview_acknowledgments", "benefits_household_setup"):
                 self.assertEqual(conn.execute(f"SELECT count(*) FROM income_optimizer.{table}").fetchone()[0], 0)
 
+    def test_review_dismissal_is_persistent_scoped_and_never_changes_income(self):
+        from datetime import date
+        from expo_api import PREVIEW_NOTICE
+        connect = psycopg.connect
+        owner = UUID(int=9341)
+        outsider = UUID(int=9342)
+        class FixedDate(date):
+            @classmethod
+            def today(cls):
+                return cls(2026, 12, 27)
+
+        def local_connection(_dsn, **options):
+            for name in ("sslmode", "sslrootcert", "gssencmode"):
+                options.pop(name)
+            conn = connect(**options)
+            conn.execute("SET ROLE income_cloud")
+            return conn
+
+        env = CLOUD_ENV | {"INCOME_PREVIEW_OWNER_ID": str(owner), "INCOME_PREVIEW_CONSENT": "1"}
+        with patch.dict(os.environ, env), patch("expo_api.date", FixedDate), patch(
+            "expo_api.verify_user", side_effect=lambda _url, _key, header: {"Bearer owner": owner, "Bearer other": outsider}.get(header)
+        ), patch("expo_api.psycopg.connect", side_effect=local_connection):
+            client = create_owner_preview().test_client()
+            def call(path, payload=None, user="owner"):
+                return client.open("/api/v1"+path, base_url="https://ledger.test", json=payload,
+                                   method="GET" if payload is None else "POST",
+                                   headers={"Authorization": "Bearer "+user})
+
+            self.assertEqual(call("/preview-notice", {"version": PREVIEW_NOTICE}).status_code, 200)
+            self.assertEqual(call("/account", {}).status_code, 200)
+            dashboard = call("/dashboard?start=2026-01-01&end=2026-12-27").json
+            hid, pid = dashboard["selected"]["id"], dashboard["rows"][0]["person_id"]
+            self.assertEqual(call("/benefits/household", {"household_size":"1","state":"ID"}).status_code, 200)
+            root = f"/households/{hid}"
+            route = root + "/benefits/review"
+            summary = root + "/benefits/summary?as_of=2026-12-27"
+            self.assertEqual(call(root + "/income-sources", {"category":"gig","name":"Fixture gig"}).status_code, 201)
+            self.assertEqual(call(root + "/expense-tags", {"category":"work","name":"Fixture cost"}).status_code, 201)
+            self.assertEqual(call(root + "/records/income", {"person":str(pid),"date":"2026-12-15",
+                "category":"gig","amount":"20","note":"Fixture gig"}).status_code, 201)
+            expense = {"person":str(pid),"date":"2026-12-15","category":"work","amount":"50","note":"","tag":"Fixture cost"}
+            self.assertEqual(call(root + "/records/expense", expense).status_code, 201)
+
+            def current():
+                return call(summary).json["periods"][1]
+            def alert(period, kind):
+                return next(a for a in period["review_alerts"] if a["kind"] == kind)
+            original = current()
+            loss = alert(original, "business_loss")
+            self.assertFalse(loss["dismissed"])
+            payload = {"as_of":"2026-12-27","month":"2026-12","kind":"business_loss",
+                       "token":loss["token"],"action":"dismiss"}
+            self.assertEqual(call(route, payload, user="other").status_code, 403)
+            self.assertEqual(call(route, payload | {"token":"0"*64}).status_code, 409)
+            self.assertEqual(call(route, payload).status_code, 200)
+            self.assertEqual(call(route, payload).status_code, 200)
+            after = current()
+            self.assertTrue(alert(after, "business_loss")["dismissed"])
+            self.assertFalse(alert(after, "mileage")["dismissed"])
+            self.assertEqual(after["review_estimate"], original["review_estimate"])
+            ledger = call("/dashboard?start=2026-01-01&end=2026-12-27").json
+            self.assertEqual(ledger["gross"], "20.00")
+            self.assertEqual(ledger["net"], "-30.00")
+            self.assertTrue(alert(ledger["monthly"][-1]["benefits"], "business_loss")["dismissed"])
+            self.assertEqual(call(route, payload | {"action":"restore"}).status_code, 200)
+            self.assertFalse(alert(current(), "business_loss")["dismissed"])
+            self.assertEqual(call(route, payload).status_code, 200)
+            self.assertEqual(call(root + "/records/expense/update", expense | {
+                "entry":str(ledger["expenses"][0]["id"]), "amount":"60"}).status_code, 200)
+            self.assertFalse(alert(current(), "business_loss")["dismissed"])
+            self.assertEqual(call(route, payload).status_code, 409)
+
+
 
 class VercelPreviewGate(unittest.TestCase):
     def test_production_and_unenabled_preview_serve_no_app(self):

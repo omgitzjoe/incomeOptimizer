@@ -225,10 +225,16 @@ export const readBenefitsHousehold = () => request<BenefitsHousehold>('/benefits
 export const storeBenefitsHousehold = (household_size: string, state: string) =>
   request<BenefitsHousehold>('/benefits/household', { household_size, state });
 
-export type BenefitsPeriod = MedicaidComparison & { as_of: string; ongoing: boolean; amount_below: string | null; mileage_missing?: boolean; loss_members?: {person_id: number; person_name: string}[]; review_estimate?: (MedicaidComparison & {amount_below: string | null}) | null };
+export type ReviewKind = "business_loss" | "mileage" | "income" | "negative_income";
+export type ReviewAlert = { kind: ReviewKind; token: string; dismissed: boolean };
+export type BenefitsPeriod = MedicaidComparison & { as_of: string; ongoing: boolean; amount_below: string | null; mileage_missing?: boolean; review_alerts?: ReviewAlert[]; loss_members?: {person_id: number; person_name: string}[]; review_estimate?: (MedicaidComparison & {amount_below: string | null}) | null };
 export const getAutomaticBenefits = (household: number, asOf: string) =>
   request<{ configured: boolean; periods: BenefitsPeriod[] }>(
     `/households/${household}/benefits/summary?as_of=${encodeURIComponent(asOf)}`);
+
+export const changeBenefitsReview = (household: number, asOf: string, month: string, alert: ReviewAlert, action: "dismiss" | "restore") =>
+  request<{ configured: boolean; periods: BenefitsPeriod[] }>(`/households/${household}/benefits/review`,
+    { as_of: asOf, month, kind: alert.kind, token: alert.token, action });
 
 export type SheetWeek = {
   week: string; paycheck: string | null; gig: string | null; other: string | null; gross: string | null;

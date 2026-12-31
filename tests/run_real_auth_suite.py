@@ -35,7 +35,7 @@ sys.path.insert(0, str(REPO))
 from expo_api import create_api  # noqa: E402
 
 CLOUD_SCHEMA = (
-    "schema", "cloud_auth", "preview_consent", "benefits_household_state",
+    "schema", "cloud_auth", "preview_consent", "benefits_household_state", "benefits_review_dismissals",
     "ledger_record_updates", "entry_reminders", "income_sources",
     "sunday_reminder_check", "household_person_archive", "profile_member_names",
     "expense_tags", "expected_entry_matching", "sunday_rolling_lookback",

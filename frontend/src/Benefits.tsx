@@ -1,8 +1,8 @@
 import { CalendarDateField } from './CalendarDateField';
 import { useEffect, useRef, useState } from 'react';
 import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
-import { compareMedicaid, dollars, getAutomaticBenefits, getMedicaidReference, readBenefitsHousehold } from './api';
-import type { BenefitsPeriod, MedicaidComparison, MedicaidReference } from './api';
+import { changeBenefitsReview, compareMedicaid, dollars, getAutomaticBenefits, getMedicaidReference, readBenefitsHousehold } from './api';
+import type { BenefitsPeriod, MedicaidComparison, MedicaidReference, ReviewKind, ReviewAlert } from './api';
 import { Button, Field, Heading, Panel, useTheme } from './ui';
 
 export const stateAgencyDirectory = 'https://www.medicaid.gov/about-us/where-can-people-get-help-medicaid-chip';
@@ -170,7 +170,7 @@ function PeriodDetail({ item }: { item: BenefitsPeriod }) {
         <Text style={styles.label}>{dollars(item.monthly_limit)}</Text></View>}
       {item.ongoing && <View style={tile.metric}><Text style={styles.mute}>Through</Text><Text style={styles.label}>{item.as_of}</Text></View>}
     </View>
-    {item.review_estimate && <Text style={styles.mute}>Estimate excludes unresolved business-loss offsets. Review the affected records below.</Text>}
+    {item.review_estimate && <Text style={styles.mute}>Estimate excludes unresolved business-loss offsets. Review the affected records if needed.</Text>}
     {item.status === 'not_enough_info' && !item.review_estimate && <Text style={styles.text}>
       {pendingReasons[item.reason] || 'Not enough information to compare.'}
     </Text>}
@@ -194,8 +194,8 @@ const tile = StyleSheet.create({
   metric: { flexGrow: 1, minWidth: 92 },
 });
 
-export function MedicaidCard({ asOf, householdId, refreshToken, openProfile, openRecord, openReview }: {
-  asOf: string; householdId?: number; refreshToken?: object; openProfile: () => void; openRecord?: (kind: "income" | "mileage", asOf: string) => void; openReview?: (period: BenefitsPeriod) => void;
+export function MedicaidCard({ asOf, householdId, refreshToken, openProfile, openRecord, openReview, onReviewChange }: {
+  asOf: string; householdId?: number; refreshToken?: object; openProfile: () => void; openRecord?: (kind: "income" | "mileage", asOf: string) => void; openReview?: (period: BenefitsPeriod) => void; onReviewChange?: () => void;
 }) {
   const { styles, color } = useTheme();
   const [expanded, setExpanded] = useState<string>();
@@ -259,6 +259,41 @@ export function MedicaidCard({ asOf, householdId, refreshToken, openProfile, ope
       setMessage(error instanceof Error ? error.message : 'Could not check the limit.');
     } finally { compareLock.current = false; setBusy(false); }
   };
+  const [showDismissed, setShowDismissed] = useState(false);
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewMessage, setReviewMessage] = useState('');
+  const reviewLock = useRef(false);
+  const changeReview = async (item: BenefitsPeriod, alert: ReviewAlert, action: "dismiss" | "restore") => {
+    if (!householdId || reviewLock.current) return;
+    reviewLock.current = true;
+    setReviewBusy(true);
+    setReviewMessage('');
+    try {
+      const response = await changeBenefitsReview(householdId, asOf, item.month, alert, action);
+      setAutomatic(response.periods);
+      onReviewChange?.();
+    } catch (error) {
+      setReviewMessage(error instanceof Error ? error.message : 'Could not save review preference. Try again.');
+    } finally {
+      reviewLock.current = false;
+      setReviewBusy(false);
+    }
+  };
+  const reviewItems = automatic.flatMap(item => {
+    const fallback: ReviewKind[] = [];
+    if (item.reason === 'review_business_loss') fallback.push('business_loss');
+    if (item.mileage_missing || item.reason === 'missing_vehicle_mileage') fallback.push('mileage');
+    if (item.reason === 'no_income_records') fallback.push('income');
+    if (item.reason === 'review_negative_income') fallback.push('negative_income');
+    const alerts = item.review_alerts ?? fallback.map(kind => ({kind, token: '', dismissed: false}));
+    return alerts.map(alert => ({item, alert}));
+  });
+  const activeReviews = reviewItems.filter(({alert}) => !alert.dismissed);
+  const dismissedReviews = reviewItems.filter(({alert}) => alert.dismissed);
+  const reviewLabels: Record<ReviewKind, string> = {
+    business_loss: 'Business loss', mileage: 'Household mileage missing',
+    income: 'No income logged', negative_income: 'Negative income'
+  };
   const referenceState = edit ? state : saved?.state;
   const detail = automatic.find((item) => item.month === expanded);
   return <Panel>
@@ -273,19 +308,24 @@ export function MedicaidCard({ asOf, householdId, refreshToken, openProfile, ope
         expanded={expanded === item.month}
         onPress={() => setExpanded((old) => old === item.month ? undefined : item.month)} />)}</View>
       {detail && <PeriodDetail item={detail} />}
-      {automatic.some(item => item.mileage_missing || item.reason === 'review_business_loss' || item.reason === 'no_income_records' || item.reason === 'missing_vehicle_mileage') && <View style={{gap: 6, padding: 10, borderRadius: 12, backgroundColor: color.neutralBg}}>
-        <Text style={styles.label}>Items to review</Text>
-        {automatic.map(item => <View key={item.month} style={{gap: 4}}>
-          {item.reason === 'review_business_loss' && openReview && !!item.loss_members?.length && <>
-            <Text style={styles.mute}>{item.month} · {item.loss_members.map(member => member.person_name).join(', ')} · Business loss</Text>
-            <Button text={'Review business loss · ' + item.month} variant="line" onPress={() => openReview(item)} />
-          </>}
-          {(item.mileage_missing || item.reason === 'missing_vehicle_mileage') && <>
-            <Text style={styles.mute}>Household mileage missing · $0 vehicle deduction</Text>
-            {openRecord && <Button text={'Log mileage · ' + item.month} variant="line" onPress={() => openRecord('mileage', item.as_of)} />}
-          </>}
-          {item.reason === 'no_income_records' && openRecord && <Button text={'Log income · ' + item.month} variant="line" onPress={() => openRecord('income', item.as_of)} />}
+      {(activeReviews.length > 0 || dismissedReviews.length > 0 || !!reviewMessage) && <View style={{gap: 8, padding: 10, borderRadius: 12, backgroundColor: color.neutralBg}}>
+        {activeReviews.length > 0 && <Text style={styles.label}>Items to review</Text>}
+        {activeReviews.some(({alert}) => !!alert.token) && <Text style={styles.mute}>Dismiss items you’ve checked. This does not change records or estimates.</Text>}
+        {activeReviews.map(({item, alert}) => <View key={item.month + ':' + alert.kind} style={{gap: 4}}>
+          <Text style={styles.mute}>{item.month} · {reviewLabels[alert.kind]}{alert.kind === 'business_loss' ? ' · ' + (item.loss_members ?? []).map(member => member.person_name).join(', ') : alert.kind === 'mileage' ? ' · $0 vehicle deduction' : ''}</Text>
+          <View style={styles.row}>
+            {alert.kind === 'business_loss' && openReview && !!item.loss_members?.length && <Button text={'Review business loss · ' + item.month} variant="line" onPress={() => openReview(item)} />}
+            {alert.kind === 'mileage' && openRecord && <Button text={'Log mileage · ' + item.month} variant="line" onPress={() => openRecord('mileage', item.as_of)} />}
+            {(alert.kind === 'income' || alert.kind === 'negative_income') && openRecord && <Button text={'Log income · ' + item.month} variant="line" onPress={() => openRecord('income', item.as_of)} />}
+            {!!alert.token && <Button text="Dismiss" accessibilityLabel={'Dismiss ' + reviewLabels[alert.kind] + ' · ' + item.month} variant="line" disabled={reviewBusy || loadingEstimate} onPress={() => void changeReview(item, alert, "dismiss")} />}
+          </View>
         </View>)}
+        {dismissedReviews.length > 0 && <Button text={(showDismissed ? 'Hide' : 'Show') + ' dismissed (' + dismissedReviews.length + ')'} variant="line" expanded={showDismissed} onPress={() => setShowDismissed(!showDismissed)} />}
+        {showDismissed && dismissedReviews.map(({item, alert}) => <View key={item.month + ':' + alert.kind} style={styles.row}>
+          <Text style={styles.mute}>{item.month} · {reviewLabels[alert.kind]}</Text>
+          <Button text="Restore" accessibilityLabel={'Restore ' + reviewLabels[alert.kind] + ' · ' + item.month} variant="line" disabled={reviewBusy || loadingEstimate} onPress={() => void changeReview(item, alert, "restore")} />
+        </View>)}
+        {!!reviewMessage && <Text accessibilityRole="alert" style={styles.text}>{reviewMessage}</Text>}
       </View>}
     </>}
     <Text style={styles.mute}>Income estimate only. Not an eligibility decision.</Text>
