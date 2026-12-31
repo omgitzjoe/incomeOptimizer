@@ -110,10 +110,18 @@ jobs:
           test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
           adb shell wm size 1080x1920
           adb shell wm density 420
+          adb shell settings put global device_provisioned 1
+          adb shell settings put secure user_setup_complete 1
+          adb shell svc power stayon true
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
           adb shell input keyevent 82
           adb install "$RUNNER_TEMP/income-screenshot.apk"
-          adb shell monkey -p com.incomeoptimizer.demo -c android.intent.category.LAUNCHER 1
-          mkdir -p listing-screenshots
+          adb shell am start -W -n com.incomeoptimizer.demo/.MainActivity
+          mkdir -p listing-screenshots diagnostics
+          sleep 8
+          adb exec-out screencap -p > diagnostics/initial.png
+          adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' || true
           python - <<'PY'
           import re, subprocess, time, xml.etree.ElementTree as ET
           from pathlib import Path
@@ -123,14 +131,24 @@ jobs:
               adb('shell','uiautomator','dump','/sdcard/income-view.xml')
               raw = adb('exec-out','cat','/sdcard/income-view.xml')
               return ET.fromstring(raw)
+          def node_label(n):
+              return ' '.join(filter(None,(n.attrib.get('text'),n.attrib.get('content-desc'))))
           def wait_for(label):
-              for _ in range(12):
+              last = []
+              for _ in range(16):
                   try:
-                      roots = list(tree().iter('node'))
-                      target = next((n for n in roots if n.attrib.get('text')==label or n.attrib.get('content-desc')==label), None)
+                      root=tree()
+                      roots=list(root.iter('node'))
+                      last=[node_label(n) for n in roots if node_label(n)]
+                      exact=[n for n in roots if label in (n.attrib.get('text'),n.attrib.get('content-desc'))]
+                      candidates=exact or [n for n in roots if node_label(n).startswith(label)]
+                      target=next((n for n in candidates if n.attrib.get('clickable')=='true'),None) or next(iter(candidates),None)
                       if target is not None: return target
-                  except Exception: pass
+                  except Exception as exc:
+                      print(type(exc).__name__,str(exc)[:200],flush=True)
                   time.sleep(2)
+              print('Last visible labels:',last,flush=True)
+              Path('diagnostics','last.png').write_bytes(adb('exec-out','screencap','-p'))
               raise RuntimeError('Expected native control not found: '+label)
           def tap(label):
               target=wait_for(label)
@@ -139,7 +157,8 @@ jobs:
               time.sleep(2)
           def capture(name):
               root=tree()
-              labels=[n.attrib.get('text','') for n in root.iter('node')]
+              labels=[node_label(n) for n in root.iter('node')]
+              print(name,labels,flush=True)
               if any('Could not reach' in t or 'Could not connect' in t for t in labels):
                   raise RuntimeError('App could not load isolated ledger')
               if not any('Income Optimizer' in t for t in labels):
@@ -153,6 +172,20 @@ jobs:
           tap('View History')
           capture('03-history')
           PY
+      - name: Collect emulator diagnostics for an isolated fictional run
+        if: failure()
+        run: |
+          mkdir -p diagnostics
+          adb exec-out screencap -p > diagnostics/failure.png || true
+          adb logcat -d -s AndroidRuntime ReactNativeJS ReactNative > diagnostics/app-log.txt || true
+          adb shell dumpsys activity activities > diagnostics/activities.txt || true
+          cp "$RUNNER_TEMP/emulator.log" "$RUNNER_TEMP/demo-api.log" diagnostics/ || true
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: screenshot-run-diagnostics
+          path: diagnostics
+          retention-days: 3
       - uses: actions/upload-artifact@v4
         with:
           name: actual-native-021-fictional-ledger-screenshots
